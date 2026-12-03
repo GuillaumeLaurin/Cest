@@ -58,6 +58,8 @@ public:
   void onRunStart(uint64_t /*seed*/, bool /*passed*/) override {
     StartTime = std::chrono::steady_clock::now();
     FilesPassed = FilesFailed = 0;
+    FilterActive = false;
+    Excluded = 0;
     Files.clear();
     Failures.clear();
     HookErrors.clear();
@@ -155,6 +157,11 @@ public:
     ++Files.back().HookErrorCount;
 
     HookErrors.push_back({Files.back().Path, suite.Name, hookName, message});
+  }
+
+  void onFiltered(int excluded) override {
+    FilterActive = true;
+    Excluded = excluded;
   }
 
   void onRunEnd(int passed, int failed, int skipped) override {
@@ -255,6 +262,8 @@ private:
 
   int FilesPassed = 0;
   int FilesFailed = 0;
+  bool FilterActive = false;
+  int Excluded = 0;
   std::chrono::steady_clock::time_point StartTime;
 
   std::vector<FailureRecord> Failures;
@@ -383,6 +392,11 @@ private:
                 << utils::reset() << ", ";
     std::cout << (passed + failed + skipped) << " total\n";
 
+    if (FilterActive) {
+      std::cout << utils::bold() << "Filtered:    " << utils::reset()
+                << Excluded << " tests excluded\n";
+    }
+
     std::cout << utils::bold() << "Snapshots:   " << utils::reset()
               << "0 total\n";
 
@@ -421,6 +435,8 @@ private:
       os << (passed + failed + skipped) << " total";
       t.add_row({"Tests", os.str()});
     }
+    if (FilterActive)
+      t.add_row({"Filtered", std::to_string(Excluded) + " tests excluded"});
     t.add_row({"Snapshots", "0 total"});
     {
       std::ostringstream os;

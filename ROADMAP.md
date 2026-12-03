@@ -29,22 +29,9 @@ Shuffle test and hook order to surface hidden ordering dependencies, the way Jes
 
 > **Done.** Shipped via #3 (`it.skip` / `describe.skip`) and #4 (`it.only` / `describe.only`). See the README sections "Skipping tests and suites" and "Focusing tests and suites" for the user-facing docs.
 
-### 1.3 🟡 CLI filtering by name
+### 1.3 ✅ CLI filtering by name
 
-Run only tests matching a pattern — the single most-used feature in any serious test runner.
-
-```
-./cest_example --filter "MockFn"
-./cest_example --filter "addition/negative numbers"
-./cest_example -t "should.*throw"   # regex mode
-```
-
-- Plain substring match by default, against the full `describe > describe > it` path.
-- `--regex` / `-e` flag to switch to `std::regex`.
-- Combine with `.only` semantics: a filter hit implicitly focuses.
-- Print the number of filtered-out tests at the end: `Filtered: 47 tests excluded by --filter`.
-
-**Implementation notes.** Compute each test's full path as a string during tree traversal, match against the pattern, skip non-matches. The existing skip/focus plumbing from 1.2 does the heavy lifting — filtering is just "auto-skip everything that doesn't match".
+> **Done.** `--filter=<pattern>` (substring) and `-e` / `--regex` (`std::regex_search`), matched against the dotted full path of each test. Excluded tests are counted (`Filtered: N tests excluded`) rather than reported as skipped, the filter is applied before `.only`, and a filter that matches nothing exits with `2`. See the README sections "Filtering tests" and "Exit codes".
 
 ---
 
@@ -142,12 +129,11 @@ expect(order).toHaveCalledInOrder(sendEmail, logAudit);
 
 > **Done.** Every test shows its duration in the console reporter, measured around the test body and its `beforeEach` / `afterEach` hooks: `(12 ms)`, or `(<1 ms)`. `--slow-threshold=<ms>` prints the duration of slower tests in yellow.
 
-### 4.3 🟢 Exit codes and summary line
+### 4.3 ✅ Exit codes and summary line
 
-Current behavior is fine (`0` = all passed, `1` = failures), but add:
-
-- Distinct exit code for `no tests matched the filter` (commonly `2`) so CI can distinguish "all green" from "nothing ran".
-- Machine-readable summary line when `--summary-only` is passed: `PASS 42 FAIL 0 SKIP 3 DURATION 1.4s`.
+> **Done.** Exit codes `0` (passed), `1` (a test failed), `2` (bad command line, or `--filter` matched nothing) and `3` (a `beforeAll` / `afterAll` threw and no test failed). `--summary-only` prints `PASS 42 FAIL 0 SKIP 3 DURATION 1.400s`.
+>
+> A throwing hook does not abort the run, so code `3` means "a hook threw", not "the run was aborted".
 
 ---
 
@@ -191,13 +177,9 @@ That's the whole user experience. If anything is more complicated than that, the
 
 ## 6. Ergonomics
 
-### 6.1 🟢 Better assertion diffs
+### 6.1 ✅ Better assertion diffs
 
-Currently `expect(2).toBe(1)` prints exactly that. Fine for primitives, unhelpful for containers and strings. Add:
-
-- Multi-line diff for strings longer than ~40 characters.
-- Element-wise diff for vectors and maps (show the first mismatching index).
-- Truncate gigantic values with a `… (123 more)` marker.
+> **Done.** Long strings get a positioned diff (caret, or first differing line for multi-line text), containers name the first mismatching index/key, and printed values are truncated with `… (N more)`. See the README section "Readable failure diffs" and `cest/utils/diff.hpp`.
 
 ### 6.2 🟡 Fixture helper
 
@@ -225,7 +207,7 @@ Today the macro uses `__LINE__` to avoid symbol collisions. It works but produce
 
 With the matcher parity (#2.1), focus/skip (#1.2), custom matchers (#2.2), and Windows hot-patch (#3.1) all done, the next priorities are:
 
-1. **1.3 CLI filtering** — once the suite has a few dozen tests it becomes painful to run only one. The skip/focus plumbing from 1.2 already exists; filtering is a thin layer on top.
+1. ~~**1.3 CLI filtering**~~ (done) — once the suite has a few dozen tests it becomes painful to run only one. The skip/focus plumbing from 1.2 already exists; filtering is a thin layer on top.
 2. ~~**4.1 JUnit reporter** (plus **4.2 timing** as a prerequisite)~~ — done.
 3. **5.0 Code coverage** — pairs naturally with the JUnit reporter; same CI run produces both artifacts. Do it right after 4.1 while you're still in "CI wiring" mode.
 4. **3.2 VTable-based mocking** — small effort, completes the mocking story for virtual methods. Natural follow-up to the hot-patch work.

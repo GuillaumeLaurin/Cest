@@ -10,10 +10,13 @@ function(cest_sources out_headers)
     cest/reporters/i_reporter.hpp
     cest/reporters/console_reporter.hpp
     cest/reporters/junit_reporter.hpp
+    cest/reporters/summary_reporter.hpp
+    cest/utils/test_path.hpp
     cest/utils/math.hpp
     cest/utils/suite.hpp
     cest/utils/test_case.hpp
     cest/utils/colors.hpp
+    cest/utils/diff.hpp
     cest/core.hpp
     cest/types.hpp
     cest/type_traits.hpp
