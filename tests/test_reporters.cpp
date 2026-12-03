@@ -1,5 +1,6 @@
 #include "cest/core.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <sstream>
 #include <string>
@@ -286,6 +287,40 @@ TEST_SUITE("Command line") {
     });
   });
 
+  cest::describe("--filter and --regex", []() {
+    cest::it("stores the pattern", []() {
+      const auto o = parseArgs({"--filter=nested suite"});
+      cest::expect(o.Error.empty()).toBeTruthy();
+      cest::expect(o.Filter).toBe(std::string("nested suite"));
+      cest::expect(o.Regex).toBeFalsy();
+    });
+
+    cest::it("accepts the pattern as a separate argument", []() {
+      cest::expect(parseArgs({"--filter", "MockFn"}).Filter)
+          .toBe(std::string("MockFn"));
+    });
+
+    cest::it("turns on regex mode with -e and --regex", []() {
+      cest::expect(parseArgs({"--filter=a.*b", "-e"}).Regex).toBeTruthy();
+      cest::expect(parseArgs({"--filter=a.*b", "--regex"}).Regex).toBeTruthy();
+    });
+
+    cest::it("rejects --regex without --filter", []() {
+      cest::expect(parseArgs({"--regex"}).Error.empty()).toBeFalsy();
+    });
+
+    cest::it("rejects an empty pattern", []() {
+      cest::expect(parseArgs({"--filter="}).Error.empty()).toBeFalsy();
+    });
+  });
+
+  cest::describe("--summary-only", []() {
+    cest::it("is off by default and on when passed", []() {
+      cest::expect(parseArgs({}).SummaryOnly).toBeFalsy();
+      cest::expect(parseArgs({"--summary-only"}).SummaryOnly).toBeTruthy();
+    });
+  });
+
   cest::describe("other arguments", []() {
     cest::it("recognises --help and -h", []() {
       cest::expect(parseArgs({"--help"}).Help).toBeTruthy();
@@ -332,6 +367,46 @@ TEST_SUITE("ConsoleReporter durations") {
       cest::reporters::ConsoleReporter r;
       expectContains(consoleFor(r, milliseconds(5000)),
                      std::string(cest::utils::gray()) + "(5000 ms)");
+    });
+  });
+}
+
+TEST_SUITE("SummaryReporter and test paths") {
+  cest::describe("SummaryReporter", []() {
+    cest::it("formats PASS, FAIL, SKIP and DURATION on one line", []() {
+      cest::expect(cest::reporters::SummaryReporter::format(
+                       42, 0, 3, std::chrono::milliseconds(1400)))
+          .toBe(std::string("PASS 42 FAIL 0 SKIP 3 DURATION 1.400s"));
+    });
+
+    cest::it("prints nothing but the summary line", []() {
+      std::ostringstream out;
+      cest::reporters::SummaryReporter r(out);
+      const auto root = makeSuite("", true, "a.cpp");
+      r.onRunStart(0, true);
+      r.onSuiteStart(root, 0);
+      r.onTestPass(makeTest("t"), milliseconds(1));
+      r.onTestFail(makeTest("u"), "boom", milliseconds(1));
+      r.onSuiteEnd(root, 0);
+      r.onRunEnd(1, 1, 0);
+
+      const std::string text = out.str();
+      cest::expect(text.rfind("PASS 1 FAIL 1 SKIP 0 DURATION ", 0)).toBe(0u);
+      cest::expect(std::count(text.begin(), text.end(), '\n')).toBe(1);
+    });
+  });
+
+  cest::describe("joinTestPath", []() {
+    cest::it("joins with a dot", []() {
+      cest::expect(cest::utils::joinTestPath("outer.inner", "test"))
+          .toBe(std::string("outer.inner.test"));
+    });
+
+    cest::it("ignores an empty prefix or name", []() {
+      cest::expect(cest::utils::joinTestPath("", "test"))
+          .toBe(std::string("test"));
+      cest::expect(cest::utils::joinTestPath("outer", ""))
+          .toBe(std::string("outer"));
     });
   });
 }

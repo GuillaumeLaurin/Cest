@@ -20,6 +20,9 @@ struct Options {
   std::vector<ReporterSpec> Reporters;
   std::string Output;            ///< `--output=<file>` (junit default path).
   long long SlowThresholdMs = 0; ///< `--slow-threshold=<ms>`, 0 = disabled.
+  std::string Filter;            ///< `--filter=<pattern>`, empty = no filter.
+  bool Regex = false;            ///< `-e` / `--regex`: Filter is a regex.
+  bool SummaryOnly = false;      ///< `--summary-only`: one summary line.
   bool Help = false;
   std::string Error; ///< Non-empty when the command line is invalid.
 };
@@ -38,7 +41,17 @@ inline const char *usage() {
          "  --slow-threshold=<ms>       Highlight tests slower than <ms> in "
          "the\n"
          "                              console reporter\n"
-         "  -h, --help                  Show this help\n";
+         "  --filter=<pattern>          Run only tests whose full path\n"
+         "                              (describe.describe.it) contains "
+         "<pattern>\n"
+         "  -e, --regex                 Treat --filter as a regular "
+         "expression\n"
+         "  --summary-only              Print one line: PASS n FAIL n SKIP n "
+         "DURATION s\n"
+         "  -h, --help                  Show this help\n"
+         "\n"
+         "Exit codes: 0 all passed, 1 a test failed, 2 bad command line or\n"
+         "no test matched --filter, 3 a hook threw.\n";
 }
 
 namespace detail {
@@ -73,6 +86,16 @@ inline Options parse(int argc, const char *const *argv) {
       continue;
     }
 
+    if (arg == "-e" || arg == "--regex") {
+      opts.Regex = true;
+      continue;
+    }
+
+    if (arg == "--summary-only") {
+      opts.SummaryOnly = true;
+      continue;
+    }
+
     if (arg.rfind("--", 0) != 0) {
       opts.Error = "unexpected argument '" + arg + "'";
       return opts;
@@ -85,7 +108,7 @@ inline Options parse(int argc, const char *const *argv) {
       value = name.substr(eq + 1);
       name = name.substr(0, eq);
     } else if (name == "reporter" || name == "output" ||
-               name == "slow-threshold") {
+               name == "slow-threshold" || name == "filter") {
       if (i + 1 >= argc) {
         opts.Error = "option '--" + name + "' requires a value";
         return opts;
@@ -126,10 +149,21 @@ inline Options parse(int argc, const char *const *argv) {
                      value + "'";
         return opts;
       }
+    } else if (name == "filter") {
+      if (value.empty()) {
+        opts.Error = "'--filter' requires a pattern";
+        return opts;
+      }
+      opts.Filter = value;
     } else {
       opts.Error = "unknown option '--" + name + "'";
       return opts;
     }
+  }
+
+  if (opts.Regex && opts.Filter.empty()) {
+    opts.Error = "'--regex' requires '--filter'";
+    return opts;
   }
 
   if (!opts.Output.empty()) {

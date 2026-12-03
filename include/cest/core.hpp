@@ -22,6 +22,10 @@
 
 #include "cest/reporters/junit_reporter.hpp"
 
+#include "cest/reporters/summary_reporter.hpp"
+
+#include "cest/utils/test_path.hpp"
+
 #include "cest/cli.hpp"
 
 #include <chrono>
@@ -644,8 +648,33 @@ public:
   }
 
   /**
+   * @brief Only run the tests whose full path matches `pattern`.
+   *
+   * The full path is the dotted list of enclosing `describe` names followed
+   * by the test name ("outer.inner.my test"). Matching is a plain substring
+   * search, or std::regex_search when `useRegex` is set. The filter is
+   * applied before focus (`.only`) is resolved. Tests it excludes are not
+   * reported; they are counted and passed to Reporter::onFiltered.
+   *
+   * @throws std::regex_error if `useRegex` is set and `pattern` is invalid.
+   */
+  void setFilter(const std::string &pattern, bool useRegex = false) {
+    FilterPattern = pattern;
+    FilterIsRegex = useRegex;
+    FilterRegex = useRegex ? std::regex(pattern) : std::regex();
+  }
+
+  /// Exit codes returned by run().
+  enum ExitCode : int {
+    ExitOk = 0,         ///< Every test passed.
+    ExitTestFailed = 1, ///< At least one test failed.
+    ExitNothingRan = 2, ///< Bad command line, or the filter matched nothing.
+    ExitHookThrew = 3,  ///< A hook threw and no test failed.
+  };
+
+  /**
    * @brief Run with command-line options (see cest/cli.hpp for the flags).
-   * @return 0 on success, 1 if a test failed, 2 on a bad command line.
+   * @return See ExitCode.
    */
   int run(int argc, const char *const *argv) {
     const cli::Options opts = cli::parse(argc, argv);
@@ -656,7 +685,17 @@ public:
     }
     if (!opts.Error.empty()) {
       std::cerr << "cest: " << opts.Error << "\n\n" << cli::usage();
-      return 2;
+      return ExitNothingRan;
+    }
+
+    if (!opts.Filter.empty()) {
+      try {
+        setFilter(opts.Filter, opts.Regex);
+      } catch (const std::regex_error &e) {
+        std::cerr << "cest: invalid regular expression '" << opts.Filter
+                  << "': " << e.what() << "\n";
+        return ExitNothingRan;
+      }
     }
 
     clearReporters();
@@ -664,7 +703,14 @@ public:
     if (specs.empty())
       specs.push_back(cli::ReporterSpec{"console", ""});
 
+    bool hasSummary = false;
     for (const auto &spec : specs) {
+      if (spec.Kind == "console" && opts.SummaryOnly) {
+        if (!hasSummary)
+          addReporter(std::make_shared<reporters::SummaryReporter>());
+        hasSummary = true;
+        continue;
+      }
       if (spec.Kind == "junit") {
         const std::string &explicitPath = spec.Path;
         const std::string path = !explicitPath.empty()  ? explicitPath
@@ -678,10 +724,13 @@ public:
           std::chrono::milliseconds(opts.SlowThresholdMs));
       addReporter(console);
     }
+    if (opts.SummaryOnly && !hasSummary)
+      addReporter(std::make_shared<reporters::SummaryReporter>());
 
     return run();
   }
 
+  /// @return See ExitCode.
   int run() {
     if (Reporters.empty()) {
       Reporters.push_back(std::make_shared<reporters::ConsoleReporter>());
@@ -690,6 +739,12 @@ public:
     Passed = Failed = Skipped = 0;
     HookErrorCount = 0;
     HasFocus = false;
+
+    const bool filtering = !FilterPattern.empty();
+    int excluded = 0;
+    if (filtering)
+      excluded = applyFilter(Root, "");
+
     dryRun(Root);
 
     for (const auto &r : Reporters)
@@ -702,13 +757,28 @@ public:
 
     runSuite(Root, 0, {}, {});
 
+    if (filtering) {
+      for (const auto &r : Reporters)
+        r->onFiltered(excluded);
+    }
+
     for (const auto &r : Reporters)
       r->onRunEnd(Passed, Failed, Skipped);
 
-    return (Failed == 0 && HookErrorCount == 0) ? 0 : 1;
+    if (Failed > 0)
+      return ExitTestFailed;
+    if (HookErrorCount > 0)
+      return ExitHookThrew;
+    if (filtering && Passed + Skipped == 0)
+      return ExitNothingRan;
+    return ExitOk;
   }
 
 private:
+  std::string FilterPattern;
+  bool FilterIsRegex = false;
+  std::regex FilterRegex;
+
   utils::Suite Root;
   std::vector<utils::Suite> Stack;
   std::vector<std::shared_ptr<reporters::IReporter>> Reporters;
@@ -888,6 +958,39 @@ private:
       for (const auto &r : Reporters)
         r->onSuiteEnd(s, depth);
     }
+  }
+
+  bool matchesFilter(const std::string &path) const {
+    if (FilterIsRegex)
+      return std::regex_search(path, FilterRegex);
+    return path.find(FilterPattern) != std::string::npos;
+  }
+
+  /// Remove every test that does not match the filter, and the suites left
+  /// empty by that. Returns the number of tests removed. Runs before dryRun
+  /// so that focus (`.only`) is resolved among the surviving tests only.
+  int applyFilter(utils::Suite &s, const std::string &prefix) {
+    const std::string path = utils::joinTestPath(prefix, s.Name);
+    int excluded = 0;
+
+    std::vector<utils::TestCase> keptTests;
+    for (auto &t : s.Tests) {
+      if (matchesFilter(utils::joinTestPath(path, t.Name)))
+        keptTests.push_back(std::move(t));
+      else
+        ++excluded;
+    }
+    s.Tests = std::move(keptTests);
+
+    std::vector<utils::Suite> keptChildren;
+    for (auto &c : s.Children) {
+      excluded += applyFilter(c, path);
+      if (!c.Tests.empty() || !c.Children.empty())
+        keptChildren.push_back(std::move(c));
+    }
+    s.Children = std::move(keptChildren);
+
+    return excluded;
   }
 
   void dryRun(utils::Suite &s) {

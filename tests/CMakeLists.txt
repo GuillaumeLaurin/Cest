@@ -8,6 +8,9 @@ add_executable(cest_tests
 )
 target_link_libraries(cest_tests PRIVATE Cest::Cest)
 
+add_executable(cest_runner_cli_fixture test_runner_cli.cpp)
+target_link_libraries(cest_runner_cli_fixture PRIVATE Cest::Cest)
+
 add_executable(cest_focus_tests test_focus.cpp)
 target_link_libraries(cest_focus_tests PRIVATE Cest::Cest)
 
@@ -37,3 +40,30 @@ endif()
 add_test(NAME cest_tests        COMMAND cest_tests)
 add_test(NAME cest_focus_tests  COMMAND cest_focus_tests)
 add_test(NAME cest_mock_tests   COMMAND cest_mock_tests)
+
+# Command-line behaviour and exit codes (see README, "Exit codes").
+# cest_runner_cli_fixture is not a test itself: CheckExitCode.cmake runs it
+# with different arguments and checks the exit code and the output.
+function(cest_add_cli_test name expected regex)
+  add_test(NAME cli_${name}
+           COMMAND ${CMAKE_COMMAND}
+                   -DEXE=$<TARGET_FILE:cest_runner_cli_fixture>
+                   -DEXPECTED=${expected}
+                   "-DOUTPUT_REGEX=${regex}"
+                   "-DARGS=${ARGN}"
+                   -P ${CMAKE_CURRENT_SOURCE_DIR}/CheckExitCode.cmake)
+endfunction()
+
+cest_add_cli_test(filter_substring    0 "Filtered: +[0-9]+ tests excluded" --filter=pass)
+cest_add_cli_test(filter_path         0 "1 passed"                         --filter=pass.first)
+cest_add_cli_test(filter_regex        0 "Tests: +1 skipped, 2 passed"      "--filter=^pass[.](first|second|skipped)$;--regex")
+cest_add_cli_test(filter_regex_short  0 "2 passed"                         "-e;--filter=pass[.](first|second)")
+cest_add_cli_test(filter_no_match     2 "Filtered: +[0-9]+ tests excluded" --filter=does-not-exist)
+cest_add_cli_test(filter_bad_regex    2 "invalid regular expression"       "--filter=(unclosed;-e")
+cest_add_cli_test(exit_failed_test    1 "1 failed"                         --filter=fail)
+cest_add_cli_test(exit_hook_threw     3 "afterAll threw"                   --filter=hook)
+cest_add_cli_test(exit_bad_option     2 "unknown option"                   --no-such-option)
+cest_add_cli_test(filter_before_focus 0 "2 passed"                         --filter=pass)
+cest_add_cli_test(focus_without_filter 0 "Focus mode activated"            "")
+cest_add_cli_test(summary_only        0 "PASS 2 FAIL 0 SKIP 1 DURATION [0-9.]+s" "--summary-only;--filter=pass")
+cest_add_cli_test(summary_only_fail   1 "PASS 0 FAIL 1 SKIP 0 DURATION"    "--summary-only;--filter=fail")

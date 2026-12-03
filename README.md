@@ -661,6 +661,9 @@ Every binary that defines `CEST_MAIN` accepts these options:
 | `--reporter=<kind>[:<file>]` | Add a reporter. Repeatable. Kinds: `console` (default), `junit`. |
 | `--output=<file>` | Output file for a `junit` reporter that has no explicit file. Defaults to `results.xml`. |
 | `--slow-threshold=<ms>` | Highlight in yellow the duration of every test slower than `<ms>` in the console reporter. |
+| `--filter=<pattern>` | Run only the tests whose full path contains `<pattern>` (see "Filtering tests"). |
+| `-e`, `--regex` | Treat the `--filter` pattern as a regular expression. |
+| `--summary-only` | Print a single line, `PASS 42 FAIL 0 SKIP 3 DURATION 1.400s`, instead of the per-test output. |
 | `-h`, `--help` | Print the usage. |
 
 ```bash
@@ -668,9 +671,36 @@ Every binary that defines `CEST_MAIN` accepts these options:
 ./cest_tests --slow-threshold=100                         # flag tests slower than 100 ms
 ./cest_tests --reporter=junit --output=results.xml        # JUnit XML only
 ./cest_tests --reporter=console --reporter=junit:results.xml   # both
+./cest_tests --filter "MockFn"                            # only tests with "MockFn" in their path
+./cest_tests --summary-only                               # one line, for scripts
 ```
 
-The exit code is `0` when every test passed, `1` when a test or a hook failed, and `2` when the command line is invalid.
+### Filtering tests
+
+`--filter` selects tests by their **full path**: the names of the enclosing `describe` blocks followed by the test name, joined with dots (`lifecycle hooks.nested suite.wraps outer hooks`). This is the same form the JUnit reporter uses for test names. The file a `TEST_SUITE` lives in is not part of the path.
+
+```bash
+./cest_tests --filter "nested suite"                 # substring, case sensitive
+./cest_tests --filter "lifecycle hooks.nested suite"  # a whole describe
+./cest_tests -e --filter "should.*throw"             # std::regex_search
+./cest_tests --regex --filter "^matchers\.(toBe|toEqual)"
+```
+
+- The match is a plain substring search by default. With `-e` / `--regex` the pattern is searched with `std::regex_search`, so it does not need to match the whole path; anchor it with `^` / `$` if you want that. An invalid regular expression is reported and the run exits with `2`.
+- Tests excluded by the filter are **not** reported as skipped; they are only counted, and the console summary ends with `Filtered: N tests excluded`. This keeps the output about the tests you asked for.
+- The filter is applied **before** focus. `it.only` / `describe.only` are resolved among the tests that survived the filter, so a focused test that the filter removes does not silence the others.
+- Hooks of a `describe` whose tests were all filtered out do not run.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | Every test that ran passed (skipped tests do not count as failures). |
+| `1` | At least one test failed. This includes a `beforeEach` / `afterEach` that threw, because it fails the test it belongs to. |
+| `2` | The command line is invalid, **or** `--filter` matched no test. Tell them apart with the message on standard error / the `Filtered:` line. |
+| `3` | A `beforeAll` / `afterAll` threw and no test failed. |
+
+If a test failed *and* a hook threw, the code is `1`. A throwing hook does not abort the run: the remaining tests still execute and the error is reported next to them.
 
 ## Reporters
 
