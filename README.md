@@ -818,6 +818,61 @@ onRunEnd(passed, failed, skipped)
 - A `beforeEach` or `afterEach` that throws is reported through `onHookError` **and** fails the test it belongs to (`onTestFail`).
 - Reporters must not throw. Keep the work in `onRunEnd` if you need the whole run (the JUnit reporter does).
 
+## Install via vcpkg
+
+`cest` is packaged as a vcpkg port (Windows and Linux; the port declares no
+macOS support yet). It is header-only; the only dependency, `tabulate`, is
+pulled in automatically.
+
+```bash
+vcpkg install cest
+```
+
+> **Status.** The port lives in this repository under
+> [`cmake/vcpkg/ports/cest`](cmake/vcpkg/ports/cest) and has not been merged into
+> the official vcpkg registry yet. Until it is, install it from this repository
+> as an overlay port:
+>
+> ```bash
+> vcpkg install cest --overlay-ports=<path-to-cest>/cmake/vcpkg/ports
+> ```
+
+In **manifest mode**, add it to your `vcpkg.json`:
+
+```json
+{
+  "dependencies": ["cest"]
+}
+```
+
+(plus `"vcpkg-configuration"` pointing at the overlay while the port is not in
+the registry: `{ "overlay-ports": ["<path-to-cest>/cmake/vcpkg/ports"] }`.)
+
+Then configure your project with the vcpkg toolchain file and link a target:
+
+```bash
+cmake -B build -DCMAKE_TOOLCHAIN_FILE=<vcpkg-root>/scripts/buildsystems/vcpkg.cmake
+cmake --build build
+ctest --test-dir build
+```
+
+```cmake
+cmake_minimum_required(VERSION 3.25)
+project(my_tests CXX)
+
+find_package(Cest CONFIG REQUIRED)
+
+add_executable(my_tests main.cpp)
+target_link_libraries(my_tests PRIVATE Cest::Cest)   # or Cest::Mock / Cest::MockStrict
+target_compile_features(my_tests PRIVATE cxx_std_20)
+
+enable_testing()
+add_test(NAME my_tests COMMAND my_tests)
+```
+
+`Cest::Mock` and `Cest::MockStrict` pull in `Cest::Cest` as well; see
+[Mocking](#mocking) for what they add.
+
 ## Build
 
 ```bash
