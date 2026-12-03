@@ -20,6 +20,10 @@
 
 #include "cest/reporters/console_reporter.hpp"
 
+#include "cest/reporters/junit_reporter.hpp"
+
+#include "cest/cli.hpp"
+
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -639,6 +643,45 @@ public:
     currentSuite().AfterEach.push_back(function);
   }
 
+  /**
+   * @brief Run with command-line options (see cest/cli.hpp for the flags).
+   * @return 0 on success, 1 if a test failed, 2 on a bad command line.
+   */
+  int run(int argc, const char *const *argv) {
+    const cli::Options opts = cli::parse(argc, argv);
+
+    if (opts.Help) {
+      std::cout << cli::usage();
+      return 0;
+    }
+    if (!opts.Error.empty()) {
+      std::cerr << "cest: " << opts.Error << "\n\n" << cli::usage();
+      return 2;
+    }
+
+    clearReporters();
+    std::vector<cli::ReporterSpec> specs = opts.Reporters;
+    if (specs.empty())
+      specs.push_back(cli::ReporterSpec{"console", ""});
+
+    for (const auto &spec : specs) {
+      if (spec.Kind == "junit") {
+        const std::string &explicitPath = spec.Path;
+        const std::string path = !explicitPath.empty()  ? explicitPath
+                                 : !opts.Output.empty() ? opts.Output
+                                                        : "results.xml";
+        addReporter(std::make_shared<reporters::JUnitReporter>(path));
+        continue;
+      }
+      auto console = std::make_shared<reporters::ConsoleReporter>();
+      console->setSlowThreshold(
+          std::chrono::milliseconds(opts.SlowThresholdMs));
+      addReporter(console);
+    }
+
+    return run();
+  }
+
   int run() {
     if (Reporters.empty()) {
       Reporters.push_back(std::make_shared<reporters::ConsoleReporter>());
@@ -772,12 +815,13 @@ private:
       std::string errMsg;
       std::string beforeEachErr;
 
+      const auto start = std::chrono::steady_clock::now();
+
       if (!runHooks(effectiveBefore, s, "beforeEach", beforeEachErr)) {
         ok = false;
         errMsg = beforeEachErr;
       }
 
-      auto start = std::chrono::steady_clock::now();
       if (ok) {
         try {
           t.Function();
@@ -792,9 +836,6 @@ private:
           errMsg = "unknown throw";
         }
       }
-      auto end = std::chrono::steady_clock::now();
-      auto duration =
-          std::chrono::duration_cast<std::chrono::nanoseconds>(end - start);
 
       std::string afterEachErr;
       if (!runHooks(effectiveAfter, s, "afterEach", afterEachErr)) {
@@ -803,6 +844,12 @@ private:
           errMsg = afterEachErr;
         }
       }
+
+      // The measured time covers the test body and its beforeEach /
+      // afterEach hooks.
+      const auto end = std::chrono::steady_clock::now();
+      const auto duration =
+          std::chrono::duration_cast<std::chrono::nanoseconds>(end - start);
 
       if (ok) {
         for (const auto &r : Reporters)
@@ -988,7 +1035,9 @@ inline void afterEach(Void function) {
   }
 
 #ifdef CEST_MAIN
-int main() { return ::cest::Runner::instance().run(); }
+int main(int argc, char **argv) {
+  return ::cest::Runner::instance().run(argc, argv);
+}
 #endif // CEST_MAIN
 
 #endif // CORE_HPP

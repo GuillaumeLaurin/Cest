@@ -1,0 +1,337 @@
+#include "cest/core.hpp"
+
+#include <chrono>
+#include <sstream>
+#include <string>
+#include <vector>
+
+namespace {
+
+using std::chrono::milliseconds;
+using std::chrono::nanoseconds;
+
+cest::utils::Suite makeSuite(const std::string &name, bool root = false,
+                             const std::string &file = "") {
+  cest::utils::Suite s;
+  s.Name = name;
+  s.File = file;
+  s.IsTestSuiteRoot = root;
+  return s;
+}
+
+cest::utils::TestCase makeTest(const std::string &name) {
+  cest::utils::TestCase t;
+  t.Name = name;
+  return t;
+}
+
+/// Fails with the full text when `haystack` has no `needle` substring.
+/// (toContain on a std::string looks for a char, not a substring.)
+void expectContains(const std::string &haystack, const std::string &needle) {
+  if (haystack.find(needle) == std::string::npos)
+    throw cest::AssertionError("expected \"" + haystack + "\"\nto contain \"" +
+                               needle + "\"");
+}
+
+/// Feeds the same event sequence the Runner would produce for:
+///
+///   file "a.cpp"
+///     describe "outer"
+///       describe "inner"
+///         it "passes"           (5 ms)
+///         it "fails"            (12 ms)
+///         it "is skipped"
+///     hook error in "outer"
+std::string junitFor() {
+  std::ostringstream out;
+  cest::reporters::JUnitReporter r(out);
+
+  const auto root = makeSuite("", true, "a.cpp");
+  const auto outer = makeSuite("outer");
+  const auto inner = makeSuite("inner");
+
+  r.onRunStart(0, true);
+  r.onSuiteStart(root, 0);
+  r.onSuiteStart(outer, 0);
+  r.onSuiteStart(inner, 1);
+  r.onTestPass(makeTest("passes"), milliseconds(5));
+  r.onTestFail(makeTest("fails"), "expected 1 to be 2\nsecond line",
+               milliseconds(12));
+  r.onTestSkip(makeTest("is skipped"));
+  r.onSuiteEnd(inner, 1);
+  r.onHookError(outer, "afterAll", "boom");
+  r.onSuiteEnd(outer, 0);
+  r.onSuiteEnd(root, 0);
+  r.onRunEnd(1, 1, 1);
+
+  return out.str();
+}
+
+/// Parse helper: builds an argv from a list of strings.
+cest::cli::Options parseArgs(const std::vector<std::string> &args) {
+  std::vector<const char *> argv{"cest"};
+  for (const auto &a : args)
+    argv.push_back(a.c_str());
+  return cest::cli::parse(static_cast<int>(argv.size()), argv.data());
+}
+
+/// Runs `body` while std::cout is redirected, and returns what was printed.
+template <typename F> std::string captureCout(F body) {
+  std::ostringstream captured;
+  auto *previous = std::cout.rdbuf(captured.rdbuf());
+  body();
+  std::cout.rdbuf(previous);
+  return captured.str();
+}
+
+/// Drives a ConsoleReporter through one passing test of the given duration.
+std::string consoleFor(cest::reporters::ConsoleReporter &r, nanoseconds d) {
+  const auto root = makeSuite("", true, "b.cpp");
+  return captureCout([&]() {
+    r.onRunStart(0, true);
+    r.onSuiteStart(root, 0);
+    r.onTestPass(makeTest("timed"), d);
+    r.onSuiteEnd(root, 0);
+    r.onRunEnd(1, 0, 0);
+  });
+}
+
+} // namespace
+
+TEST_SUITE("JUnitReporter") {
+  cest::describe("XML escaping", []() {
+    cest::it("escapes the five predefined entities", []() {
+      cest::expect(cest::reporters::JUnitReporter::escape("a&b<c>d\"e'f"))
+          .toBe(std::string("a&amp;b&lt;c&gt;d&quot;e&apos;f"));
+    });
+
+    cest::it("escapes line breaks so attributes stay on one line", []() {
+      cest::expect(cest::reporters::JUnitReporter::escape("x\ny"))
+          .toBe(std::string("x&#10;y"));
+    });
+
+    cest::it("replaces characters that are illegal in XML 1.0", []() {
+      cest::expect(cest::reporters::JUnitReporter::escape(std::string("a\x01"
+                                                                      "b")))
+          .toBe(std::string("a?b"));
+    });
+
+    cest::it("leaves plain text untouched", []() {
+      cest::expect(cest::reporters::JUnitReporter::escape("hello world"))
+          .toBe(std::string("hello world"));
+    });
+  });
+
+  cest::describe("report structure", []() {
+    cest::it("starts with an XML declaration", []() {
+      cest::expect(junitFor().rfind("<?xml version=\"1.0\"", 0)).toBe(0u);
+    });
+
+    cest::it("flattens nested describes into dotted names", []() {
+      expectContains(junitFor(), std::string("name=\"outer.inner.passes\""));
+    });
+
+    cest::it("uses the file as classname and testsuite name", []() {
+      const std::string xml = junitFor();
+      expectContains(xml, std::string("<testsuite name=\"a.cpp\""));
+      expectContains(xml, std::string("classname=\"a.cpp\""));
+    });
+
+    cest::it("reports totals", []() {
+      expectContains(junitFor(),
+                     std::string("tests=\"4\" failures=\"1\" errors=\"1\" "
+                                 "skipped=\"1\""));
+    });
+
+    cest::it("reports durations in seconds", []() {
+      const std::string xml = junitFor();
+      expectContains(xml, std::string("name=\"outer.inner.passes\" "
+                                      "time=\"0.005\""));
+      expectContains(xml, std::string("name=\"outer.inner.fails\" "
+                                      "time=\"0.012\""));
+    });
+
+    cest::it("emits <skipped/> for skipped tests",
+             []() { expectContains(junitFor(), std::string("<skipped/>")); });
+
+    cest::it("emits <failure> with the first line as message", []() {
+      const std::string xml = junitFor();
+      expectContains(xml,
+                     std::string("<failure message=\"expected 1 to be 2\""));
+      expectContains(xml, std::string("second line</failure>"));
+    });
+
+    cest::it("emits <error> for hook errors", []() {
+      const std::string xml = junitFor();
+      expectContains(xml, std::string("name=\"outer.afterAll\""));
+      expectContains(xml,
+                     std::string("<error message=\"afterAll threw: boom\""));
+    });
+
+    cest::it("escapes names and messages in the output", []() {
+      std::ostringstream out;
+      cest::reporters::JUnitReporter r(out);
+      const auto root = makeSuite("", true, "a.cpp");
+      r.onRunStart(0, true);
+      r.onSuiteStart(root, 0);
+      r.onTestFail(makeTest("a<b & \"c\""), "x < y", milliseconds(1));
+      r.onSuiteEnd(root, 0);
+      r.onRunEnd(0, 1, 0);
+
+      expectContains(out.str(),
+                     std::string("name=\"a&lt;b &amp; &quot;c&quot;\""));
+      expectContains(out.str(), std::string(">x &lt; y</failure>"));
+    });
+
+    cest::it("emits one testsuite per file", []() {
+      std::ostringstream out;
+      cest::reporters::JUnitReporter r(out);
+      const auto a = makeSuite("", true, "a.cpp");
+      const auto b = makeSuite("", true, "b.cpp");
+      r.onRunStart(0, true);
+      r.onSuiteStart(a, 0);
+      r.onTestPass(makeTest("one"), milliseconds(1));
+      r.onSuiteEnd(a, 0);
+      r.onSuiteStart(b, 0);
+      r.onTestPass(makeTest("two"), milliseconds(1));
+      r.onSuiteEnd(b, 0);
+      r.onRunEnd(2, 0, 0);
+
+      expectContains(out.str(), std::string("<testsuite name=\"a.cpp\""));
+      expectContains(out.str(), std::string("<testsuite name=\"b.cpp\""));
+    });
+  });
+}
+
+TEST_SUITE("Command line") {
+  cest::describe("defaults", []() {
+    cest::it("has no reporter and no threshold without arguments", []() {
+      const auto o = parseArgs({});
+      cest::expect(o.Error.empty()).toBeTruthy();
+      cest::expect(o.Reporters.size()).toBe(std::size_t{0});
+      cest::expect(o.SlowThresholdMs).toBe(0LL);
+      cest::expect(o.Help).toBeFalsy();
+    });
+  });
+
+  cest::describe("--reporter", []() {
+    cest::it("accepts a bare kind", []() {
+      const auto o = parseArgs({"--reporter=console"});
+      cest::expect(o.Reporters.size()).toBe(std::size_t{1});
+      cest::expect(o.Reporters[0].Kind).toBe(std::string("console"));
+    });
+
+    cest::it("accepts kind:path", []() {
+      const auto o = parseArgs({"--reporter=junit:out/results.xml"});
+      cest::expect(o.Reporters[0].Kind).toBe(std::string("junit"));
+      cest::expect(o.Reporters[0].Path).toBe(std::string("out/results.xml"));
+    });
+
+    cest::it("keeps a Windows drive letter in the path", []() {
+      const auto o = parseArgs({"--reporter=junit:C:/tmp/r.xml"});
+      cest::expect(o.Reporters[0].Path).toBe(std::string("C:/tmp/r.xml"));
+    });
+
+    cest::it("can be repeated", []() {
+      const auto o =
+          parseArgs({"--reporter=console", "--reporter=junit:r.xml"});
+      cest::expect(o.Reporters.size()).toBe(std::size_t{2});
+    });
+
+    cest::it("accepts the value as a separate argument", []() {
+      const auto o = parseArgs({"--reporter", "junit"});
+      cest::expect(o.Error.empty()).toBeTruthy();
+      cest::expect(o.Reporters[0].Kind).toBe(std::string("junit"));
+    });
+
+    cest::it("rejects an unknown reporter", []() {
+      expectContains(parseArgs({"--reporter=tap"}).Error,
+                     std::string("unknown reporter"));
+    });
+
+    cest::it("rejects a file on the console reporter", []() {
+      cest::expect(parseArgs({"--reporter=console:x"}).Error.empty())
+          .toBeFalsy();
+    });
+  });
+
+  cest::describe("--output", []() {
+    cest::it("is accepted together with a junit reporter", []() {
+      const auto o = parseArgs({"--reporter=junit", "--output=results.xml"});
+      cest::expect(o.Error.empty()).toBeTruthy();
+      cest::expect(o.Output).toBe(std::string("results.xml"));
+    });
+
+    cest::it("is rejected without a junit reporter", []() {
+      cest::expect(parseArgs({"--output=results.xml"}).Error.empty())
+          .toBeFalsy();
+    });
+  });
+
+  cest::describe("--slow-threshold", []() {
+    cest::it("parses a number of milliseconds", []() {
+      cest::expect(parseArgs({"--slow-threshold=250"}).SlowThresholdMs)
+          .toBe(250LL);
+    });
+
+    cest::it("rejects non-numeric values", []() {
+      cest::expect(parseArgs({"--slow-threshold=fast"}).Error.empty())
+          .toBeFalsy();
+      cest::expect(parseArgs({"--slow-threshold=-5"}).Error.empty())
+          .toBeFalsy();
+    });
+
+    cest::it("requires a value", []() {
+      cest::expect(parseArgs({"--slow-threshold"}).Error.empty()).toBeFalsy();
+    });
+  });
+
+  cest::describe("other arguments", []() {
+    cest::it("recognises --help and -h", []() {
+      cest::expect(parseArgs({"--help"}).Help).toBeTruthy();
+      cest::expect(parseArgs({"-h"}).Help).toBeTruthy();
+    });
+
+    cest::it("rejects unknown options", []() {
+      expectContains(parseArgs({"--nope"}).Error,
+                     std::string("unknown option"));
+    });
+
+    cest::it("rejects stray positional arguments", []() {
+      cest::expect(parseArgs({"stray"}).Error.empty()).toBeFalsy();
+    });
+  });
+}
+
+TEST_SUITE("ConsoleReporter durations") {
+  cest::describe("duration display", []() {
+    cest::it("shows the duration of every test", []() {
+      cest::reporters::ConsoleReporter r;
+      expectContains(consoleFor(r, milliseconds(12)), std::string("(12 ms)"));
+    });
+
+    cest::it("shows sub-millisecond tests as <1 ms", []() {
+      cest::reporters::ConsoleReporter r;
+      expectContains(consoleFor(r, std::chrono::microseconds(200)),
+                     std::string("(<1 ms)"));
+    });
+
+    cest::it("uses yellow only above the slow threshold", []() {
+      cest::reporters::ConsoleReporter slow;
+      slow.setSlowThreshold(milliseconds(10));
+      expectContains(consoleFor(slow, milliseconds(50)),
+                     std::string(cest::utils::yellow()) + "(50 ms)");
+
+      cest::reporters::ConsoleReporter fast;
+      fast.setSlowThreshold(milliseconds(100));
+      expectContains(consoleFor(fast, milliseconds(50)),
+                     std::string(cest::utils::gray()) + "(50 ms)");
+    });
+
+    cest::it("does not highlight anything when the threshold is 0", []() {
+      cest::reporters::ConsoleReporter r;
+      expectContains(consoleFor(r, milliseconds(5000)),
+                     std::string(cest::utils::gray()) + "(5000 ms)");
+    });
+  });
+}

@@ -4,6 +4,7 @@ add_executable(cest_tests
     main.cpp
     test_core.cpp
     test_custom.cpp
+    test_reporters.cpp
 )
 target_link_libraries(cest_tests PRIVATE Cest::Cest)
 

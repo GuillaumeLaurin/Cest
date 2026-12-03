@@ -40,6 +40,14 @@ public:
 
   ~ConsoleReporter() override = default;
 
+  /**
+   * @brief Highlight in yellow the duration of every test slower than this
+   *        threshold. A threshold of 0 (the default) disables highlighting.
+   */
+  void setSlowThreshold(std::chrono::milliseconds threshold) {
+    SlowThreshold = threshold;
+  }
+
   void onFocussed() override {
     std::cout << "\n"
               << utils::italic() << utils::gray()
@@ -239,6 +247,7 @@ private:
 
   bool UseTable = false;
   bool AutoCompact = true;
+  std::chrono::milliseconds SlowThreshold{0};
 
   std::vector<FileRecord> Files;
   std::vector<Node *> NodeStack;
@@ -337,13 +346,18 @@ private:
     }
   }
 
-  static void appendDuration(std::ostream &os,
-                             std::chrono::nanoseconds duration) {
-    auto ms =
-        std::chrono::duration_cast<std::chrono::milliseconds>(duration).count();
-    if (ms >= 1) {
-      os << " " << utils::gray() << "(" << ms << " ms)" << utils::reset();
-    }
+  void appendDuration(std::ostream &os,
+                      std::chrono::nanoseconds duration) const {
+    const auto ms =
+        std::chrono::duration_cast<std::chrono::milliseconds>(duration);
+    const bool slow = SlowThreshold.count() > 0 && ms > SlowThreshold;
+
+    os << " " << (slow ? utils::yellow() : utils::gray()) << "(";
+    if (ms.count() < 1)
+      os << "<1";
+    else
+      os << ms.count();
+    os << " ms)" << utils::reset();
   }
 
   void printSummaryJestStyle(int passed, int failed, int skipped,

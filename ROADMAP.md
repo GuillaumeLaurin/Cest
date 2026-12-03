@@ -127,21 +127,20 @@ expect(order).toHaveCalledInOrder(sendEmail, logAudit);
 
 ## 4. Reporting and CI
 
-### 4.1 🟡 JUnit XML reporter
+### 4.1 ✅ JUnit XML reporter
 
-The universal CI format — every CI system (GitHub Actions, GitLab, Jenkins, CircleCI, Azure DevOps) knows how to render JUnit XML test reports and surface failures inline on pull requests.
+> **Done.** Shipped with the `IReporter` interface (#17), per-test timing (#18) and the JUnit reporter (#19). See the README sections "Command line" and "Reporters" for the flags, the XML layout and "Writing a custom reporter".
+>
+> - `--reporter=junit --output=results.xml`, and several reporters at once: `--reporter=console --reporter=junit:results.xml`.
+> - Nested `describe` blocks are flattened into dotted names (`lifecycle hooks.nested suite.wraps outer hooks`); one `<testsuite>` per `TEST_SUITE` file.
+> - Names and messages are XML-escaped; hook errors are reported as `<error>`.
+> - The CI `junit-report` job runs the self-test with `--reporter=junit` and uploads the XML as an artifact.
+>
+> Not done yet: checking the output against a JUnit XSD, and an end-to-end check that GitHub annotates a deliberately failing pull request. Both need a real CI run.
 
-- `--reporter=junit --output=results.xml`
-- Support multiple reporters simultaneously: `--reporter=console --reporter=junit:results.xml`
-- Include per-test duration (requires wiring `std::chrono` timing into `runSuite`).
-- Map nested `describe` paths to JUnit's `<testsuite>` hierarchy. JUnit only nominally supports nesting — most consumers flatten it, so emit a flat list with dotted names: `"lifecycle hooks.nested suite.wraps outer hooks"`.
-- Escape XML properly in test names and error messages (`&`, `<`, `>`, `"`, `'`).
+### 4.2 ✅ Per-test timing
 
-**Implementation notes.** Abstract the current console output behind a `Reporter` interface with `onSuiteStart`, `onTestPass`, `onTestFail`, `onRunEnd`. Current coloured output becomes `ConsoleReporter`; `JUnitReporter` writes XML on `onRunEnd`. Low risk if done before the other features churn the runner.
-
-### 4.2 🟢 Per-test timing
-
-A prerequisite for 4.1 but useful on its own. Print `(12ms)` after each test name; flag slow tests in yellow above a threshold (`--slow-threshold=100ms`).
+> **Done.** Every test shows its duration in the console reporter, measured around the test body and its `beforeEach` / `afterEach` hooks: `(12 ms)`, or `(<1 ms)`. `--slow-threshold=<ms>` prints the duration of slower tests in yellow.
 
 ### 4.3 🟢 Exit codes and summary line
 
@@ -225,7 +224,7 @@ Today the macro uses `__LINE__` to avoid symbol collisions. It works but produce
 With the matcher parity (#2.1), focus/skip (#1.2), custom matchers (#2.2), and Windows hot-patch (#3.1) all done, the next priorities are:
 
 1. **1.3 CLI filtering** — once the suite has a few dozen tests it becomes painful to run only one. The skip/focus plumbing from 1.2 already exists; filtering is a thin layer on top.
-2. **4.1 JUnit reporter** (plus **4.2 timing** as a prerequisite) — unlocks CI integration.
+2. ~~**4.1 JUnit reporter** (plus **4.2 timing** as a prerequisite)~~ — done.
 3. **5.0 Code coverage** — pairs naturally with the JUnit reporter; same CI run produces both artifacts. Do it right after 4.1 while you're still in "CI wiring" mode.
 4. **3.2 VTable-based mocking** — small effort, completes the mocking story for virtual methods. Natural follow-up to the hot-patch work.
 5. **1.1 Randomization** — valuable but can wait until the suite is big enough that ordering bugs become plausible.
