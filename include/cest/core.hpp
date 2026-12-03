@@ -28,6 +28,10 @@
 
 #include "cest/utils/test_path.hpp"
 
+#include "cest/utils/ordering.hpp"
+
+#include "cest/utils/failure_cache.hpp"
+
 #include "cest/cli.hpp"
 
 #include <chrono>
@@ -729,6 +733,42 @@ public:
     FilterRegex = useRegex ? std::regex(pattern) : std::regex();
   }
 
+  /**
+   * @brief Shuffle the order of sibling tests, sibling describe blocks and
+   *        hooks of the same kind. The same seed gives the same order.
+   *
+   * Hooks keep their meaning: beforeAll / afterAll / beforeEach / afterEach
+   * still wrap the tests they belong to, only the order *among hooks of the
+   * same kind in one suite* changes. Off by default when you call run()
+   * yourself; run(argc, argv) turns it on unless `--no-random` is passed.
+   *
+   * @param seed Seed to use. Without one, a fresh seed is generated and
+   *             reported through Reporter::onRandomSeed.
+   */
+  void setRandomOrder(bool enabled,
+                      std::optional<std::uint64_t> seed = std::nullopt) {
+    RandomOrder = enabled;
+    RandomSeed = seed;
+  }
+
+  /**
+   * @brief Remember which tests failed in `directory`, and optionally run
+   *        them first.
+   *
+   * After every run the failures are written to
+   * `<directory>/last-failures.txt`. With `failedFirst`, tests that failed
+   * last time run before the others (at every level of the describe tree, so
+   * hooks keep wrapping their own tests). With `failedOnly`, only those
+   * tests run.
+   */
+  void setFailureCache(const std::string &directory, bool failedFirst = false,
+                       bool failedOnly = false) {
+    UseCache = true;
+    CacheDirectory = directory;
+    FailedFirst = failedFirst || failedOnly;
+    FailedOnly = failedOnly;
+  }
+
   /// Exit codes returned by run().
   enum ExitCode : int {
     ExitOk = 0,         ///< Every test passed.
@@ -762,6 +802,11 @@ public:
         return ExitNothingRan;
       }
     }
+
+    setRandomOrder(opts.Randomize,
+                   opts.HasSeed ? std::optional(opts.Seed) : std::nullopt);
+    if (!opts.NoCache)
+      setFailureCache(opts.CachePath, opts.FailedFirst, opts.FailedFirstOnly);
 
     clearReporters();
     std::vector<cli::ReporterSpec> specs = opts.Reporters;
@@ -809,15 +854,58 @@ public:
       std::cerr << "cest: warning: " << warning << '\n';
     DuplicateSuiteWarnings.clear();
 
-    const bool filtering = !FilterPattern.empty();
+    RanPaths.clear();
+    FailedPaths.clear();
+    PathStack.clear();
+
+    // What failed last time (only read when the cache is in use).
+    std::vector<std::string> previousFailures;
+    if (UseCache) {
+      std::string warning;
+      previousFailures = utils::FailureCache(CacheDirectory).load(warning);
+      if (!warning.empty())
+        std::cerr << "cest: warning: " << warning << ", ignoring it\n";
+    }
+    const std::set<std::string> failedBefore(previousFailures.begin(),
+                                             previousFailures.end());
+
+    // 1. Filter, 2. failed-only, 3. order, 4. focus (dryRun).
+    bool filtering = !FilterPattern.empty();
     int excluded = 0;
-    if (filtering)
-      excluded = applyFilter(Root, "");
+    if (filtering) {
+      excluded += applyFilter(Root, "", [this](const std::string &path) {
+        return matchesFilter(path);
+      });
+    }
+
+    // With nothing in the cache, --failed-first-only has nothing to narrow
+    // down to, so it runs everything (like pytest's --last-failed).
+    if (FailedOnly && !failedBefore.empty()) {
+      filtering = true;
+      excluded += applyFilter(Root, "", [&failedBefore](const std::string &p) {
+        return failedBefore.count(p) > 0;
+      });
+    }
+
+    std::uint64_t seed = 0;
+    std::unique_ptr<utils::Shuffler> shuffler;
+    if (RandomOrder) {
+      seed = RandomSeed ? *RandomSeed : utils::makeRandomSeed();
+      shuffler = std::make_unique<utils::Shuffler>(seed);
+    }
+    if (shuffler || (FailedFirst && !failedBefore.empty()))
+      orderTree(Root, "", FailedFirst ? failedBefore : std::set<std::string>(),
+                shuffler.get());
 
     dryRun(Root);
 
     for (const auto &r : Reporters)
-      r->onRunStart(/*seed=*/0, /*passed=*/true);
+      r->onRunStart(seed, /*passed=*/true);
+
+    if (RandomOrder) {
+      for (const auto &r : Reporters)
+        r->onRandomSeed(seed);
+    }
 
     if (HasFocus) {
       for (const auto &r : Reporters)
@@ -834,6 +922,14 @@ public:
     for (const auto &r : Reporters)
       r->onRunEnd(Passed, Failed, Skipped);
 
+    if (UseCache) {
+      std::string error;
+      const auto next =
+          utils::FailureCache::merge(previousFailures, RanPaths, FailedPaths);
+      if (!utils::FailureCache(CacheDirectory).save(next, error))
+        std::cerr << "cest: warning: " << error << "\n";
+    }
+
     if (Failed > 0)
       return ExitTestFailed;
     if (HookErrorCount > 0)
@@ -844,6 +940,18 @@ public:
   }
 
 private:
+  bool RandomOrder = false;
+  std::optional<std::uint64_t> RandomSeed;
+
+  bool UseCache = false;
+  std::string CacheDirectory;
+  bool FailedFirst = false;
+  bool FailedOnly = false;
+
+  std::set<std::string> RanPaths;       ///< Tests executed in this run.
+  std::vector<std::string> FailedPaths; ///< Tests that failed in this run.
+  std::vector<std::string> PathStack;   ///< Names of the suites being run.
+
   std::string FilterPattern;
   bool FilterIsRegex = false;
   std::regex FilterRegex;
@@ -922,6 +1030,8 @@ private:
         r->onSuiteStart(s, depth);
     }
 
+    PathStack.push_back(s.Name);
+
     int childDepth = isReportable ? depth + 1 : depth;
     // The IsTestSuiteRoot wrapper is transparent to indentation: its children
     // appear at the same logical depth as if the wrapper didn't exist.
@@ -999,11 +1109,15 @@ private:
       const auto duration =
           std::chrono::duration_cast<std::chrono::nanoseconds>(end - start);
 
+      const std::string testPath = utils::joinTestPath(currentPath(), t.Name);
+      RanPaths.insert(testPath);
+
       if (ok) {
         for (const auto &r : Reporters)
           r->onTestPass(t, duration);
         ++Passed;
       } else {
+        FailedPaths.push_back(testPath);
         for (const auto &r : Reporters)
           r->onTestFail(t, errMsg, duration);
         ++Failed;
@@ -1032,6 +1146,8 @@ private:
       runHooks(s.AfterAll, s, "afterAll", afterAllErr);
     }
 
+    PathStack.pop_back();
+
     if (isReportable) {
       for (const auto &r : Reporters)
         r->onSuiteEnd(s, depth);
@@ -1044,16 +1160,17 @@ private:
     return path.find(FilterPattern) != std::string::npos;
   }
 
-  /// Remove every test that does not match the filter, and the suites left
+  /// Remove every test whose full path `keep` rejects, and the suites left
   /// empty by that. Returns the number of tests removed. Runs before dryRun
   /// so that focus (`.only`) is resolved among the surviving tests only.
-  int applyFilter(utils::Suite &s, const std::string &prefix) {
+  int applyFilter(utils::Suite &s, const std::string &prefix,
+                  const std::function<bool(const std::string &)> &keep) {
     const std::string path = utils::joinTestPath(prefix, s.Name);
     int excluded = 0;
 
     std::vector<utils::TestCase> keptTests;
     for (auto &t : s.Tests) {
-      if (matchesFilter(utils::joinTestPath(path, t.Name)))
+      if (keep(utils::joinTestPath(path, t.Name)))
         keptTests.push_back(std::move(t));
       else
         ++excluded;
@@ -1062,13 +1179,66 @@ private:
 
     std::vector<utils::Suite> keptChildren;
     for (auto &c : s.Children) {
-      excluded += applyFilter(c, path);
+      excluded += applyFilter(c, path, keep);
       if (!c.Tests.empty() || !c.Children.empty())
         keptChildren.push_back(std::move(c));
     }
     s.Children = std::move(keptChildren);
 
     return excluded;
+  }
+
+  static bool containsFailure(const utils::Suite &s, const std::string &prefix,
+                              const std::set<std::string> &failed) {
+    const std::string path = utils::joinTestPath(prefix, s.Name);
+    for (const auto &t : s.Tests) {
+      if (failed.count(utils::joinTestPath(path, t.Name)) > 0)
+        return true;
+    }
+    for (const auto &c : s.Children) {
+      if (containsFailure(c, path, failed))
+        return true;
+    }
+    return false;
+  }
+
+  /// Reorder the tree in place: tests (and describe blocks holding tests)
+  /// that failed last time come first, in registration order; everything else
+  /// is shuffled when `shuffler` is given. Hooks of the same kind within a
+  /// suite are shuffled too. Does nothing to a suite's own hooks without a
+  /// shuffler.
+  void orderTree(utils::Suite &s, const std::string &prefix,
+                 const std::set<std::string> &failed,
+                 utils::Shuffler *shuffler) {
+    const std::string path = utils::joinTestPath(prefix, s.Name);
+
+    if (shuffler != nullptr) {
+      shuffler->shuffle(s.BeforeAll);
+      shuffler->shuffle(s.AfterAll);
+      shuffler->shuffle(s.BeforeEach);
+      shuffler->shuffle(s.AfterEach);
+    }
+
+    utils::orderItems(
+        s.Tests,
+        [&](const utils::TestCase &t) {
+          return failed.count(utils::joinTestPath(path, t.Name)) > 0;
+        },
+        shuffler);
+    utils::orderItems(
+        s.Children,
+        [&](const utils::Suite &c) { return containsFailure(c, path, failed); },
+        shuffler);
+
+    for (auto &c : s.Children)
+      orderTree(c, path, failed, shuffler);
+  }
+
+  std::string currentPath() const {
+    std::string path;
+    for (const auto &name : PathStack)
+      path = utils::joinTestPath(path, name);
+    return path;
   }
 
   void dryRun(utils::Suite &s) {

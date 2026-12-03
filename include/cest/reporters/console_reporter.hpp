@@ -159,6 +159,11 @@ public:
     HookErrors.push_back({Files.back().Path, suite.Name, hookName, message});
   }
 
+  void onRandomSeed(uint64_t seed) override {
+    std::cout << utils::gray() << "Random seed: " << seed << utils::reset()
+              << "\n";
+  }
+
   void onFiltered(int excluded) override {
     FilterActive = true;
     Excluded = excluded;

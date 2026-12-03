@@ -12,6 +12,8 @@ function(cest_sources out_headers)
     cest/reporters/junit_reporter.hpp
     cest/reporters/summary_reporter.hpp
     cest/utils/test_path.hpp
+    cest/utils/ordering.hpp
+    cest/utils/failure_cache.hpp
     cest/utils/math.hpp
     cest/utils/suite.hpp
     cest/utils/test_case.hpp
@@ -41,7 +43,9 @@ function(cest_sources_mock out_headers)
 
   list(APPEND headers
     cest/macros/attributes.hpp
+    cest/mocks/call_order.hpp
     cest/mocks/mock.hpp
+    cest/mocks/spy.hpp
     cest/mocks/hot_patch.hpp
     cest/mocks/hot_patch_method.hpp
     mocks.hpp

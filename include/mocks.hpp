@@ -5,6 +5,8 @@
 
 #include "cest/mocks/mock.hpp"
 
+#include "cest/mocks/spy.hpp"
+
 #include "cest/mocks/hot_patch.hpp"
 
 #include "cest/mocks/hot_patch_method.hpp"

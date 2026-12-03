@@ -13,17 +13,11 @@ A pragmatic plan for turning Cest from a working Jest-style test library into so
 
 ## 1. Test execution control
 
-### 1.1 🟡 Test randomization
+### 1.1 ✅ Test randomization
 
-Shuffle test and hook order to surface hidden ordering dependencies, the way Jest does with `--randomize` and RSpec does by default.
-
-- Randomize the order of `it` blocks within each `describe`.
-- Randomize the order of sibling `describe` blocks.
-- **Do not** randomize `beforeAll` / `afterAll` / `beforeEach` / `afterEach` relative to the tests they wrap — their ordering is semantic, not incidental. But when a suite registers multiple hooks of the same kind, their relative order *can* be shuffled to catch suites that rely on registration order.
-- Seed must be printable and reproducible: `--seed=12345` on the CLI, and the runner prints `Random seed: 12345` at the top of every run so a failing CI build can be reproduced locally.
-- Default: randomized. Opt out with `--no-random` for debugging.
-
-**Implementation notes.** `std::shuffle` with `std::mt19937` seeded from `std::random_device` (or the CLI flag). Shuffling happens in `Runner::run()` just before `runSuite` is first called — walk the tree once and shuffle in place on mutable copies.
+> **Done.** `it` blocks, sibling `describe` blocks and hooks of the same kind are shuffled by default. The seed is printed on every run (`Random seed: 12345`), replayed with `--seed=<N>`, and gives the same order on every platform; `--no-random` turns shuffling off. Shipped together with `--failed-first` (failed tests first, backed by `.cest-cache/last-failures.txt`). See the README sections "Random order" and "Running failed tests first".
+>
+> Making the existing self-tests pass under every seed exposed four tests that relied on their siblings' order. They now check their counters in an `afterAll`.
 
 ### 1.2 ✅ `it.skip` / `it.only` and `describe.skip` / `describe.only`
 
@@ -85,9 +79,11 @@ Hot-patching today rewrites function code, which is shared across all instances 
 
 **Implementation notes.** This is a separate tool from `hotpatch` — it doesn't touch executable memory at all, just data. No `VirtualProtect` / `mprotect` needed for the per-instance variant; the class-wide variant does need write access to the vtable section.
 
-### 3.3 🟡 Spy on existing callables
+### 3.3 ✅ Spy on existing callables
 
-`MockFn` today is a standalone mock. Add a `spyOn` equivalent that wraps an existing `std::function` or lambda, forwards calls to it, *and* records them.
+> **Done.** `spy()` in `cest/mocks/spy.hpp`; see the README section "Spying on an existing callable".
+
+`MockFn` was a standalone mock. `spy()` is the `spyOn` equivalent that wraps an existing `std::function` or lambda, forwards calls to it, *and* records them.
 
 ```cpp
 auto real = [](int a, int b) { return a + b; };
@@ -98,7 +94,9 @@ expect(spied).toHaveBeenCalledWith(1, 2);
 
 Useful when the production code passes you a functor and you just want to observe it without reimplementing behavior.
 
-### 3.4 🟢 Call-order assertions across mocks
+### 3.4 ✅ Call-order assertions across mocks
+
+> **Done.** `CallOrder` and `toHaveCalledInOrder` in `cest/mocks/`; see the README section "Asserting call order across mocks".
 
 Jest has `mock.calls` per mock but lacks cross-mock ordering out of the box. Add a global call log (opt-in) so users can assert "`sendEmail` was called before `logAudit`".
 
@@ -123,7 +121,7 @@ expect(order).toHaveCalledInOrder(sendEmail, logAudit);
 > - Names and messages are XML-escaped; hook errors are reported as `<error>`.
 > - The CI `junit-report` job runs the self-test with `--reporter=junit` and uploads the XML as an artifact.
 >
-> Not done yet: checking the output against a JUnit XSD, and an end-to-end check that GitHub annotates a deliberately failing pull request. Both need a real CI run.
+> The CI job now also validates the report against `.github/schemas/junit.xsd` and annotates failures on the pull request (`mikepenz/action-junit-report`). Not done: an end-to-end check that GitHub annotates a deliberately failing pull request. That needs a real CI run.
 
 ### 4.2 ✅ Per-test timing
 
@@ -139,7 +137,9 @@ expect(order).toHaveCalledInOrder(sendEmail, logAudit);
 
 ## 5. Code coverage
 
-### 5.0 🔴 Unit test coverage reporting
+### 5.0 ✅ Unit test coverage reporting
+
+> **Done.** `CEST_ENABLE_COVERAGE`, `cest_add_coverage_target()` (`cmake/Modules/CestCoverage.cmake`) and a `coverage` CI job that uploads the LCOV file and HTML report as an artifact. See the README section "Code coverage". Not done: publishing to Codecov (needs a repository token), MSVC (documented as unsupported natively; use Clang-CL).
 
 Know which lines, branches, and functions are actually exercised by the test suite. Essential for any codebase that wants to claim it's tested — and a natural CI artifact alongside the JUnit reporter from 4.1.
 
@@ -197,6 +197,6 @@ With the matcher parity (#2.1), focus/skip (#1.2), custom matchers (#2.2), and W
 2. ~~**4.1 JUnit reporter** (plus **4.2 timing** as a prerequisite)~~ — done.
 3. **5.0 Code coverage** — pairs naturally with the JUnit reporter; same CI run produces both artifacts. Do it right after 4.1 while you're still in "CI wiring" mode.
 4. **3.2 VTable-based mocking** — small effort, completes the mocking story for virtual methods. Natural follow-up to the hot-patch work.
-5. **1.1 Randomization** — valuable but can wait until the suite is big enough that ordering bugs become plausible.
+5. ~~**1.1 Randomization**~~ (done) — valuable but can wait until the suite is big enough that ordering bugs become plausible.
 6. **3.3 / 3.4 Mock enhancements** — nice to have, rarely blocking.
 7. **6.x Ergonomics** — polish, do last.

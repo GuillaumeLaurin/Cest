@@ -621,6 +621,57 @@ Jest-style API available: `mockReturnValue`, `mockReturnValueOnce` (queue), `moc
  
 This tier ships in the `Cest::Cest` (core) target — no extra link required.
  
+#### Spying on an existing callable
+
+`spy(callable)` wraps a lambda, a `std::function` or a function pointer in a
+`MockFn` that **forwards every call to the original and records it**, like
+Jest's `jest.spyOn`. You get the whole `MockFn` API (`callCount()`, `calls()`,
+`toHaveBeenCalledWith`, ...) without reimplementing the behaviour:
+
+```cpp
+auto real = [](int a, int b) { return a + b; };
+auto spied = spy(real);
+
+spied(1, 2);                              // returns 3, and is recorded
+expect(spied).toHaveBeenCalledWith(1, 2);
+expect(spied.callCount()).toBe(std::size_t(1));
+```
+
+`mockClear()` forgets the calls but keeps forwarding; `mockImplementation(...)`
+replaces the original; `mockReset()` removes it. Take parameters by value or by
+const reference (calls are recorded by value).
+
+#### Asserting call order across mocks
+
+Give mocks a shared `CallOrder` and assert that they ran in a given sequence.
+`toHaveCalledInOrder` checks a *subsequence*: other calls may happen in
+between, only the relative order of the mocks you list matters. Listing a mock
+twice expects it to have been called twice.
+
+```cpp
+CallOrder order;
+MockFn<void(std::string)> chargeCard{order, "chargeCard"};   // name is optional
+MockFn<void(std::string)> sendReceipt{order, "sendReceipt"};
+MockFn<void(std::string)> logAudit{order, "logAudit"};
+
+checkout(chargeCard, sendReceipt, logAudit);  // code under test
+
+expect(order).toHaveCalledInOrder(chargeCard, sendReceipt);
+expect(order).toHaveCalledInOrder(chargeCard, logAudit);
+expect(order).Not().toHaveCalledInOrder(logAudit, chargeCard);
+```
+
+A failure prints the recorded sequence:
+
+```
+expect(callOrder).toHaveCalledInOrder(sendReceipt, chargeCard)
+  recorded calls: chargeCard, sendReceipt, logAudit
+  stopped matching at: chargeCard
+```
+
+`spy(order, callable)` creates a spy that takes part in the ordering. Mocks that
+were not constructed with the `CallOrder` are simply not recorded.
+
 ### Tier B: `hotpatch()` — runtime interception
  
 For cases where you **cannot** modify the calling code: free functions from a third-party library, existing non-virtual methods that you do not want to templatize. Rewrites the first instructions of the target function with a jump to your replacement, and restores on guard destruction.
@@ -719,6 +770,12 @@ Every binary that defines `CEST_MAIN` accepts these options:
 | `--filter=<pattern>` | Run only the tests whose full path contains `<pattern>` (see "Filtering tests"). |
 | `-e`, `--regex` | Treat the `--filter` pattern as a regular expression. |
 | `--summary-only` | Print a single line, `PASS 42 FAIL 0 SKIP 3 DURATION 1.400s`, instead of the per-test output. |
+| `--seed=<N>` | Seed of the random test order. Printed at the top of every run. |
+| `--no-random` | Run tests in registration order instead of shuffling them. |
+| `-ff`, `--failed-first` | Run the tests that failed last time first. |
+| `--failed-first-only` | Run only the tests that failed last time. |
+| `--cache-path <dir>` | Directory of the failure cache. Defaults to `.cest-cache`. |
+| `--no-cache` | Neither read nor write the failure cache. |
 | `-h`, `--help` | Print the usage. |
 
 ```bash
@@ -745,6 +802,72 @@ Every binary that defines `CEST_MAIN` accepts these options:
 - Tests excluded by the filter are **not** reported as skipped; they are only counted, and the console summary ends with `Filtered: N tests excluded`. This keeps the output about the tests you asked for.
 - The filter is applied **before** focus. `it.only` / `describe.only` are resolved among the tests that survived the filter, so a focused test that the filter removes does not silence the others.
 - Hooks of a `describe` whose tests were all filtered out do not run.
+
+### Random order
+
+Tests that only pass when they run in a particular order are bugs waiting for a bad day. By default `cest` shuffles the order of:
+
+- the `it` blocks of each `describe`,
+- sibling `describe` blocks (and the `TEST_SUITE` files themselves),
+- hooks of the **same kind** registered in one suite (two `beforeEach` in the same `describe`, say).
+
+`beforeAll` / `afterAll` / `beforeEach` / `afterEach` keep wrapping the tests they belong to: only the order *among* hooks of one kind changes, never when they run relative to the tests.
+
+Every randomized run prints its seed first:
+
+```
+Random seed: 482910337
+```
+
+If a run fails, replay exactly the same order with it:
+
+```bash
+./cest_tests --seed=482910337
+```
+
+The seed gives the same order on every platform: the shuffle is a Fisher–Yates driven directly by `std::mt19937_64`, not by `std::shuffle`, whose result differs between standard libraries. A seed copied from a Linux CI log reproduces on your Windows laptop.
+
+Use `--no-random` to run in registration order (handy when debugging). With `--seed` and `--no-random` together the command line is rejected.
+
+A test must not rely on a sibling having run before it. To check something once all the tests of a `describe` have run, use an `afterAll` instead of a last `it`:
+
+```cpp
+cest::describe("counts calls", []() {
+  static int calls = 0;
+  cest::afterEach([]() { ++calls; });
+
+  cest::it("first", []() {});
+  cest::it("second", []() {});
+
+  cest::afterAll([]() { cest::expect(calls).toBe(2); });
+});
+```
+
+When you drive the `Runner` yourself, randomization is off unless you call `Runner::instance().setRandomOrder(true)`; `run(argc, argv)` turns it on.
+
+### Running failed tests first
+
+After every run `cest` records the tests that failed in `.cest-cache/last-failures.txt`, one test path per line (the same dotted paths as `--filter`):
+
+```
+expect().toBe compares equality
+lifecycle hooks.nested suite.wraps outer hooks
+```
+
+```bash
+./cest_tests                     # a test fails; it is written to the cache
+./cest_tests --failed-first      # ...so it runs first this time (-ff)
+./cest_tests --failed-first-only # ...or run nothing else
+```
+
+- The **first run** creates the cache but does not reorder anything. A run in which every test passes empties it.
+- `--failed-first` moves previously failed tests to the front **at every level of the tree**: a `describe` that contains one runs before its siblings, and inside it the failed tests run before the others. Hooks therefore keep wrapping their own tests. Failed tests keep their registration order; with `--seed` (the default), everything else is shuffled.
+- `--failed-first-only` runs only the cached tests and reports the others in the `Filtered:` line. With an empty cache it runs everything.
+- The filter (`--filter`) is applied first, then the failed tests are moved to the front, and `.only` is still respected.
+- A run that executes only some of the tests (`--filter`, `.only`, `--failed-first-only`) keeps the failures of the tests it did not run, so it never "forgets" a failure it did not look at.
+- A cache that cannot be read is reported as a warning and ignored. Tests that no longer exist are silently skipped.
+- `--cache-path <dir>` moves the cache, `--no-cache` turns it off (it cannot be combined with `--failed-first`). The cache is local state: add `.cest-cache/` to your `.gitignore` and do not rely on it in CI.
+- Several test binaries that run in the same directory share one cache; give each its own `--cache-path` (or use `--no-cache`) if that matters.
 
 ### Exit codes
 
@@ -785,6 +908,7 @@ Every CI system understands JUnit XML. `--reporter=junit` writes one `<testsuite
 - A failing test is a `<failure>`. A hook that throws is an `<error>` on a test case named after the suite and the hook (`outer.afterAll`). A skipped test is `<skipped/>`.
 - Names and messages are XML-escaped (`& < > " '`), and characters that are illegal in XML 1.0 are replaced with `?`.
 - Missing parent directories of the output file are created.
+- The CI job validates the report against [`.github/schemas/junit.xsd`](.github/schemas/junit.xsd) with `xmllint`, uploads it as an artifact and turns failures into annotations on the pull request.
 
 ### Writing a custom reporter
 
@@ -847,6 +971,63 @@ onRunEnd(passed, failed, skipped)
 - The synthetic root suite and unnamed suites do not produce `onSuiteStart` / `onSuiteEnd`.
 - A `beforeEach` or `afterEach` that throws is reported through `onHookError` **and** fails the test it belongs to (`onTestFail`).
 - Reporters must not throw. Keep the work in `onRunEnd` if you need the whole run (the JUnit reporter does).
+
+## Code coverage
+
+`cest` does not ship a coverage collector: it wires CMake to the one your
+compiler already has.
+
+```bash
+cmake -B build -DBUILD_TESTS=ON -DCEST_ENABLE_COVERAGE=ON
+cmake --build build
+cmake --build build --target coverage
+```
+
+`CEST_ENABLE_COVERAGE=ON` adds the instrumentation flags (`-O0 -g` too, so the
+numbers mean something):
+
+| Compiler | Flags | Report tools |
+| --- | --- | --- |
+| GCC | `--coverage` | `lcov` + `genhtml` |
+| Clang | `-fprofile-instr-generate -fcoverage-mapping` | `llvm-cov`, `llvm-profdata` |
+| MSVC | none — not supported natively, a warning is printed | use Clang-CL, or an external tool such as OpenCppCoverage |
+
+The `coverage` target runs `ctest`, then writes `build/coverage/coverage.lcov`
+and an HTML report in `build/coverage/html/` (open `index.html`). If the report
+tools are missing, configuring prints a warning and the target is not created.
+
+**Exclusions.** Percentages are only meaningful if they describe *your* code, so
+the report leaves out the framework headers (`include/cest/`), `examples/`,
+`tests/`, vcpkg packages and system headers. Change the list with the cache
+variable `CEST_COVERAGE_EXCLUDE`, or per target with `EXCLUDE`. To measure
+`cest` itself, configure with `-DCEST_COVERAGE_INCLUDE_FRAMEWORK=ON`.
+
+**In your own project**, create the target from your test executables:
+
+```cmake
+include(CestCoverage)            # from cest's cmake/Modules
+cest_enable_coverage_flags()     # before the targets you want instrumented
+# ... add_executable(my_tests ...) and add_test(...) ...
+cest_add_coverage_target(coverage DEPENDS my_tests EXCLUDE "*/generated/*")
+```
+
+**GitHub Actions** (this is what the repository's own `coverage` job does; swap
+the last step for Codecov if you use it):
+
+```yaml
+- run: sudo apt-get install -y lcov
+- run: cmake -B build -DBUILD_TESTS=ON -DCEST_ENABLE_COVERAGE=ON
+- run: cmake --build build --parallel
+- run: cmake --build build --target coverage
+- uses: actions/upload-artifact@v4
+  with: { name: coverage-report, path: build/coverage/ }
+# or:
+- uses: codecov/codecov-action@v4
+  with: { files: build/coverage/coverage.lcov }
+```
+
+Line coverage is a floor, not a target: a suite can execute every line and still
+miss most branches.
 
 ## Install via vcpkg
 
@@ -936,6 +1117,13 @@ Everything else follows LLVM. The points that come up most often in review:
 - **Include order.** Corresponding header first, then a blank line, then C++ standard library headers, then third-party, then project headers. Each group alphabetized.
 - **Braces.** Attached, LLVM-style: `if (x) {`, not `if (x)\n{`.
 - **Line length.** 80 columns. This is not negotiable for new code. Existing code that violates it can be reformatted in the same patch that touches it, but do not submit drive-by reformats.
+- **Formatting is enforced by CI.** The `.clang-format` at the repo root is the source of truth, and the `clang-format` job fails if it would change any file. Before committing, run it on what you touched (clang-format 22, `pip install "clang-format~=22.1"`):
+
+    ```bash
+    clang-format -i include/**/*.hpp examples/*.cpp tests/*.cpp
+    ```
+
+    (`git ls-files '*.hpp' '*.cpp' | xargs clang-format -i` covers everything, including files in other folders.)
 
 When in doubt, read a neighbouring file and match it. If the neighbouring file is wrong, fix it in a dedicated commit, not bundled with a feature.
 
