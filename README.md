@@ -664,6 +664,12 @@ Every binary that defines `CEST_MAIN` accepts these options:
 | `--filter=<pattern>` | Run only the tests whose full path contains `<pattern>` (see "Filtering tests"). |
 | `-e`, `--regex` | Treat the `--filter` pattern as a regular expression. |
 | `--summary-only` | Print a single line, `PASS 42 FAIL 0 SKIP 3 DURATION 1.400s`, instead of the per-test output. |
+| `--seed=<N>` | Seed of the random test order. Printed at the top of every run. |
+| `--no-random` | Run tests in registration order instead of shuffling them. |
+| `-ff`, `--failed-first` | Run the tests that failed last time first. |
+| `--failed-first-only` | Run only the tests that failed last time. |
+| `--cache-path <dir>` | Directory of the failure cache. Defaults to `.cest-cache`. |
+| `--no-cache` | Neither read nor write the failure cache. |
 | `-h`, `--help` | Print the usage. |
 
 ```bash
@@ -690,6 +696,72 @@ Every binary that defines `CEST_MAIN` accepts these options:
 - Tests excluded by the filter are **not** reported as skipped; they are only counted, and the console summary ends with `Filtered: N tests excluded`. This keeps the output about the tests you asked for.
 - The filter is applied **before** focus. `it.only` / `describe.only` are resolved among the tests that survived the filter, so a focused test that the filter removes does not silence the others.
 - Hooks of a `describe` whose tests were all filtered out do not run.
+
+### Random order
+
+Tests that only pass when they run in a particular order are bugs waiting for a bad day. By default `cest` shuffles the order of:
+
+- the `it` blocks of each `describe`,
+- sibling `describe` blocks (and the `TEST_SUITE` files themselves),
+- hooks of the **same kind** registered in one suite (two `beforeEach` in the same `describe`, say).
+
+`beforeAll` / `afterAll` / `beforeEach` / `afterEach` keep wrapping the tests they belong to: only the order *among* hooks of one kind changes, never when they run relative to the tests.
+
+Every randomized run prints its seed first:
+
+```
+Random seed: 482910337
+```
+
+If a run fails, replay exactly the same order with it:
+
+```bash
+./cest_tests --seed=482910337
+```
+
+The seed gives the same order on every platform: the shuffle is a Fisher–Yates driven directly by `std::mt19937_64`, not by `std::shuffle`, whose result differs between standard libraries. A seed copied from a Linux CI log reproduces on your Windows laptop.
+
+Use `--no-random` to run in registration order (handy when debugging). With `--seed` and `--no-random` together the command line is rejected.
+
+A test must not rely on a sibling having run before it. To check something once all the tests of a `describe` have run, use an `afterAll` instead of a last `it`:
+
+```cpp
+cest::describe("counts calls", []() {
+  static int calls = 0;
+  cest::afterEach([]() { ++calls; });
+
+  cest::it("first", []() {});
+  cest::it("second", []() {});
+
+  cest::afterAll([]() { cest::expect(calls).toBe(2); });
+});
+```
+
+When you drive the `Runner` yourself, randomization is off unless you call `Runner::instance().setRandomOrder(true)`; `run(argc, argv)` turns it on.
+
+### Running failed tests first
+
+After every run `cest` records the tests that failed in `.cest-cache/last-failures.txt`, one test path per line (the same dotted paths as `--filter`):
+
+```
+expect().toBe compares equality
+lifecycle hooks.nested suite.wraps outer hooks
+```
+
+```bash
+./cest_tests                     # a test fails; it is written to the cache
+./cest_tests --failed-first      # ...so it runs first this time (-ff)
+./cest_tests --failed-first-only # ...or run nothing else
+```
+
+- The **first run** creates the cache but does not reorder anything. A run in which every test passes empties it.
+- `--failed-first` moves previously failed tests to the front **at every level of the tree**: a `describe` that contains one runs before its siblings, and inside it the failed tests run before the others. Hooks therefore keep wrapping their own tests. Failed tests keep their registration order; with `--seed` (the default), everything else is shuffled.
+- `--failed-first-only` runs only the cached tests and reports the others in the `Filtered:` line. With an empty cache it runs everything.
+- The filter (`--filter`) is applied first, then the failed tests are moved to the front, and `.only` is still respected.
+- A run that executes only some of the tests (`--filter`, `.only`, `--failed-first-only`) keeps the failures of the tests it did not run, so it never "forgets" a failure it did not look at.
+- A cache that cannot be read is reported as a warning and ignored. Tests that no longer exist are silently skipped.
+- `--cache-path <dir>` moves the cache, `--no-cache` turns it off (it cannot be combined with `--failed-first`). The cache is local state: add `.cest-cache/` to your `.gitignore` and do not rely on it in CI.
+- Several test binaries that run in the same directory share one cache; give each its own `--cache-path` (or use `--no-cache`) if that matters.
 
 ### Exit codes
 
