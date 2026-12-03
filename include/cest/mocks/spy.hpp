@@ -1,0 +1,94 @@
+#ifndef CEST_SPY_HPP
+#define CEST_SPY_HPP
+
+#include "cest/mocks/mock.hpp"
+
+#include <functional>
+#include <type_traits>
+#include <utility>
+
+namespace cest {
+
+namespace detail {
+
+/// The `R(Args...)` signature of a callable: function pointers and
+/// references, std::function, and lambdas / functors with a single
+/// non-template, non-overloaded operator().
+template <typename T, typename = void> struct callable_signature;
+
+template <typename R, typename... Args>
+struct callable_signature<R (*)(Args...)> {
+  using type = R(Args...);
+};
+
+template <typename R, typename... Args> struct callable_signature<R(Args...)> {
+  using type = R(Args...);
+};
+
+template <typename F>
+struct callable_signature<F, std::void_t<decltype(&F::operator())>>
+    : callable_signature<decltype(&F::operator())> {};
+
+template <typename C, typename R, typename... Args>
+struct callable_signature<R (C::*)(Args...) const> {
+  using type = R(Args...);
+};
+
+template <typename C, typename R, typename... Args>
+struct callable_signature<R (C::*)(Args...)> {
+  using type = R(Args...);
+};
+
+template <typename R, typename... Args>
+struct callable_signature<R (*)(Args...) noexcept> {
+  using type = R(Args...);
+};
+
+template <typename C, typename R, typename... Args>
+struct callable_signature<R (C::*)(Args...) const noexcept> {
+  using type = R(Args...);
+};
+
+} // namespace detail
+
+/**
+ * @brief Wraps an existing callable in a MockFn that records every call and
+ *        forwards it to the original (like Jest's `jest.spyOn`).
+ *
+ * Works on lambdas, std::function and plain function pointers. The result is a
+ * regular MockFn, so `callCount()`, `calls()`, `mockClear()`,
+ * `expect(...).toHaveBeenCalledWith(...)` and `CallOrder` all work. Calling
+ * `mockImplementation` replaces the forwarding; `mockReset` removes it.
+ *
+ * @code
+ * auto real = [](int a, int b) { return a + b; };
+ * auto spied = spy(real);
+ * spied(1, 2);                                // returns 3, and is recorded
+ * expect(spied).toHaveBeenCalledWith(1, 2);
+ * @endcode
+ *
+ * Parameters are recorded by value, so the callable's parameters should be
+ * taken by value or by const reference.
+ */
+template <typename F> auto spy(F &&callable) {
+  using Fn = std::remove_cv_t<std::remove_reference_t<F>>;
+  using Sig = typename detail::callable_signature<Fn>::type;
+  MockFn<Sig> mock;
+  mock.mockImplementation(
+      typename MockFn<Sig>::ImplType(std::forward<F>(callable)));
+  return mock;
+}
+
+/// Same as spy(callable), for a CallOrder-tracked spy.
+template <typename F> auto spy(CallOrder &order, F &&callable) {
+  using Fn = std::remove_cv_t<std::remove_reference_t<F>>;
+  using Sig = typename detail::callable_signature<Fn>::type;
+  MockFn<Sig> mock(order);
+  mock.mockImplementation(
+      typename MockFn<Sig>::ImplType(std::forward<F>(callable)));
+  return mock;
+}
+
+} // namespace cest
+
+#endif // CEST_SPY_HPP

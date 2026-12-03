@@ -37,3 +37,7 @@ endif()
 add_test(NAME cest_tests        COMMAND cest_tests)
 add_test(NAME cest_focus_tests  COMMAND cest_focus_tests)
 add_test(NAME cest_mock_tests   COMMAND cest_mock_tests)
+
+add_executable(cest_spy_tests test_spy.cpp)
+target_link_libraries(cest_spy_tests PRIVATE Cest::Cest)
+add_test(NAME cest_spy_tests COMMAND cest_spy_tests)

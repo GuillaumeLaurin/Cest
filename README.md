@@ -566,6 +566,57 @@ Jest-style API available: `mockReturnValue`, `mockReturnValueOnce` (queue), `moc
  
 This tier ships in the `Cest::Cest` (core) target — no extra link required.
  
+#### Spying on an existing callable
+
+`spy(callable)` wraps a lambda, a `std::function` or a function pointer in a
+`MockFn` that **forwards every call to the original and records it**, like
+Jest's `jest.spyOn`. You get the whole `MockFn` API (`callCount()`, `calls()`,
+`toHaveBeenCalledWith`, ...) without reimplementing the behaviour:
+
+```cpp
+auto real = [](int a, int b) { return a + b; };
+auto spied = spy(real);
+
+spied(1, 2);                              // returns 3, and is recorded
+expect(spied).toHaveBeenCalledWith(1, 2);
+expect(spied.callCount()).toBe(std::size_t(1));
+```
+
+`mockClear()` forgets the calls but keeps forwarding; `mockImplementation(...)`
+replaces the original; `mockReset()` removes it. Take parameters by value or by
+const reference (calls are recorded by value).
+
+#### Asserting call order across mocks
+
+Give mocks a shared `CallOrder` and assert that they ran in a given sequence.
+`toHaveCalledInOrder` checks a *subsequence*: other calls may happen in
+between, only the relative order of the mocks you list matters. Listing a mock
+twice expects it to have been called twice.
+
+```cpp
+CallOrder order;
+MockFn<void(std::string)> chargeCard{order, "chargeCard"};   // name is optional
+MockFn<void(std::string)> sendReceipt{order, "sendReceipt"};
+MockFn<void(std::string)> logAudit{order, "logAudit"};
+
+checkout(chargeCard, sendReceipt, logAudit);  // code under test
+
+expect(order).toHaveCalledInOrder(chargeCard, sendReceipt);
+expect(order).toHaveCalledInOrder(chargeCard, logAudit);
+expect(order).Not().toHaveCalledInOrder(logAudit, chargeCard);
+```
+
+A failure prints the recorded sequence:
+
+```
+expect(callOrder).toHaveCalledInOrder(sendReceipt, chargeCard)
+  recorded calls: chargeCard, sendReceipt, logAudit
+  stopped matching at: chargeCard
+```
+
+`spy(order, callable)` creates a spy that takes part in the ordering. Mocks that
+were not constructed with the `CallOrder` are simply not recorded.
+
 ### Tier B: `hotpatch()` — runtime interception
  
 For cases where you **cannot** modify the calling code: free functions from a third-party library, existing non-virtual methods that you do not want to templatize. Rewrites the first instructions of the target function with a jump to your replacement, and restores on guard destruction.
