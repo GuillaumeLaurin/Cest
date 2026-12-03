@@ -13,6 +13,7 @@
  *    mockReturnValueOnce, and exposes Jest-style matchers via expect().
  */
 #include "cest/core.hpp"
+#include "cest/mocks/call_order.hpp"
 
 #include <deque>
 #include <functional>
@@ -35,6 +36,16 @@ public:
   using ImplType = std::function<R(Args...)>;
 
   MockFn() : Value(std::make_shared<State>()) {}
+
+  /// A mock whose calls are also recorded in `order` (see CallOrder).
+  explicit MockFn(CallOrder &order, std::string name = std::string())
+      : Value(std::make_shared<State>()) {
+    order.registerMock(identity(), std::move(name));
+    Value->Order = order;
+  }
+
+  /// Identifies this mock (and every copy of it) in a CallOrder.
+  const void *identity() const { return Value.get(); }
 
   MockFn &mockImplementation(ImplType impl) {
     std::lock_guard<std::mutex> g(Value->Mutex);
@@ -76,6 +87,8 @@ public:
     {
       std::lock_guard<std::mutex> g(Value->Mutex);
       Value->Calls.push_back(captured);
+      if (Value->Order)
+        Value->Order->record(identity());
     }
     if constexpr (std::is_void_v<R>) {
       if (Value->Impl) {
@@ -146,6 +159,7 @@ private:
     std::optional<R> DefaultReturn;
     std::deque<R> OnceQueue;
     ImplType Impl;
+    std::optional<CallOrder> Order;
   };
 
   std::shared_ptr<State> Value;
@@ -157,6 +171,16 @@ public:
   using ImplType = std::function<void(Args...)>;
 
   MockFn() : Value(std::make_shared<State>()) {}
+
+  /// A mock whose calls are also recorded in `order` (see CallOrder).
+  explicit MockFn(CallOrder &order, std::string name = std::string())
+      : Value(std::make_shared<State>()) {
+    order.registerMock(identity(), std::move(name));
+    Value->Order = order;
+  }
+
+  /// Identifies this mock (and every copy of it) in a CallOrder.
+  const void *identity() const { return Value.get(); }
 
   MockFn &mockImplementation(ImplType impl) {
     std::lock_guard<std::mutex> g(Value->Mutex);
@@ -182,6 +206,8 @@ public:
     {
       std::lock_guard<std::mutex> g(Value->Mutex);
       Value->Calls.push_back(captured);
+      if (Value->Order)
+        Value->Order->record(identity());
     }
     if (Value->Impl) {
       std::apply(Value->Impl, std::move(captured));
@@ -223,6 +249,7 @@ private:
     mutable std::mutex Mutex;
     std::vector<ArgsTuple> Calls;
     ImplType Impl;
+    std::optional<CallOrder> Order;
   };
 
   std::shared_ptr<State> Value;
@@ -269,6 +296,58 @@ private:
 
 template <typename Sig> MockExpectation<Sig> expect(MockFn<Sig> value) {
   return MockExpectation<Sig>(std::move(value));
+}
+
+class CallOrderExpectation {
+public:
+  explicit CallOrderExpectation(CallOrder order, bool negated = false)
+      : Order(std::move(order)), Negated(negated) {}
+
+  CallOrderExpectation Not() const {
+    return CallOrderExpectation(Order, !Negated);
+  }
+
+  /// Passes when the given mocks were called in this order. Other calls may
+  /// happen in between: only the relative order of the listed mocks matters
+  /// (a subsequence, not necessarily contiguous). Listing a mock twice
+  /// expects two calls of it.
+  template <typename... Mocks>
+  void toHaveCalledInOrder(const Mocks &...mocks) const {
+    static_assert(sizeof...(Mocks) >= 1,
+                  "toHaveCalledInOrder needs at least one mock");
+    const std::vector<const void *> wanted{mocks.identity()...};
+    const auto recorded = Order.sequence();
+
+    std::size_t next = 0;
+    for (const void *id : recorded) {
+      if (next < wanted.size() && id == wanted[next])
+        ++next;
+    }
+    const bool inOrder = next == wanted.size();
+    if (inOrder == Negated) {
+      std::string expected;
+      for (const void *id : wanted) {
+        if (!expected.empty())
+          expected += ", ";
+        expected += Order.label(id);
+      }
+      std::ostringstream os;
+      os << "expect(callOrder)" << (Negated ? ".not." : ".")
+         << "toHaveCalledInOrder(" << expected
+         << ")\n  recorded calls: " << Order.describe();
+      if (!Negated && next < wanted.size())
+        os << "\n  stopped matching at: " << Order.label(wanted[next]);
+      throw AssertionError(os.str());
+    }
+  }
+
+private:
+  CallOrder Order;
+  bool Negated;
+};
+
+inline CallOrderExpectation expect(CallOrder order) {
+  return CallOrderExpectation(std::move(order));
 }
 
 } // namespace cest

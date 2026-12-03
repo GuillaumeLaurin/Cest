@@ -46,6 +46,10 @@ add_test(NAME cest_tests        COMMAND cest_tests --no-cache)
 add_test(NAME cest_focus_tests  COMMAND cest_focus_tests --no-cache)
 add_test(NAME cest_mock_tests   COMMAND cest_mock_tests --no-cache)
 
+add_executable(cest_spy_tests test_spy.cpp)
+target_link_libraries(cest_spy_tests PRIVATE Cest::Cest)
+add_test(NAME cest_spy_tests COMMAND cest_spy_tests)
+
 # Command-line behaviour and exit codes (see README, "Exit codes").
 # cest_runner_cli_fixture is not a test itself: CheckExitCode.cmake runs it
 # with different arguments and checks the exit code and the output.

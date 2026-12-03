@@ -79,9 +79,11 @@ Hot-patching today rewrites function code, which is shared across all instances 
 
 **Implementation notes.** This is a separate tool from `hotpatch` — it doesn't touch executable memory at all, just data. No `VirtualProtect` / `mprotect` needed for the per-instance variant; the class-wide variant does need write access to the vtable section.
 
-### 3.3 🟡 Spy on existing callables
+### 3.3 ✅ Spy on existing callables
 
-`MockFn` today is a standalone mock. Add a `spyOn` equivalent that wraps an existing `std::function` or lambda, forwards calls to it, *and* records them.
+> **Done.** `spy()` in `cest/mocks/spy.hpp`; see the README section "Spying on an existing callable".
+
+`MockFn` was a standalone mock. `spy()` is the `spyOn` equivalent that wraps an existing `std::function` or lambda, forwards calls to it, *and* records them.
 
 ```cpp
 auto real = [](int a, int b) { return a + b; };
@@ -92,7 +94,9 @@ expect(spied).toHaveBeenCalledWith(1, 2);
 
 Useful when the production code passes you a functor and you just want to observe it without reimplementing behavior.
 
-### 3.4 🟢 Call-order assertions across mocks
+### 3.4 ✅ Call-order assertions across mocks
+
+> **Done.** `CallOrder` and `toHaveCalledInOrder` in `cest/mocks/`; see the README section "Asserting call order across mocks".
 
 Jest has `mock.calls` per mock but lacks cross-mock ordering out of the box. Add a global call log (opt-in) so users can assert "`sendEmail` was called before `logAudit`".
 
