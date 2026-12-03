@@ -106,7 +106,9 @@ jobs:
 
       - name: Validate the report against the JUnit schema
         if: always()
-        run: xmllint --noout --schema .github/schemas/junit.xsd reports/cest_tests.xml
+        run: |
+          sudo apt-get update && sudo apt-get install -y libxml2-utils
+          xmllint --noout --schema .github/schemas/junit.xsd reports/cest_tests.xml
 
       - name: Upload the JUnit report
         if: always()
