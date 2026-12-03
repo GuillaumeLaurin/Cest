@@ -131,6 +131,10 @@ feature_option(CEST_EXAMPLE
   "Build the Cest example application" OFF
 )
 
+feature_option(CEST_ENABLE_COVERAGE
+  "Instrument the build for code coverage and add the 'coverage' target" OFF
+)
+
 # ---
 
 include(CestSources)
@@ -233,10 +237,20 @@ else()
   )
 endif()
 
+if(CEST_ENABLE_COVERAGE)
+  include(CestCoverage)
+  cest_enable_coverage_flags()
+endif()
+
 if(BUILD_TESTS)
   enable_testing()
 
   add_subdirectory(tests)
+endif()
+
+if(CEST_ENABLE_COVERAGE AND BUILD_TESTS)
+  get_directory_property(cest_test_targets DIRECTORY tests BUILDSYSTEM_TARGETS)
+  cest_add_coverage_target(coverage DEPENDS ${cest_test_targets})
 endif()
 
 if(CEST_EXAMPLE)

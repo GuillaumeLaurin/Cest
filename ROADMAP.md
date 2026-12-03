@@ -121,7 +121,7 @@ expect(order).toHaveCalledInOrder(sendEmail, logAudit);
 > - Names and messages are XML-escaped; hook errors are reported as `<error>`.
 > - The CI `junit-report` job runs the self-test with `--reporter=junit` and uploads the XML as an artifact.
 >
-> Not done yet: checking the output against a JUnit XSD, and an end-to-end check that GitHub annotates a deliberately failing pull request. Both need a real CI run.
+> The CI job now also validates the report against `.github/schemas/junit.xsd` and annotates failures on the pull request (`mikepenz/action-junit-report`). Not done: an end-to-end check that GitHub annotates a deliberately failing pull request. That needs a real CI run.
 
 ### 4.2 ✅ Per-test timing
 
@@ -137,7 +137,9 @@ expect(order).toHaveCalledInOrder(sendEmail, logAudit);
 
 ## 5. Code coverage
 
-### 5.0 🔴 Unit test coverage reporting
+### 5.0 ✅ Unit test coverage reporting
+
+> **Done.** `CEST_ENABLE_COVERAGE`, `cest_add_coverage_target()` (`cmake/Modules/CestCoverage.cmake`) and a `coverage` CI job that uploads the LCOV file and HTML report as an artifact. See the README section "Code coverage". Not done: publishing to Codecov (needs a repository token), MSVC (documented as unsupported natively; use Clang-CL).
 
 Know which lines, branches, and functions are actually exercised by the test suite. Essential for any codebase that wants to claim it's tested — and a natural CI artifact alongside the JUnit reporter from 4.1.
 
