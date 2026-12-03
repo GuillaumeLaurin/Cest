@@ -76,6 +76,44 @@ jobs:
           NO_COLOR: "1"
 
   # ---------------------------------------------------------------------------
+  # JUnit report — run the self-test with --reporter=junit and upload the XML
+  # so it can be downloaded from the run page (and fed to a report action).
+  # ---------------------------------------------------------------------------
+  junit-report:
+    name: JUnit report
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: >
+          cmake -B build
+          -DCMAKE_BUILD_TYPE=Debug
+          -DBUILD_TESTS=ON
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Run the self-test with the JUnit reporter
+        run: |
+          mkdir -p reports
+          ./build/tests/cest_tests --reporter=console --reporter=junit:reports/cest_tests.xml
+        env:
+          NO_COLOR: "1"
+
+      - name: Check that the report is well-formed XML
+        if: always()
+        run: python3 -c "import xml.etree.ElementTree as E; r = E.parse('reports/cest_tests.xml').getroot(); print(r.tag, r.attrib)"
+
+      - name: Upload the JUnit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: junit-report
+          path: reports/*.xml
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------------------
   # Strict warnings — GCC/Linux only.
   # ---------------------------------------------------------------------------
   strict-warnings:

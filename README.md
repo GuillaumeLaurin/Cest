@@ -652,6 +652,117 @@ A const-qualified overload is provided for `const` methods. The replacement's fi
 The original design goal was "cross-platform" + "mock everything (even non-virtual)" + "no inheritance". These three constraints cannot all be satisfied *cleanly* at the same time. Tier A (`Cest::Mock`) covers 95% of real unit-testing needs with zero compromise. Tier B (`Cest::Mock`) catches the remaining 5% with zero annotation cost in exchange for losing inlining. Tier C (`Cest::MockStrict`) gives you the same hot-patching power while keeping your test binary fully optimized, at the cost of one annotation per hot-patchable function.
 ````
 
+## Command line
+
+Every binary that defines `CEST_MAIN` accepts these options:
+
+| Option | Description |
+|---|---|
+| `--reporter=<kind>[:<file>]` | Add a reporter. Repeatable. Kinds: `console` (default), `junit`. |
+| `--output=<file>` | Output file for a `junit` reporter that has no explicit file. Defaults to `results.xml`. |
+| `--slow-threshold=<ms>` | Highlight in yellow the duration of every test slower than `<ms>` in the console reporter. |
+| `-h`, `--help` | Print the usage. |
+
+```bash
+./cest_tests                                              # coloured console output
+./cest_tests --slow-threshold=100                         # flag tests slower than 100 ms
+./cest_tests --reporter=junit --output=results.xml        # JUnit XML only
+./cest_tests --reporter=console --reporter=junit:results.xml   # both
+```
+
+The exit code is `0` when every test passed, `1` when a test or a hook failed, and `2` when the command line is invalid.
+
+## Reporters
+
+A reporter receives the events of a run (suites entered, tests passed, failed or skipped, hooks that threw) and decides what to do with them. The `Runner` fans every event out to all registered reporters.
+
+### Console reporter
+
+The default. It prints a Jest-style tree, a summary of the failures and the totals. Every test shows its duration, measured around the test body **and** its `beforeEach` / `afterEach` hooks: `(12 ms)`, or `(<1 ms)` for anything faster. With `--slow-threshold=<ms>` the duration of slower tests is printed in yellow. Set `NO_COLOR=1` to disable colours.
+
+### JUnit XML reporter
+
+Every CI system understands JUnit XML. `--reporter=junit` writes one `<testsuite>` per `TEST_SUITE` file:
+
+```xml
+<testsuites name="cest" tests="6" failures="1" errors="1" skipped="1" time="0.049">
+  <testsuite name="tests/test_core.cpp" tests="6" ...>
+    <testcase classname="tests/test_core.cpp"
+              name="lifecycle hooks.nested suite.wraps outer hooks" time="0.000"/>
+    <testcase classname="tests/test_core.cpp" name="..." time="0.000">
+      <failure message="expect(1).toBe(2)" type="AssertionError">...</failure>
+    </testcase>
+  </testsuite>
+</testsuites>
+```
+
+- Nested `describe` blocks are flattened into dotted names: `lifecycle hooks.nested suite.wraps outer hooks`.
+- A failing test is a `<failure>`. A hook that throws is an `<error>` on a test case named after the suite and the hook (`outer.afterAll`). A skipped test is `<skipped/>`.
+- Names and messages are XML-escaped (`& < > " '`), and characters that are illegal in XML 1.0 are replaced with `?`.
+- Missing parent directories of the output file are created.
+
+### Writing a custom reporter
+
+Derive from `cest::reporters::IReporter` (`#include <cest/reporters/i_reporter.hpp>`) and register an instance on the `Runner`. This is the one place in `cest` where a virtual interface is intended: it is output, not mock substitution.
+
+```cpp
+#include <cest/core.hpp>
+
+class DotReporter : public cest::reporters::IReporter {
+public:
+  void onFocussed() override {}
+  void onRunStart(uint64_t, bool) override {}
+  void onSuiteStart(const cest::utils::Suite &, int) override {}
+  void onSuiteEnd(const cest::utils::Suite &, int) override {}
+  void onTestPass(const cest::utils::TestCase &,
+                  std::chrono::nanoseconds) override { std::cout << '.'; }
+  void onTestFail(const cest::utils::TestCase &, const std::string &,
+                  std::chrono::nanoseconds) override { std::cout << 'F'; }
+  void onTestSkip(const cest::utils::TestCase &) override { std::cout << 's'; }
+  void onHookError(const cest::utils::Suite &, const std::string &,
+                   const std::string &) override { std::cout << 'E'; }
+  void onRunEnd(int passed, int failed, int skipped) override {
+    std::cout << "\n" << passed << " passed, " << failed << " failed, "
+              << skipped << " skipped\n";
+  }
+};
+```
+
+Register it before the run. Without `CEST_MAIN`, write your own `main`; the `Runner` accepts several reporters at once:
+
+```cpp
+int main() {
+  auto &runner = cest::Runner::instance();
+  runner.addReporter(std::make_shared<DotReporter>());
+  runner.addReporter(std::make_shared<cest::reporters::JUnitReporter>("results.xml"));
+  return runner.run();   // run(argc, argv) would reset the reporters from the command line
+}
+```
+
+#### Event contract
+
+Events are delivered in this order, and **all** of them are pure virtual so a new event cannot be silently ignored:
+
+```
+onRunStart(seed, passed)
+  [ onFocussed() ]                        only if some test or suite is focussed
+  onSuiteStart(suite, depth)              depth-first; the TEST_SUITE wrapper has
+                                          suite.IsTestSuiteRoot == true and carries
+                                          the source file in suite.File
+    onTestPass(test, duration)
+    onTestFail(test, message, duration)   one of these three per test
+    onTestSkip(test)
+    onHookError(suite, hookName, message) beforeAll / afterAll / beforeEach / afterEach
+    ... nested onSuiteStart / onSuiteEnd ...
+  onSuiteEnd(suite, depth)
+onRunEnd(passed, failed, skipped)
+```
+
+- `duration` is measured with `std::chrono::steady_clock` around the test body and its `beforeEach` / `afterEach` hooks. Skipped tests have no duration.
+- The synthetic root suite and unnamed suites do not produce `onSuiteStart` / `onSuiteEnd`.
+- A `beforeEach` or `afterEach` that throws is reported through `onHookError` **and** fails the test it belongs to (`onTestFail`).
+- Reporters must not throw. Keep the work in `onRunEnd` if you need the whole run (the JUnit reporter does).
+
 ## Build
 
 ```bash

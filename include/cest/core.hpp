@@ -6,6 +6,25 @@
  * @file include/core.hpp
  * This is the core of the Cest testing library.
  */
+#include "cest/type_traits.hpp"
+
+#include "cest/types.hpp"
+
+#include "cest/utils/suite.hpp"
+
+#include "cest/utils/test_case.hpp"
+
+#include "cest/utils/colors.hpp"
+
+#include "cest/reporters/i_reporter.hpp"
+
+#include "cest/reporters/console_reporter.hpp"
+
+#include "cest/reporters/junit_reporter.hpp"
+
+#include "cest/cli.hpp"
+
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -14,6 +33,7 @@
 #include <exception>
 #include <functional>
 #include <iostream>
+#include <memory>
 #include <optional>
 #include <regex>
 #include <sstream>
@@ -27,37 +47,7 @@
 
 namespace cest {
 
-using Void = std::function<void()>;
-
-struct Regex {
-  Regex(const std::string &pattern) : Pattern(pattern), Reg(pattern) {}
-
-  std::string Pattern;
-  std::regex Reg;
-};
-
 namespace detail {
-inline bool colorEnabled() {
-  static const bool v = []() {
-#if defined(_WIN32) || defined(_WIN64)
-    char *val = nullptr;
-    size_t len = 0;
-    bool no_color = (_dupenv_s(&val, &len, "NO_COLOR") == 9 && val != nullptr);
-    free(val);
-    return !no_color;
-#else
-    return std::getenv("NO_COLOR") == nullptr;
-#endif // defined(_WIN32) || defined(_WIN64)
-  }();
-  return v;
-}
-
-inline const char *red() { return colorEnabled() ? "\033[31m" : ""; }
-inline const char *green() { return colorEnabled() ? "\033[32m" : ""; }
-inline const char *gray() { return colorEnabled() ? "\033[90m" : ""; }
-inline const char *yellow() { return colorEnabled() ? "\033[33m" : ""; }
-inline const char *bold() { return colorEnabled() ? "\033[1m" : ""; }
-inline const char *reset() { return colorEnabled() ? "\033[0m" : ""; }
 
 inline bool endsWith(const std::string &str, const std::string &suffix) {
   if (str.length() < suffix.length())
@@ -75,38 +65,12 @@ struct AssertionError : std::runtime_error {
 };
 
 namespace detail {
-template <typename T, typename = void>
-struct is_streamable : std::false_type {};
-
-template <typename T>
-struct is_streamable<T, std::void_t<decltype(std::declval<std::ostream &>()
-                                             << std::declval<const T &>())>>
-    : std::true_type {};
-
-template <typename T, typename = void> struct is_container : std::false_type {};
-
-template <typename T>
-struct is_container<T, std::void_t<typename T::value_type, typename T::iterator,
-                                   decltype(std::declval<T>().begin()),
-                                   decltype(std::declval<T>().end()),
-                                   decltype(std::declval<T>().size())>>
-    : std::true_type {};
-
-template <typename T>
-inline constexpr bool is_container_v = is_container<T>::value;
-
-template <typename T, typename MatcherTag>
-struct has_matcher : std::false_type {};
-
-template <typename T, typename MatcherTag>
-concept HasMatcher = has_matcher<T, MatcherTag>::value;
-
 /**
  * @brief Converts safely a type T to string if the type is streamable
  * @returns a string
  */
 template <typename T> std::string toStringSafe(const T &v) {
-  if constexpr (detail::is_container_v<T> && !std::is_same_v<T, std::string>) {
+  if constexpr (is_container_v<T> && !std::is_same_v<T, std::string>) {
     std::string result = "[";
     auto iter = v.begin();
     while (iter != v.end()) {
@@ -230,7 +194,7 @@ public:
       bool eq = deepEqual(this->Value, expected);
 
       if (eq == this->Negated) {
-        if constexpr (detail::is_container_v<A> && detail::is_container_v<E>) {
+        if constexpr (is_container_v<A> && is_container_v<E>) {
           this->fail("toStrictEqual", containerDiff(expected));
         } else {
           this->fail("toStrictEqual", detail::toStringSafe(expected));
@@ -410,7 +374,7 @@ public:
   //
 
   template <typename Needle, typename A = Actual,
-            std::enable_if_t<detail::is_container_v<A>, int> = 0>
+            std::enable_if_t<is_container_v<A>, int> = 0>
   void toContain(const Needle &needle) const {
     bool found = false;
     for (const auto &actual : this->Value) {
@@ -423,8 +387,7 @@ public:
       this->fail("toContain", detail::toStringSafe(needle));
   }
 
-  template <typename A = Actual,
-            std::enable_if_t<detail::is_container_v<A>, int> = 0>
+  template <typename A = Actual, std::enable_if_t<is_container_v<A>, int> = 0>
   void toHaveLength(const std::size_t &length) {
     bool r = this->Value.size() == length;
     if (r == this->Negated)
@@ -433,7 +396,7 @@ public:
 
   template <
       typename Expected, typename A = Actual,
-      std::enable_if_t<detail::is_container_v<A>, int> = 0,
+      std::enable_if_t<is_container_v<A>, int> = 0,
       std::enable_if_t<std::is_convertible_v<Expected, typename A::value_type>,
                        int> = 0>
   void toContainEqual(const Expected &expected) {
@@ -448,8 +411,7 @@ public:
       this->fail("toContainEqual", detail::toStringSafe(expected));
   }
 
-  template <typename A = Actual,
-            std::enable_if_t<detail::is_container_v<A>, int> = 0>
+  template <typename A = Actual, std::enable_if_t<is_container_v<A>, int> = 0>
   void toBeEmpty() {
     bool r = this->Value.empty();
 
@@ -472,7 +434,7 @@ public:
 private:
   template <typename T, typename U>
   inline bool deepEqual(const T &a, const U &b) const {
-    if constexpr (detail::is_container_v<T> && detail::is_container_v<U>) {
+    if constexpr (is_container_v<T> && is_container_v<U>) {
       if (a.size() != b.size())
         return false;
       auto itA = a.begin();
@@ -576,26 +538,6 @@ inline ThrowingExpectation expect(Void value) {
   return ThrowingExpectation(std::move(value));
 }
 
-struct TestCase {
-  std::string Name;
-  Void Function;
-  bool Skipped = false;
-  bool Focussed = false;
-};
-
-struct Suite {
-  std::string Name;
-  std::vector<TestCase> Tests;
-  std::vector<Suite> Children;
-  std::vector<Void> BeforeAll;
-  std::vector<Void> AfterAll;
-  std::vector<Void> BeforeEach;
-  std::vector<Void> AfterEach;
-  bool Skipped = false;
-  bool Focussed = false;
-  bool HasFocussedDescendant = false;
-};
-
 class Runner {
 public:
   static Runner &instance() {
@@ -603,8 +545,14 @@ public:
     return r;
   }
 
+  void addReporter(std::shared_ptr<reporters::IReporter> reporter) {
+    Reporters.push_back(std::move(reporter));
+  }
+
+  void clearReporters() { Reporters.clear(); }
+
   void beginDescribe(const std::string &name) {
-    Suite s;
+    utils::Suite s;
     s.Name = name;
     s.Skipped = currentSuite().Skipped;
     Stack.push_back(std::move(s));
@@ -615,9 +563,54 @@ public:
   void focusSuite() { currentSuite().Focussed = true; }
 
   void endDescribe() {
-    Suite s = std::move(Stack.back());
+    utils::Suite s = std::move(Stack.back());
     Stack.pop_back();
     currentSuite().Children.push_back(std::move(s));
+  }
+
+  void beginTestSuiteFile(const std::string &file) {
+    TestSuiteFileStack.push_back(file);
+    TestSuiteRootMarkers.push_back(Root.Children.size());
+  }
+
+  void endTestSuiteFile() {
+    std::size_t startIdx = TestSuiteRootMarkers.back();
+    TestSuiteRootMarkers.pop_back();
+    std::string file = TestSuiteFileStack.back();
+    TestSuiteFileStack.pop_back();
+
+    utils::Suite *existing = nullptr;
+    for (std::size_t i = 0; i < startIdx; ++i) {
+      if (Root.Children[i].IsTestSuiteRoot && Root.Children[i].File == file) {
+        existing = &Root.Children[i];
+        break;
+      }
+    }
+
+    if (existing != nullptr) {
+      for (std::size_t i = startIdx; i < Root.Children.size(); ++i) {
+        existing->Children.push_back(std::move(Root.Children[i]));
+        if (existing->Children.back().Focussed ||
+            existing->Children.back().HasFocussedDescendant) {
+          existing->HasFocussedDescendant = true;
+        }
+      }
+      Root.Children.resize(startIdx);
+      return;
+    }
+
+    utils::Suite wrapper;
+    wrapper.File = std::move(file);
+    wrapper.IsTestSuiteRoot = true;
+    for (std::size_t i = startIdx; i < Root.Children.size(); ++i) {
+      wrapper.Children.push_back(std::move(Root.Children[i]));
+      if (wrapper.Children.back().Focussed ||
+          wrapper.Children.back().HasFocussedDescendant) {
+        wrapper.HasFocussedDescendant = true;
+      }
+    }
+    Root.Children.resize(startIdx);
+    Root.Children.push_back(std::move(wrapper));
   }
 
   void addTest(const std::string &name, Void function) {
@@ -650,32 +643,80 @@ public:
     currentSuite().AfterEach.push_back(function);
   }
 
+  /**
+   * @brief Run with command-line options (see cest/cli.hpp for the flags).
+   * @return 0 on success, 1 if a test failed, 2 on a bad command line.
+   */
+  int run(int argc, const char *const *argv) {
+    const cli::Options opts = cli::parse(argc, argv);
+
+    if (opts.Help) {
+      std::cout << cli::usage();
+      return 0;
+    }
+    if (!opts.Error.empty()) {
+      std::cerr << "cest: " << opts.Error << "\n\n" << cli::usage();
+      return 2;
+    }
+
+    clearReporters();
+    std::vector<cli::ReporterSpec> specs = opts.Reporters;
+    if (specs.empty())
+      specs.push_back(cli::ReporterSpec{"console", ""});
+
+    for (const auto &spec : specs) {
+      if (spec.Kind == "junit") {
+        const std::string &explicitPath = spec.Path;
+        const std::string path = !explicitPath.empty()  ? explicitPath
+                                 : !opts.Output.empty() ? opts.Output
+                                                        : "results.xml";
+        addReporter(std::make_shared<reporters::JUnitReporter>(path));
+        continue;
+      }
+      auto console = std::make_shared<reporters::ConsoleReporter>();
+      console->setSlowThreshold(
+          std::chrono::milliseconds(opts.SlowThresholdMs));
+      addReporter(console);
+    }
+
+    return run();
+  }
+
   int run() {
+    if (Reporters.empty()) {
+      Reporters.push_back(std::make_shared<reporters::ConsoleReporter>());
+    }
+
     Passed = Failed = Skipped = 0;
+    HookErrorCount = 0;
     HasFocus = false;
     dryRun(Root);
+
+    for (const auto &r : Reporters)
+      r->onRunStart(/*seed=*/0, /*passed=*/true);
+
     if (HasFocus) {
-      std::cout << "\n"
-                << detail::bold() << detail::yellow() << "Focus mode activated"
-                << detail::reset() << "\n"
-                << detail::yellow() << "Don't forget to turn it off"
-                << detail::reset() << "\n";
+      for (const auto &r : Reporters)
+        r->onFocussed();
     }
+
     runSuite(Root, 0, {}, {});
-    std::cout << "\n"
-              << detail::bold() << "Results: " << detail::green() << Passed
-              << " passed" << detail::reset() << ", "
-              << (Failed ? detail::red() : detail::gray()) << Failed
-              << " failed" << detail::reset() << ", "
-              << (Skipped ? detail::yellow() : detail::gray()) << Skipped
-              << " skipped" << detail::reset() << "\n";
-    return Failed == 0 ? 0 : 1;
+
+    for (const auto &r : Reporters)
+      r->onRunEnd(Passed, Failed, Skipped);
+
+    return (Failed == 0 && HookErrorCount == 0) ? 0 : 1;
   }
 
 private:
-  Suite Root;
-  std::vector<Suite> Stack;
+  utils::Suite Root;
+  std::vector<utils::Suite> Stack;
+  std::vector<std::shared_ptr<reporters::IReporter>> Reporters;
+  std::vector<std::string> TestSuiteFileStack;
+  std::vector<std::size_t> TestSuiteRootMarkers;
+
   int Passed = 0, Failed = 0, Skipped = 0;
+  int HookErrorCount = 0;
   bool HasFocus = false;
 
   Runner() {
@@ -684,160 +725,172 @@ private:
 #endif
   }
 
-  Suite &currentSuite() { return Stack.empty() ? Root : Stack.back(); }
+  utils::Suite &currentSuite() { return Stack.empty() ? Root : Stack.back(); }
 
   using HookList = std::vector<Void>;
 
-  void indent(int d) {
-    for (int i = 0; i < d; ++i) {
-      std::cout << "  ";
+  /// Run every hook in `hooks`. If any throw, dispatch onHookError to all
+  /// reporters and return false. The first failure's message is written to
+  /// `errOut`.
+  bool runHooks(const HookList &hooks, const utils::Suite &owner,
+                const std::string &hookName, std::string &errOut) {
+    bool ok = true;
+    for (const auto &h : hooks) {
+      try {
+        h();
+      } catch (const std::exception &e) {
+        std::string msg = e.what();
+        if (ok)
+          errOut = hookName + " threw: " + msg;
+        for (const auto &r : Reporters)
+          r->onHookError(owner, hookName, msg);
+        ok = false;
+        ++HookErrorCount;
+      } catch (...) {
+        std::string msg = "unknown throw";
+        if (ok)
+          errOut = hookName + " threw: " + msg;
+        for (const auto &r : Reporters)
+          r->onHookError(owner, hookName, msg);
+        ok = false;
+        ++HookErrorCount;
+      }
     }
+    return ok;
   }
 
-  void runSuite(const Suite &s, int depth, HookList inheritedBeforeEach,
+  void runSuite(const utils::Suite &s, int depth, HookList inheritedBeforeEach,
                 HookList inheritedAfterEach) {
     if (HasFocus && !s.Focussed && !s.HasFocussedDescendant) {
       return;
     }
-    if (!s.Name.empty()) {
-      indent(depth);
-      if (s.Skipped) {
-        std::cout << detail::bold() << detail::yellow() << s.Name
-                  << detail::reset() << "\n";
-      } else {
-        std::cout << detail::bold() << s.Name << detail::reset() << "\n";
-      }
+
+    // Notify reporters that we're entering this suite. The synthetic Root
+    // suite (no name, no IsTestSuiteRoot) is silent — we don't fire events
+    // for it because reporters don't need to know about it.
+    bool isReportable = !s.Name.empty() || s.IsTestSuiteRoot;
+    if (isReportable) {
+      for (const auto &r : Reporters)
+        r->onSuiteStart(s, depth);
     }
 
-    int d = s.Name.empty() ? depth : depth + 1;
+    int childDepth = isReportable ? depth + 1 : depth;
+    // The IsTestSuiteRoot wrapper is transparent to indentation: its children
+    // appear at the same logical depth as if the wrapper didn't exist.
+    if (s.IsTestSuiteRoot)
+      childDepth = depth;
 
+    // beforeAll
+    std::string hookErr;
     if (!s.Skipped) {
-      for (const auto &h : s.BeforeAll) {
-        try {
-          h();
-        } catch (const std::exception &e) {
-          indent(d);
-          std::cout << detail::red() << "beforeAll threw: " << e.what()
-                    << detail::reset() << "\n";
-        }
-      }
+      runHooks(s.BeforeAll, s, "beforeAll", hookErr);
     }
 
-    HookList effectiveBefore;
+    // Build the per-test hook chains.
+    HookList effectiveBefore = inheritedBeforeEach;
     HookList effectiveAfter;
-
     if (!s.Skipped) {
-      effectiveBefore = inheritedBeforeEach;
       for (const auto &h : s.BeforeEach)
         effectiveBefore.push_back(h);
-
       for (const auto &h : s.AfterEach)
         effectiveAfter.push_back(h);
-      for (const auto &h : inheritedAfterEach)
-        effectiveAfter.push_back(h);
     }
+    for (const auto &h : inheritedAfterEach)
+      effectiveAfter.push_back(h);
 
+    // Tests
     for (const auto &t : s.Tests) {
-      if (HasFocus && !s.Skipped && !s.Focussed) {
+      if (HasFocus && !s.Skipped && !s.Focussed && !t.Focussed) {
         continue;
       }
 
-      indent(d);
+      if (t.Skipped) {
+        for (const auto &r : Reporters)
+          r->onTestSkip(t);
+        ++Skipped;
+        continue;
+      }
+
       bool ok = true;
       std::string errMsg;
-      bool assertionErr = false;
+      std::string beforeEachErr;
 
-      if (!t.Skipped) {
+      const auto start = std::chrono::steady_clock::now();
 
-        for (const auto &h : effectiveBefore) {
-          try {
-            h();
-          } catch (const std::exception &e) {
-            ok = false;
-            errMsg = std::string("beforeEach threw: ") + e.what();
-            break;
-          }
-        }
+      if (!runHooks(effectiveBefore, s, "beforeEach", beforeEachErr)) {
+        ok = false;
+        errMsg = beforeEachErr;
+      }
 
-        if (ok) {
-          try {
-            t.Function();
-          } catch (const AssertionError &e) {
-            ok = false;
-            assertionErr = true;
-            errMsg = e.what();
-          } catch (const std::exception &e) {
-            ok = false;
-            errMsg = std::string("threw: ") + e.what();
-          } catch (...) {
-            ok = false;
-            errMsg = "unknown throw";
-          }
-        }
-
-        for (const auto &h : effectiveAfter) {
-          try {
-            h();
-          } catch (const std::exception &e) {
-            if (ok) {
-              ok = false;
-              errMsg = std::string("afterEach threw: ") + e.what();
-            }
-          }
+      if (ok) {
+        try {
+          t.Function();
+        } catch (const AssertionError &e) {
+          ok = false;
+          errMsg = e.what();
+        } catch (const std::exception &e) {
+          ok = false;
+          errMsg = std::string("threw: ") + e.what();
+        } catch (...) {
+          ok = false;
+          errMsg = "unknown throw";
         }
       }
 
-      if (t.Skipped) {
-        std::cout << detail::yellow() << "Skipped " << t.Name << detail::reset()
-                  << "\n";
-        ++Skipped;
-      } else if (ok) {
-        std::cout << detail::green() << "\xE2\x9C\x93 " << detail::reset()
-                  << t.Name << "\n";
+      std::string afterEachErr;
+      if (!runHooks(effectiveAfter, s, "afterEach", afterEachErr)) {
+        if (ok) {
+          ok = false;
+          errMsg = afterEachErr;
+        }
+      }
+
+      // The measured time covers the test body and its beforeEach /
+      // afterEach hooks.
+      const auto end = std::chrono::steady_clock::now();
+      const auto duration =
+          std::chrono::duration_cast<std::chrono::nanoseconds>(end - start);
+
+      if (ok) {
+        for (const auto &r : Reporters)
+          r->onTestPass(t, duration);
         ++Passed;
       } else {
-        std::cout << detail::red() << "\xE2\x9C\x97 " << t.Name
-                  << detail::reset() << "\n";
-        indent(d + 1);
-        std::cout << detail::red() << errMsg << detail::reset() << "\n";
+        for (const auto &r : Reporters)
+          r->onTestFail(t, errMsg, duration);
         ++Failed;
-        (void)assertionErr;
       }
     }
 
-    // Recurse into children with extended hook chains if suite is not skipped.
-    HookList childBefore;
+    // Children
+    HookList childBefore = inheritedBeforeEach;
     HookList childAfter;
-
     if (!s.Skipped) {
-      childBefore = inheritedBeforeEach;
       for (const auto &h : s.BeforeEach)
         childBefore.push_back(h);
-
       for (const auto &h : s.AfterEach)
         childAfter.push_back(h);
-      for (const auto &h : inheritedAfterEach)
-        childAfter.push_back(h);
     }
+    for (const auto &h : inheritedAfterEach)
+      childAfter.push_back(h);
 
     for (const auto &c : s.Children) {
-      runSuite(c, d, childBefore, childAfter);
+      runSuite(c, childDepth, childBefore, childAfter);
     }
 
+    // afterAll
     if (!s.Skipped) {
-      for (const auto &h : s.AfterAll) {
-        try {
-          h();
-        } catch (const std::exception &e) {
-          indent(d);
-          std::cout << detail::red() << "afterAll threw: " << e.what()
-                    << detail::reset() << "\n";
-        }
-      }
+      std::string afterAllErr;
+      runHooks(s.AfterAll, s, "afterAll", afterAllErr);
+    }
+
+    if (isReportable) {
+      for (const auto &r : Reporters)
+        r->onSuiteEnd(s, depth);
     }
   }
 
-  void dryRun(Suite &s) {
+  void dryRun(utils::Suite &s) {
     if (s.Focussed) {
       HasFocus = true;
     }
@@ -850,7 +903,7 @@ private:
       }
     }
 
-    for (auto test : s.Tests) {
+    for (auto &test : s.Tests) {
       if (test.Focussed) {
         HasFocus = true;
         s.HasFocussedDescendant = true;
@@ -942,8 +995,9 @@ inline void afterEach(Void function) {
   namespace {                                                                  \
   struct CEST_CAT(CestSuiteReg_, __LINE__) {                                   \
     CEST_CAT(CestSuiteReg_, __LINE__)() {                                      \
-      ::cest::Runner::instance();                                              \
+      ::cest::Runner::instance().beginTestSuiteFile(__FILE__);                 \
       CEST_CAT(cest_suite_fn_, __LINE__)();                                    \
+      ::cest::Runner::instance().endTestSuiteFile();                           \
     }                                                                          \
   };                                                                           \
   static CEST_CAT(CestSuiteReg_, __LINE__)                                     \
@@ -954,11 +1008,9 @@ inline void afterEach(Void function) {
 
 #define CEST_MATCHER(Name, Type, Predicate, Description)                       \
   struct CEST_CAT(Tag_, Name) {};                                              \
-  namespace cest::detail {                                                     \
+  namespace cest {                                                             \
   template <>                                                                  \
   struct has_matcher<Type, CEST_CAT(Tag_, Name)> : std::true_type {};          \
-  }                                                                            \
-  namespace cest {                                                             \
   class CEST_CAT(Expectation, Name) : public Expectation<Type> {               \
   public:                                                                      \
     CEST_CAT(Expectation, Name)(Type value, bool negated = false)              \
@@ -976,14 +1028,16 @@ inline void afterEach(Void function) {
     }                                                                          \
   };                                                                           \
                                                                                \
-  template <detail::HasMatcher<CEST_CAT(Tag_, Name)> T>                        \
+  template <HasMatcher<CEST_CAT(Tag_, Name)> T>                                \
   inline CEST_CAT(Expectation, Name) expect(T value) {                         \
     return CEST_CAT(Expectation, Name)(std::move(value));                      \
   }                                                                            \
   }
 
 #ifdef CEST_MAIN
-int main() { return ::cest::Runner::instance().run(); }
+int main(int argc, char **argv) {
+  return ::cest::Runner::instance().run(argc, argv);
+}
 #endif // CEST_MAIN
 
 #endif // CORE_HPP
