@@ -1,6 +1,7 @@
 #ifndef CLI_HPP
 #define CLI_HPP
 
+#include <cstdint>
 #include <cstdlib>
 #include <string>
 #include <vector>
@@ -23,6 +24,13 @@ struct Options {
   std::string Filter;            ///< `--filter=<pattern>`, empty = no filter.
   bool Regex = false;            ///< `-e` / `--regex`: Filter is a regex.
   bool SummaryOnly = false;      ///< `--summary-only`: one summary line.
+  bool Randomize = true;         ///< Cleared by `--no-random`.
+  bool HasSeed = false;          ///< `--seed=<N>` was given.
+  std::uint64_t Seed = 0;        ///< Value of `--seed`.
+  bool FailedFirst = false;      ///< `--failed-first` / `-ff`.
+  bool FailedFirstOnly = false;  ///< `--failed-first-only`.
+  bool NoCache = false;          ///< `--no-cache`.
+  std::string CachePath = ".cest-cache"; ///< `--cache-path <dir>`.
   bool Help = false;
   std::string Error; ///< Non-empty when the command line is invalid.
 };
@@ -48,6 +56,17 @@ inline const char *usage() {
          "expression\n"
          "  --summary-only              Print one line: PASS n FAIL n SKIP n "
          "DURATION s\n"
+         "  --seed=<N>                  Seed for the random order "
+         "(printed on every run)\n"
+         "  --no-random                 Run tests in registration order\n"
+         "  -ff, --failed-first         Run tests that failed last time "
+         "first\n"
+         "  --failed-first-only         Run only the tests that failed last "
+         "time\n"
+         "  --cache-path <dir>          Where the failure cache lives "
+         "(default: .cest-cache)\n"
+         "  --no-cache                  Neither read nor write the failure "
+         "cache\n"
          "  -h, --help                  Show this help\n"
          "\n"
          "Exit codes: 0 all passed, 1 a test failed, 2 bad command line or\n"
@@ -96,6 +115,27 @@ inline Options parse(int argc, const char *const *argv) {
       continue;
     }
 
+    if (arg == "--no-random") {
+      opts.Randomize = false;
+      continue;
+    }
+
+    if (arg == "-ff" || arg == "--failed-first") {
+      opts.FailedFirst = true;
+      continue;
+    }
+
+    if (arg == "--failed-first-only") {
+      opts.FailedFirst = true;
+      opts.FailedFirstOnly = true;
+      continue;
+    }
+
+    if (arg == "--no-cache") {
+      opts.NoCache = true;
+      continue;
+    }
+
     if (arg.rfind("--", 0) != 0) {
       opts.Error = "unexpected argument '" + arg + "'";
       return opts;
@@ -108,7 +148,8 @@ inline Options parse(int argc, const char *const *argv) {
       value = name.substr(eq + 1);
       name = name.substr(0, eq);
     } else if (name == "reporter" || name == "output" ||
-               name == "slow-threshold" || name == "filter") {
+               name == "slow-threshold" || name == "filter" || name == "seed" ||
+               name == "cache-path") {
       if (i + 1 >= argc) {
         opts.Error = "option '--" + name + "' requires a value";
         return opts;
@@ -155,6 +196,21 @@ inline Options parse(int argc, const char *const *argv) {
         return opts;
       }
       opts.Filter = value;
+    } else if (name == "seed") {
+      long long seed = 0;
+      if (!detail::parseMilliseconds(value, seed)) {
+        opts.Error =
+            "'--seed' expects a non-negative integer, got '" + value + "'";
+        return opts;
+      }
+      opts.HasSeed = true;
+      opts.Seed = static_cast<std::uint64_t>(seed);
+    } else if (name == "cache-path") {
+      if (value.empty()) {
+        opts.Error = "'--cache-path' requires a directory";
+        return opts;
+      }
+      opts.CachePath = value;
     } else {
       opts.Error = "unknown option '--" + name + "'";
       return opts;
@@ -163,6 +219,17 @@ inline Options parse(int argc, const char *const *argv) {
 
   if (opts.Regex && opts.Filter.empty()) {
     opts.Error = "'--regex' requires '--filter'";
+    return opts;
+  }
+
+  if (opts.HasSeed && !opts.Randomize) {
+    opts.Error = "'--seed' and '--no-random' cannot be used together";
+    return opts;
+  }
+
+  if (opts.NoCache && opts.FailedFirst) {
+    opts.Error = "'--failed-first' needs the failure cache; remove "
+                 "'--no-cache'";
     return opts;
   }
 

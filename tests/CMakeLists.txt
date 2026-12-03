@@ -4,13 +4,18 @@ add_executable(cest_tests
     main.cpp
     test_core.cpp
     test_custom.cpp
+    test_fixture.cpp
     test_diff.cpp
     test_reporters.cpp
+    test_ordering.cpp
 )
 target_link_libraries(cest_tests PRIVATE Cest::Cest)
 
 add_executable(cest_runner_cli_fixture test_runner_cli.cpp)
 target_link_libraries(cest_runner_cli_fixture PRIVATE Cest::Cest)
+
+add_executable(cest_runner_order_fixture test_runner_order.cpp)
+target_link_libraries(cest_runner_order_fixture PRIVATE Cest::Cest)
 
 add_executable(cest_focus_tests test_focus.cpp)
 target_link_libraries(cest_focus_tests PRIVATE Cest::Cest)
@@ -31,16 +36,28 @@ if(NOT APPLE)
   target_link_libraries(cest_strict_hotpatch_tests PRIVATE Cest::MockStrict)
 
   add_test(NAME cest_hotpatch_tests
-           COMMAND cest_hotpatch_tests
+           COMMAND cest_hotpatch_tests --no-cache
            CONFIGURATIONS Debug)
   add_test(NAME cest_strict_hotpatch_tests
-           COMMAND cest_strict_hotpatch_tests
+           COMMAND cest_strict_hotpatch_tests --no-cache
            CONFIGURATIONS Debug)
 endif()
 
-add_test(NAME cest_tests        COMMAND cest_tests)
-add_test(NAME cest_focus_tests  COMMAND cest_focus_tests)
-add_test(NAME cest_mock_tests   COMMAND cest_mock_tests)
+add_test(NAME cest_tests        COMMAND cest_tests --no-cache)
+add_test(NAME cest_focus_tests  COMMAND cest_focus_tests --no-cache)
+add_test(NAME cest_mock_tests   COMMAND cest_mock_tests --no-cache)
+
+add_executable(cest_spy_tests test_spy.cpp)
+target_link_libraries(cest_spy_tests PRIVATE Cest::Cest)
+add_test(NAME cest_spy_tests COMMAND cest_spy_tests)
+
+# Reusing a TEST_SUITE name in one file is reported on stderr.
+add_executable(cest_duplicate_suite_tests test_duplicate_suite.cpp)
+target_link_libraries(cest_duplicate_suite_tests PRIVATE Cest::Cest)
+add_test(NAME cest_duplicate_suite_warning
+         COMMAND cest_duplicate_suite_tests)
+set_tests_properties(cest_duplicate_suite_warning PROPERTIES
+  PASS_REGULAR_EXPRESSION "warning: TEST_SUITE.+twice.+ is defined more than once")
 
 add_executable(cest_spy_tests test_spy.cpp)
 target_link_libraries(cest_spy_tests PRIVATE Cest::Cest)
@@ -55,7 +72,7 @@ function(cest_add_cli_test name expected regex)
                    -DEXE=$<TARGET_FILE:cest_runner_cli_fixture>
                    -DEXPECTED=${expected}
                    "-DOUTPUT_REGEX=${regex}"
-                   "-DARGS=${ARGN}"
+                   "-DARGS=--no-cache;${ARGN}"
                    -P ${CMAKE_CURRENT_SOURCE_DIR}/CheckExitCode.cmake)
 endfunction()
 
@@ -72,3 +89,11 @@ cest_add_cli_test(filter_before_focus 0 "2 passed"                         --fil
 cest_add_cli_test(focus_without_filter 0 "Focus mode activated"            "")
 cest_add_cli_test(summary_only        0 "PASS 2 FAIL 0 SKIP 1 DURATION [0-9.]+s" "--summary-only;--filter=pass")
 cest_add_cli_test(summary_only_fail   1 "PASS 0 FAIL 1 SKIP 0 DURATION"    "--summary-only;--filter=fail")
+
+# Ordering: --seed / --no-random and the failure cache. The scenarios live in
+# CheckOrdering.cmake; each one runs in its own scratch directory.
+add_test(NAME ordering_scenarios
+         COMMAND ${CMAKE_COMMAND}
+                 -DEXE=$<TARGET_FILE:cest_runner_order_fixture>
+                 -DWORKDIR=${CMAKE_CURRENT_BINARY_DIR}/ordering_scratch
+                 -P ${CMAKE_CURRENT_SOURCE_DIR}/CheckOrdering.cmake)
