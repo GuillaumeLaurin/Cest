@@ -387,6 +387,31 @@ expect(cest::Void([] { throw std::runtime_error("actual"); }))
 > A callable that throws an unrelated type (e.g. a raw `int`) will not be
 > caught and the matcher will fail.
 
+### Readable failure diffs
+
+`toBe`, `toEqual` and `toStrictEqual` explain *where* two values differ, so a
+failure in a long string or a big container does not mean squinting at two walls
+of text:
+
+```
+expect(the quick brown fox jumps over the lazy dog).toBe(the quick brown fox jumps ouer the lazy dog)
+  first difference at index 27 (line 1, column 28)
+  expected: "…ck brown fox jumps ouer the lazy dog"
+  received: "…ck brown fox jumps over the lazy dog"
+                                  ^
+```
+
+- **Strings** longer than 40 characters show a window around the first
+  differing character with a caret under it; multi-line strings show the first
+  differing line (`- expected` / `+ received`).
+- **Vectors, maps and other containers** name the first mismatching position
+  (`first mismatch at index 1, key b: got {b: 2}, expected {b: 3}`) or the size
+  difference.
+- **Huge values** are cut after about 500 characters with a `… (N more)` marker
+  (bytes for strings, elements for containers).
+
+This only changes the message: what counts as equal is unchanged.
+
 ### Negation
 
 `.Not()` — inverts the sense of any matcher. C++ does not allow `not` as an unqualified identifier in every context, hence the capitalised form.
@@ -691,6 +716,9 @@ Every binary that defines `CEST_MAIN` accepts these options:
 | `--reporter=<kind>[:<file>]` | Add a reporter. Repeatable. Kinds: `console` (default), `junit`. |
 | `--output=<file>` | Output file for a `junit` reporter that has no explicit file. Defaults to `results.xml`. |
 | `--slow-threshold=<ms>` | Highlight in yellow the duration of every test slower than `<ms>` in the console reporter. |
+| `--filter=<pattern>` | Run only the tests whose full path contains `<pattern>` (see "Filtering tests"). |
+| `-e`, `--regex` | Treat the `--filter` pattern as a regular expression. |
+| `--summary-only` | Print a single line, `PASS 42 FAIL 0 SKIP 3 DURATION 1.400s`, instead of the per-test output. |
 | `-h`, `--help` | Print the usage. |
 
 ```bash
@@ -698,9 +726,36 @@ Every binary that defines `CEST_MAIN` accepts these options:
 ./cest_tests --slow-threshold=100                         # flag tests slower than 100 ms
 ./cest_tests --reporter=junit --output=results.xml        # JUnit XML only
 ./cest_tests --reporter=console --reporter=junit:results.xml   # both
+./cest_tests --filter "MockFn"                            # only tests with "MockFn" in their path
+./cest_tests --summary-only                               # one line, for scripts
 ```
 
-The exit code is `0` when every test passed, `1` when a test or a hook failed, and `2` when the command line is invalid.
+### Filtering tests
+
+`--filter` selects tests by their **full path**: the names of the enclosing `describe` blocks followed by the test name, joined with dots (`lifecycle hooks.nested suite.wraps outer hooks`). This is the same form the JUnit reporter uses for test names. The file a `TEST_SUITE` lives in is not part of the path.
+
+```bash
+./cest_tests --filter "nested suite"                 # substring, case sensitive
+./cest_tests --filter "lifecycle hooks.nested suite"  # a whole describe
+./cest_tests -e --filter "should.*throw"             # std::regex_search
+./cest_tests --regex --filter "^matchers\.(toBe|toEqual)"
+```
+
+- The match is a plain substring search by default. With `-e` / `--regex` the pattern is searched with `std::regex_search`, so it does not need to match the whole path; anchor it with `^` / `$` if you want that. An invalid regular expression is reported and the run exits with `2`.
+- Tests excluded by the filter are **not** reported as skipped; they are only counted, and the console summary ends with `Filtered: N tests excluded`. This keeps the output about the tests you asked for.
+- The filter is applied **before** focus. `it.only` / `describe.only` are resolved among the tests that survived the filter, so a focused test that the filter removes does not silence the others.
+- Hooks of a `describe` whose tests were all filtered out do not run.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | Every test that ran passed (skipped tests do not count as failures). |
+| `1` | At least one test failed. This includes a `beforeEach` / `afterEach` that threw, because it fails the test it belongs to. |
+| `2` | The command line is invalid, **or** `--filter` matched no test. Tell them apart with the message on standard error / the `Filtered:` line. |
+| `3` | A `beforeAll` / `afterAll` threw and no test failed. |
+
+If a test failed *and* a hook threw, the code is `1`. A throwing hook does not abort the run: the remaining tests still execute and the error is reported next to them.
 
 ## Reporters
 
@@ -792,6 +847,61 @@ onRunEnd(passed, failed, skipped)
 - The synthetic root suite and unnamed suites do not produce `onSuiteStart` / `onSuiteEnd`.
 - A `beforeEach` or `afterEach` that throws is reported through `onHookError` **and** fails the test it belongs to (`onTestFail`).
 - Reporters must not throw. Keep the work in `onRunEnd` if you need the whole run (the JUnit reporter does).
+
+## Install via vcpkg
+
+`cest` is packaged as a vcpkg port (Windows and Linux; the port declares no
+macOS support yet). It is header-only; the only dependency, `tabulate`, is
+pulled in automatically.
+
+```bash
+vcpkg install cest
+```
+
+> **Status.** The port lives in this repository under
+> [`cmake/vcpkg/ports/cest`](cmake/vcpkg/ports/cest) and has not been merged into
+> the official vcpkg registry yet. Until it is, install it from this repository
+> as an overlay port:
+>
+> ```bash
+> vcpkg install cest --overlay-ports=<path-to-cest>/cmake/vcpkg/ports
+> ```
+
+In **manifest mode**, add it to your `vcpkg.json`:
+
+```json
+{
+  "dependencies": ["cest"]
+}
+```
+
+(plus `"vcpkg-configuration"` pointing at the overlay while the port is not in
+the registry: `{ "overlay-ports": ["<path-to-cest>/cmake/vcpkg/ports"] }`.)
+
+Then configure your project with the vcpkg toolchain file and link a target:
+
+```bash
+cmake -B build -DCMAKE_TOOLCHAIN_FILE=<vcpkg-root>/scripts/buildsystems/vcpkg.cmake
+cmake --build build
+ctest --test-dir build
+```
+
+```cmake
+cmake_minimum_required(VERSION 3.25)
+project(my_tests CXX)
+
+find_package(Cest CONFIG REQUIRED)
+
+add_executable(my_tests main.cpp)
+target_link_libraries(my_tests PRIVATE Cest::Cest)   # or Cest::Mock / Cest::MockStrict
+target_compile_features(my_tests PRIVATE cxx_std_20)
+
+enable_testing()
+add_test(NAME my_tests COMMAND my_tests)
+```
+
+`Cest::Mock` and `Cest::MockStrict` pull in `Cest::Cest` as well; see
+[Mocking](#mocking) for what they add.
 
 ## Build
 
