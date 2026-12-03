@@ -15,6 +15,7 @@ function(cest_sources out_headers)
     cest/utils/test_case.hpp
     cest/utils/colors.hpp
     cest/core.hpp
+    cest/fixture.hpp
     cest/types.hpp
     cest/type_traits.hpp
     cest.hpp

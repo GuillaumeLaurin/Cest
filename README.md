@@ -536,6 +536,36 @@ Rules that `cest` enforces, matching Jest:
 - **`afterEach` always runs**, even if the test or a `beforeEach` threw — so cleanup is reliable.
 - A throwing hook is reported inline and marks the affected test as failed.
 
+### Fixtures
+
+`fixture<T>` is sugar for the "build a fresh object in `beforeEach`, tear it
+down in `afterEach`" pattern. It registers both hooks for you and hands back a
+handle that behaves like a pointer to the current test's instance:
+
+```cpp
+describe("Database", [] {
+    auto db = fixture<Database>([] { return Database::temp(); },
+                                [](Database &d) { d.close(); }); // optional
+
+    it("stores a row", [db] {
+        db->insert({1, "hello"});
+        expect(db->count()).toBe(1);
+    });
+
+    it("starts empty again", [db] { expect(db->count()).toBe(0); });
+});
+```
+
+- The factory runs before **every** test, so tests never see each other's state.
+  `T` does not need to be movable.
+- The optional teardown runs after every test, including failed ones, before the
+  instance is destroyed.
+- Capture the fixture **by value** (`[db]` or `[=]`): the `describe` body has
+  returned by the time tests run, so `[&]` would dangle. A copy is a cheap
+  handle onto the same instance.
+- Using it outside a test (for instance in `beforeAll`) throws a clear error.
+- Fixtures nest: an inner `describe` can use its parent's fixture and add its own.
+
 ## Mocking
  
 There are three paths — they solve different problems and trade portability for power.

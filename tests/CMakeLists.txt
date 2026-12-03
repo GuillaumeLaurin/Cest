@@ -4,6 +4,7 @@ add_executable(cest_tests
     main.cpp
     test_core.cpp
     test_custom.cpp
+    test_fixture.cpp
     test_reporters.cpp
 )
 target_link_libraries(cest_tests PRIVATE Cest::Cest)
@@ -37,3 +38,11 @@ endif()
 add_test(NAME cest_tests        COMMAND cest_tests)
 add_test(NAME cest_focus_tests  COMMAND cest_focus_tests)
 add_test(NAME cest_mock_tests   COMMAND cest_mock_tests)
+
+# Reusing a TEST_SUITE name in one file is reported on stderr.
+add_executable(cest_duplicate_suite_tests test_duplicate_suite.cpp)
+target_link_libraries(cest_duplicate_suite_tests PRIVATE Cest::Cest)
+add_test(NAME cest_duplicate_suite_warning
+         COMMAND cest_duplicate_suite_tests)
+set_tests_properties(cest_duplicate_suite_warning PROPERTIES
+  PASS_REGULAR_EXPRESSION "warning: TEST_SUITE.+twice.+ is defined more than once")
