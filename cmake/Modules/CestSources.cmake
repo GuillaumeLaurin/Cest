@@ -12,6 +12,8 @@ function(cest_sources out_headers)
     cest/reporters/junit_reporter.hpp
     cest/reporters/summary_reporter.hpp
     cest/utils/test_path.hpp
+    cest/utils/ordering.hpp
+    cest/utils/failure_cache.hpp
     cest/utils/math.hpp
     cest/utils/suite.hpp
     cest/utils/test_case.hpp

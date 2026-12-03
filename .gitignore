@@ -71,3 +71,6 @@ Testing/
 # install
 
 /install
+
+# failure cache (--failed-first)
+.cest-cache/

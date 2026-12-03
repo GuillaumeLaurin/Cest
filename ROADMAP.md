@@ -13,17 +13,11 @@ A pragmatic plan for turning Cest from a working Jest-style test library into so
 
 ## 1. Test execution control
 
-### 1.1 🟡 Test randomization
+### 1.1 ✅ Test randomization
 
-Shuffle test and hook order to surface hidden ordering dependencies, the way Jest does with `--randomize` and RSpec does by default.
-
-- Randomize the order of `it` blocks within each `describe`.
-- Randomize the order of sibling `describe` blocks.
-- **Do not** randomize `beforeAll` / `afterAll` / `beforeEach` / `afterEach` relative to the tests they wrap — their ordering is semantic, not incidental. But when a suite registers multiple hooks of the same kind, their relative order *can* be shuffled to catch suites that rely on registration order.
-- Seed must be printable and reproducible: `--seed=12345` on the CLI, and the runner prints `Random seed: 12345` at the top of every run so a failing CI build can be reproduced locally.
-- Default: randomized. Opt out with `--no-random` for debugging.
-
-**Implementation notes.** `std::shuffle` with `std::mt19937` seeded from `std::random_device` (or the CLI flag). Shuffling happens in `Runner::run()` just before `runSuite` is first called — walk the tree once and shuffle in place on mutable copies.
+> **Done.** `it` blocks, sibling `describe` blocks and hooks of the same kind are shuffled by default. The seed is printed on every run (`Random seed: 12345`), replayed with `--seed=<N>`, and gives the same order on every platform; `--no-random` turns shuffling off. Shipped together with `--failed-first` (failed tests first, backed by `.cest-cache/last-failures.txt`). See the README sections "Random order" and "Running failed tests first".
+>
+> Making the existing self-tests pass under every seed exposed four tests that relied on their siblings' order. They now check their counters in an `afterAll`.
 
 ### 1.2 ✅ `it.skip` / `it.only` and `describe.skip` / `describe.only`
 
@@ -209,6 +203,6 @@ With the matcher parity (#2.1), focus/skip (#1.2), custom matchers (#2.2), and W
 2. ~~**4.1 JUnit reporter** (plus **4.2 timing** as a prerequisite)~~ — done.
 3. **5.0 Code coverage** — pairs naturally with the JUnit reporter; same CI run produces both artifacts. Do it right after 4.1 while you're still in "CI wiring" mode.
 4. **3.2 VTable-based mocking** — small effort, completes the mocking story for virtual methods. Natural follow-up to the hot-patch work.
-5. **1.1 Randomization** — valuable but can wait until the suite is big enough that ordering bugs become plausible.
+5. ~~**1.1 Randomization**~~ (done) — valuable but can wait until the suite is big enough that ordering bugs become plausible.
 6. **3.3 / 3.4 Mock enhancements** — nice to have, rarely blocking.
 7. **6.x Ergonomics** — polish, do last.

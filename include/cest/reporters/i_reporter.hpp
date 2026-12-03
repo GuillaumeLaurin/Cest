@@ -34,6 +34,15 @@ public:
 
   virtual void onRunStart(uint64_t seed, bool passed) = 0;
 
+  /**
+   * @brief Called right after onRunStart when the run order is randomized.
+   *
+   * Pass the same value to `--seed=<N>` to replay the order. Not called with
+   * `--no-random`. The default implementation ignores the event, so existing
+   * reporters keep working.
+   */
+  virtual void onRandomSeed(uint64_t seed) { (void)seed; }
+
   virtual void onSuiteStart(const utils::Suite &suite, int depth) = 0;
 
   virtual void onSuiteEnd(const utils::Suite &suite, int depth) = 0;
