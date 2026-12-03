@@ -16,6 +16,8 @@
 
 #include "cest/utils/colors.hpp"
 
+#include "cest/utils/diff.hpp"
+
 #include "cest/reporters/i_reporter.hpp"
 
 #include "cest/reporters/console_reporter.hpp"
@@ -37,12 +39,15 @@
 #include <exception>
 #include <functional>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <regex>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #if defined(_WIN32) || defined(_WIN64)
@@ -73,17 +78,33 @@ namespace detail {
  * @brief Converts safely a type T to string if the type is streamable
  * @returns a string
  */
+template <typename T> struct is_pair : std::false_type {};
+template <typename A, typename B>
+struct is_pair<std::pair<A, B>> : std::true_type {};
+template <typename T> inline constexpr bool is_pair_v = is_pair<T>::value;
+
+template <typename T>
+concept StringLike = std::is_convertible_v<const T &, std::string_view>;
+
 template <typename T> std::string toStringSafe(const T &v) {
   if constexpr (is_container_v<T> && !std::is_same_v<T, std::string>) {
     std::string result = "[";
     auto iter = v.begin();
     while (iter != v.end()) {
+      if (result.size() > MaxValueLength) {
+        // Too long to read: say how many elements were left out.
+        result += std::string(Ellipsis) + " (" +
+                  std::to_string(std::distance(iter, v.end())) + " more";
+        return result + ")]";
+      }
       result += toStringSafe(*iter);
       if (++iter != v.end()) {
         result += ", ";
       }
     }
     return result + "]";
+  } else if constexpr (is_pair_v<T>) {
+    return "{" + toStringSafe(v.first) + ": " + toStringSafe(v.second) + "}";
   } else if constexpr (is_streamable<T>::value) {
     std::ostringstream os;
     os << v;
@@ -147,10 +168,16 @@ protected:
   Actual Value;
   bool Negated;
 
-  void fail(const char *matcher, const std::string &expected) const {
+  /// `details` is an optional explanation (a diff) printed on the lines after
+  /// the `expect(...).matcher(...)` summary.
+  void fail(const char *matcher, const std::string &expected,
+            const std::string &details = std::string()) const {
     std::ostringstream os;
-    os << "expect(" << detail::toStringSafe(this->Value) << ")"
-       << (this->Negated ? ".not." : ".") << matcher << "(" << expected << ")";
+    os << "expect(" << detail::truncateValue(detail::toStringSafe(this->Value))
+       << ")" << (this->Negated ? ".not." : ".") << matcher << "("
+       << detail::truncateValue(expected) << ")";
+    if (!details.empty())
+      os << "\n  " << details;
     throw AssertionError(os.str());
   }
 };
@@ -170,7 +197,7 @@ public:
       eq = (this->Value == expected);
     }
     if (eq == this->Negated)
-      this->fail("toBe", detail::toStringSafe(expected));
+      this->fail("toBe", detail::toStringSafe(expected), diffFor(expected));
   }
 
   template <typename Expected> void toEqual(const Expected &expected) const {
@@ -182,7 +209,7 @@ public:
       eq = (this->Value == expected);
     }
     if (eq == this->Negated)
-      this->fail("toEqual", detail::toStringSafe(expected));
+      this->fail("toEqual", detail::toStringSafe(expected), diffFor(expected));
   }
 
   template <typename Expected>
@@ -198,11 +225,8 @@ public:
       bool eq = deepEqual(this->Value, expected);
 
       if (eq == this->Negated) {
-        if constexpr (is_container_v<A> && is_container_v<E>) {
-          this->fail("toStrictEqual", containerDiff(expected));
-        } else {
-          this->fail("toStrictEqual", detail::toStringSafe(expected));
-        }
+        this->fail("toStrictEqual", detail::toStringSafe(expected),
+                   diffFor(expected));
       }
     }
   }
@@ -452,10 +476,26 @@ private:
     }
   }
 
+  /// Explains how `expected` differs from the value, when that is more than
+  /// the two printed values already show: where two long strings diverge, or
+  /// the first mismatching element of two containers. Empty otherwise.
+  template <typename Expected>
+  std::string diffFor(const Expected &expected) const {
+    using A = std::remove_cv_t<std::remove_reference_t<Actual>>;
+    using E = std::remove_cv_t<std::remove_reference_t<Expected>>;
+    if constexpr (detail::StringLike<A> && detail::StringLike<E>) {
+      return detail::stringDiff(std::string(std::string_view(this->Value)),
+                                std::string(std::string_view(expected)));
+    } else if constexpr (is_container_v<A> && is_container_v<E>) {
+      return containerDiff(expected);
+    } else {
+      return std::string();
+    }
+  }
+
   template <typename Expected>
   std::string containerDiff(const Expected &expected) const {
-    std::ostringstream os;
-    os << detail::toStringSafe(expected);
+    constexpr bool keyed = requires { typename Actual::mapped_type; };
 
     auto itA = this->Value.begin();
     auto itE = expected.begin();
@@ -464,19 +504,24 @@ private:
     for (; itA != this->Value.end() && itE != expected.end();
          ++itA, ++itE, ++i) {
       if (!(*itA == *itE)) {
-        os << " (first mismatch at index " << i << ": got "
-           << detail::toStringSafe(*itA) << ", expected "
-           << detail::toStringSafe(*itE) << ")";
-        return os.str();
+        std::string where = "index " + std::to_string(i);
+        if constexpr (keyed) {
+          if (itA->first == itE->first)
+            where += ", key " + detail::toStringSafe(itA->first);
+        }
+        return "first mismatch at " + where + ": got " +
+               detail::truncateValue(detail::toStringSafe(*itA), 200) +
+               ", expected " +
+               detail::truncateValue(detail::toStringSafe(*itE), 200);
       }
     }
 
     if (this->Value.size() != expected.size()) {
-      os << " (size mismatch: got " << this->Value.size() << ", expected "
-         << expected.size() << ")";
+      return "size mismatch: got " + std::to_string(this->Value.size()) +
+             ", expected " + std::to_string(expected.size());
     }
 
-    return os.str();
+    return std::string();
   }
 };
 

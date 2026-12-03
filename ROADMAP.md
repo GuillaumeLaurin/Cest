@@ -175,13 +175,9 @@ That's the whole user experience. If anything is more complicated than that, the
 
 ## 6. Ergonomics
 
-### 6.1 🟢 Better assertion diffs
+### 6.1 ✅ Better assertion diffs
 
-Currently `expect(2).toBe(1)` prints exactly that. Fine for primitives, unhelpful for containers and strings. Add:
-
-- Multi-line diff for strings longer than ~40 characters.
-- Element-wise diff for vectors and maps (show the first mismatching index).
-- Truncate gigantic values with a `… (123 more)` marker.
+> **Done.** Long strings get a positioned diff (caret, or first differing line for multi-line text), containers name the first mismatching index/key, and printed values are truncated with `… (N more)`. See the README section "Readable failure diffs" and `cest/utils/diff.hpp`.
 
 ### 6.2 🟡 Fixture helper
 

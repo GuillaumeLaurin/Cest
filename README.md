@@ -387,6 +387,31 @@ expect(cest::Void([] { throw std::runtime_error("actual"); }))
 > A callable that throws an unrelated type (e.g. a raw `int`) will not be
 > caught and the matcher will fail.
 
+### Readable failure diffs
+
+`toBe`, `toEqual` and `toStrictEqual` explain *where* two values differ, so a
+failure in a long string or a big container does not mean squinting at two walls
+of text:
+
+```
+expect(the quick brown fox jumps over the lazy dog).toBe(the quick brown fox jumps ouer the lazy dog)
+  first difference at index 27 (line 1, column 28)
+  expected: "…ck brown fox jumps ouer the lazy dog"
+  received: "…ck brown fox jumps over the lazy dog"
+                                  ^
+```
+
+- **Strings** longer than 40 characters show a window around the first
+  differing character with a caret under it; multi-line strings show the first
+  differing line (`- expected` / `+ received`).
+- **Vectors, maps and other containers** name the first mismatching position
+  (`first mismatch at index 1, key b: got {b: 2}, expected {b: 3}`) or the size
+  difference.
+- **Huge values** are cut after about 500 characters with a `… (N more)` marker
+  (bytes for strings, elements for containers).
+
+This only changes the message: what counts as equal is unchanged.
+
 ### Negation
 
 `.Not()` — inverts the sense of any matcher. C++ does not allow `not` as an unqualified identifier in every context, hence the capitalised form.
