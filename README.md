@@ -700,6 +700,7 @@ Every CI system understands JUnit XML. `--reporter=junit` writes one `<testsuite
 - A failing test is a `<failure>`. A hook that throws is an `<error>` on a test case named after the suite and the hook (`outer.afterAll`). A skipped test is `<skipped/>`.
 - Names and messages are XML-escaped (`& < > " '`), and characters that are illegal in XML 1.0 are replaced with `?`.
 - Missing parent directories of the output file are created.
+- The CI job validates the report against [`.github/schemas/junit.xsd`](.github/schemas/junit.xsd) with `xmllint`, uploads it as an artifact and turns failures into annotations on the pull request.
 
 ### Writing a custom reporter
 
@@ -763,6 +764,63 @@ onRunEnd(passed, failed, skipped)
 - A `beforeEach` or `afterEach` that throws is reported through `onHookError` **and** fails the test it belongs to (`onTestFail`).
 - Reporters must not throw. Keep the work in `onRunEnd` if you need the whole run (the JUnit reporter does).
 
+## Code coverage
+
+`cest` does not ship a coverage collector: it wires CMake to the one your
+compiler already has.
+
+```bash
+cmake -B build -DBUILD_TESTS=ON -DCEST_ENABLE_COVERAGE=ON
+cmake --build build
+cmake --build build --target coverage
+```
+
+`CEST_ENABLE_COVERAGE=ON` adds the instrumentation flags (`-O0 -g` too, so the
+numbers mean something):
+
+| Compiler | Flags | Report tools |
+| --- | --- | --- |
+| GCC | `--coverage` | `lcov` + `genhtml` |
+| Clang | `-fprofile-instr-generate -fcoverage-mapping` | `llvm-cov`, `llvm-profdata` |
+| MSVC | none — not supported natively, a warning is printed | use Clang-CL, or an external tool such as OpenCppCoverage |
+
+The `coverage` target runs `ctest`, then writes `build/coverage/coverage.lcov`
+and an HTML report in `build/coverage/html/` (open `index.html`). If the report
+tools are missing, configuring prints a warning and the target is not created.
+
+**Exclusions.** Percentages are only meaningful if they describe *your* code, so
+the report leaves out the framework headers (`include/cest/`), `examples/`,
+`tests/`, vcpkg packages and system headers. Change the list with the cache
+variable `CEST_COVERAGE_EXCLUDE`, or per target with `EXCLUDE`. To measure
+`cest` itself, configure with `-DCEST_COVERAGE_INCLUDE_FRAMEWORK=ON`.
+
+**In your own project**, create the target from your test executables:
+
+```cmake
+include(CestCoverage)            # from cest's cmake/Modules
+cest_enable_coverage_flags()     # before the targets you want instrumented
+# ... add_executable(my_tests ...) and add_test(...) ...
+cest_add_coverage_target(coverage DEPENDS my_tests EXCLUDE "*/generated/*")
+```
+
+**GitHub Actions** (this is what the repository's own `coverage` job does; swap
+the last step for Codecov if you use it):
+
+```yaml
+- run: sudo apt-get install -y lcov
+- run: cmake -B build -DBUILD_TESTS=ON -DCEST_ENABLE_COVERAGE=ON
+- run: cmake --build build --parallel
+- run: cmake --build build --target coverage
+- uses: actions/upload-artifact@v4
+  with: { name: coverage-report, path: build/coverage/ }
+# or:
+- uses: codecov/codecov-action@v4
+  with: { files: build/coverage/coverage.lcov }
+```
+
+Line coverage is a floor, not a target: a suite can execute every line and still
+miss most branches.
+
 ## Build
 
 ```bash
@@ -796,6 +854,13 @@ Everything else follows LLVM. The points that come up most often in review:
 - **Include order.** Corresponding header first, then a blank line, then C++ standard library headers, then third-party, then project headers. Each group alphabetized.
 - **Braces.** Attached, LLVM-style: `if (x) {`, not `if (x)\n{`.
 - **Line length.** 80 columns. This is not negotiable for new code. Existing code that violates it can be reformatted in the same patch that touches it, but do not submit drive-by reformats.
+- **Formatting is enforced by CI.** The `.clang-format` at the repo root is the source of truth, and the `clang-format` job fails if it would change any file. Before committing, run it on what you touched (clang-format 22, `pip install "clang-format~=22.1"`):
+
+    ```bash
+    clang-format -i include/**/*.hpp examples/*.cpp tests/*.cpp
+    ```
+
+    (`git ls-files '*.hpp' '*.cpp' | xargs clang-format -i` covers everything, including files in other folders.)
 
 When in doubt, read a neighbouring file and match it. If the neighbouring file is wrong, fix it in a dedicated commit, not bundled with a feature.
 

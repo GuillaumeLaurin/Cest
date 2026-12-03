@@ -82,6 +82,9 @@ jobs:
   junit-report:
     name: JUnit report
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: write
     steps:
       - uses: actions/checkout@v4
 
@@ -101,9 +104,9 @@ jobs:
         env:
           NO_COLOR: "1"
 
-      - name: Check that the report is well-formed XML
+      - name: Validate the report against the JUnit schema
         if: always()
-        run: python3 -c "import xml.etree.ElementTree as E; r = E.parse('reports/cest_tests.xml').getroot(); print(r.tag, r.attrib)"
+        run: xmllint --noout --schema .github/schemas/junit.xsd reports/cest_tests.xml
 
       - name: Upload the JUnit report
         if: always()
@@ -112,6 +115,19 @@ jobs:
           name: junit-report
           path: reports/*.xml
           if-no-files-found: error
+
+      # Turns <failure>/<error> into check-run annotations on the PR. Pull
+      # requests from forks get a read-only token, so this step must not fail
+      # the job there.
+      - name: Annotate failures on the pull request
+        if: always()
+        continue-on-error: true
+        uses: mikepenz/action-junit-report@v4
+        with:
+          report_paths: reports/cest_tests.xml
+          check_name: JUnit test report
+          detailed_summary: true
+          fail_on_failure: false
 
   # ---------------------------------------------------------------------------
   # Strict warnings — GCC/Linux only.
@@ -171,3 +187,58 @@ jobs:
           ASAN_OPTIONS: "detect_leaks=1:halt_on_error=1:abort_on_error=1"
           UBSAN_OPTIONS: "halt_on_error=1:abort_on_error=1:print_stacktrace=1"
           TSAN_OPTIONS: "halt_on_error=1"
+
+  # ---------------------------------------------------------------------------
+  # Formatting — fails if clang-format would change any C++ file.
+  # ---------------------------------------------------------------------------
+  format:
+    name: clang-format
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Pinned to the major version that .clang-format was generated with.
+      - name: Install clang-format
+        run: pip install "clang-format~=22.1"
+
+      - name: Check formatting
+        run: |
+          clang-format --version
+          git ls-files '*.hpp' '*.cpp' | xargs clang-format --dry-run --Werror
+
+  # ---------------------------------------------------------------------------
+  # Coverage — GCC + lcov. The LCOV file and the HTML report are uploaded as an
+  # artifact.
+  # ---------------------------------------------------------------------------
+  coverage:
+    name: Coverage (GCC + lcov)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install lcov
+        run: sudo apt-get update && sudo apt-get install -y lcov
+
+      - name: Configure
+        run: >
+          cmake -B build
+          -DCMAKE_BUILD_TYPE=Debug
+          -DBUILD_TESTS=ON
+          -DCEST_ENABLE_COVERAGE=ON
+          -DCEST_COVERAGE_INCLUDE_FRAMEWORK=ON
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Run the tests and collect coverage
+        run: cmake --build build --target coverage
+        env:
+          NO_COLOR: "1"
+
+      - name: Upload the coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: build/coverage/
+          if-no-files-found: error
