@@ -58,6 +58,18 @@ public:
                            const std::string &hookName,
                            const std::string &message) = 0;
 
+  /**
+   * @brief Called once, just before onRunEnd, when a --filter is active.
+   *
+   * Tests excluded by the filter are not reported through onTestSkip: they
+   * would drown the tests you asked for. They are only counted here. The
+   * default implementation ignores the event, so existing reporters keep
+   * working.
+   *
+   * @param excluded Number of tests removed by the filter.
+   */
+  virtual void onFiltered(int excluded) { (void)excluded; }
+
   virtual void onRunEnd(int passed, int failed, int skipped) = 0;
 };
 
