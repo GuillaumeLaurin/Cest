@@ -4,6 +4,7 @@ add_executable(cest_tests
     main.cpp
     test_core.cpp
     test_custom.cpp
+    test_fixture.cpp
     test_diff.cpp
     test_reporters.cpp
     test_ordering.cpp
@@ -49,6 +50,14 @@ add_test(NAME cest_mock_tests   COMMAND cest_mock_tests --no-cache)
 add_executable(cest_spy_tests test_spy.cpp)
 target_link_libraries(cest_spy_tests PRIVATE Cest::Cest)
 add_test(NAME cest_spy_tests COMMAND cest_spy_tests)
+
+# Reusing a TEST_SUITE name in one file is reported on stderr.
+add_executable(cest_duplicate_suite_tests test_duplicate_suite.cpp)
+target_link_libraries(cest_duplicate_suite_tests PRIVATE Cest::Cest)
+add_test(NAME cest_duplicate_suite_warning
+         COMMAND cest_duplicate_suite_tests)
+set_tests_properties(cest_duplicate_suite_warning PROPERTIES
+  PASS_REGULAR_EXPRESSION "warning: TEST_SUITE.+twice.+ is defined more than once")
 
 # Command-line behaviour and exit codes (see README, "Exit codes").
 # cest_runner_cli_fixture is not a test itself: CheckExitCode.cmake runs it
