@@ -895,9 +895,10 @@ Every CI system understands JUnit XML. `--reporter=junit` writes one `<testsuite
 ```xml
 <testsuites name="cest" tests="6" failures="1" errors="1" skipped="1" time="0.049">
   <testsuite name="tests/test_core.cpp" tests="6" ...>
-    <testcase classname="tests/test_core.cpp"
-              name="lifecycle hooks.nested suite.wraps outer hooks" time="0.000"/>
-    <testcase classname="tests/test_core.cpp" name="..." time="0.000">
+    <testcase classname="test_core"
+              name="lifecycle hooks.nested suite.wraps outer hooks"
+              file="tests/test_core.cpp" time="0.000"/>
+    <testcase classname="test_core" name="..." file="tests/test_core.cpp" time="0.000">
       <failure message="expect(1).toBe(2)" type="AssertionError">...</failure>
     </testcase>
   </testsuite>
@@ -905,6 +906,7 @@ Every CI system understands JUnit XML. `--reporter=junit` writes one `<testsuite
 ```
 
 - Nested `describe` blocks are flattened into dotted names: `lifecycle hooks.nested suite.wraps outer hooks`.
+- The file path (as given by `__FILE__`) is the `<testsuite>` name and the `file` attribute of each `<testcase>`, which lets CI tools link a failure to its file. The `classname` is the file name without its extension (`test_core`).
 - A failing test is a `<failure>`. A hook that throws is an `<error>` on a test case named after the suite and the hook (`outer.afterAll`). A skipped test is `<skipped/>`.
 - Names and messages are XML-escaped (`& < > " '`), and characters that are illegal in XML 1.0 are replaced with `?`.
 - Missing parent directories of the output file are created.

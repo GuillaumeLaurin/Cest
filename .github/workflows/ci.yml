@@ -128,6 +128,8 @@ jobs:
         with:
           report_paths: reports/cest_tests.xml
           check_name: JUnit test report
+          # Without a template the title starts with the full file path.
+          check_title_template: "{{CLASS_NAME}}.{{TEST_NAME}}"
           detailed_summary: true
           fail_on_failure: false
 

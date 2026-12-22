@@ -132,10 +132,40 @@ TEST_SUITE("JUnitReporter") {
       expectContains(junitFor(), std::string("name=\"outer.inner.passes\""));
     });
 
-    cest::it("uses the file as classname and testsuite name", []() {
+    cest::it("uses the file path as testsuite name and file attribute", []() {
       const std::string xml = junitFor();
       expectContains(xml, std::string("<testsuite name=\"a.cpp\""));
-      expectContains(xml, std::string("classname=\"a.cpp\""));
+      expectContains(xml, std::string("file=\"a.cpp\""));
+    });
+
+    cest::it("uses the file name without extension as classname", []() {
+      expectContains(junitFor(), std::string("classname=\"a\" name=\""));
+    });
+
+    cest::it(
+        "strips the directories and keeps dots before the extension", []() {
+          std::ostringstream out;
+          cest::reporters::JUnitReporter r(out);
+          const auto root = makeSuite("", true, "/src/tests/my.suite.test.cpp");
+          r.onRunStart(0, true);
+          r.onSuiteStart(root, 0);
+          r.onTestPass(makeTest("t"), nanoseconds{0});
+          r.onSuiteEnd(root, 0);
+          r.onRunEnd(1, 0, 0);
+          expectContains(out.str(), std::string("classname=\"my.suite.test\""));
+          expectContains(out.str(),
+                         std::string("file=\"/src/tests/my.suite.test.cpp\""));
+        });
+
+    cest::it("omits the file attribute outside a TEST_SUITE", []() {
+      std::ostringstream out;
+      cest::reporters::JUnitReporter r(out);
+      r.onRunStart(0, true);
+      r.onTestPass(makeTest("loose"), nanoseconds{0});
+      r.onRunEnd(1, 0, 0);
+      expectContains(out.str(), std::string("<testsuite name=\"cest\""));
+      expectContains(out.str(),
+                     std::string("classname=\"cest\" name=\"loose\" time="));
     });
 
     cest::it("reports totals", []() {
@@ -147,9 +177,9 @@ TEST_SUITE("JUnitReporter") {
     cest::it("reports durations in seconds", []() {
       const std::string xml = junitFor();
       expectContains(xml, std::string("name=\"outer.inner.passes\" "
-                                      "time=\"0.005\""));
+                                      "file=\"a.cpp\" time=\"0.005\""));
       expectContains(xml, std::string("name=\"outer.inner.fails\" "
-                                      "time=\"0.012\""));
+                                      "file=\"a.cpp\" time=\"0.012\""));
     });
 
     cest::it("emits <skipped/> for skipped tests",
