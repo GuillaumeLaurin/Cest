@@ -51,6 +51,9 @@ struct Options {
   /// `--cest-isolated-child`: this process runs one test for an
   /// `--isolate` parent and reports to it on stdout. Internal.
   bool IsolatedChild = false;
+  /// `--cest-death-child=<n>`: on Windows, this process runs the n-th death
+  /// expectation of the --exact test for its parent. Internal.
+  long long DeathChild = 0;
   std::string CachePath = ".cest-cache"; ///< `--cache-path <dir>`.
   bool Help = false;
   std::string Error; ///< Non-empty when the command line is invalid.
@@ -384,6 +387,12 @@ inline Options parse(int argc, const char *const *argv) {
       } else {
         opts.Error =
             "'--list-tests' expects 'text' or 'json', got '" + value + "'";
+        return opts;
+      }
+    } else if (name == "cest-death-child") {
+      if (!detail::parseMilliseconds(value, opts.DeathChild) ||
+          opts.DeathChild == 0) {
+        opts.Error = "'--cest-death-child' expects a positive index";
         return opts;
       }
     } else if (name == "timeout") {

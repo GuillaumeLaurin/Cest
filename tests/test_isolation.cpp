@@ -34,6 +34,15 @@ TEST_SUITE("isolation") {
     });
   });
 
+  cest::describe("--cest-death-child", []() {
+    cest::it("reads the index of the death expectation", []() {
+      cest::expect(parseArgs({"--cest-death-child=3"}).DeathChild).toBe(3LL);
+      cest::expect(parseArgs({}).DeathChild).toBe(0LL);
+      cest::expect(parseArgs({"--cest-death-child=0"}).Error.empty())
+          .toBe(false);
+    });
+  });
+
   cest::describe("--timeout", []() {
     cest::it("reads a number of milliseconds", []() {
       cest::expect(parseArgs({"--timeout=250"}).TimeoutMs).toBe(250LL);
