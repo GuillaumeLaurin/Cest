@@ -34,6 +34,7 @@
 
 #include "cest/cli.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -51,6 +52,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -851,15 +853,18 @@ public:
   }
 
   void addTest(const std::string &name, Void function) {
+    warnIfDuplicateTest(name);
     bool isSkipped = currentSuite().Skipped;
     currentSuite().Tests.push_back({name, function, isSkipped});
   }
 
   void skipTest(const std::string &name, Void function) {
+    warnIfDuplicateTest(name);
     currentSuite().Tests.push_back({name, function, true});
   }
 
   void focusTest(const std::string &name, Void function) {
+    warnIfDuplicateTest(name);
     bool isSkipped = currentSuite().Skipped;
     currentSuite().Tests.push_back({name, function, isSkipped, true});
   }
@@ -1144,6 +1149,31 @@ private:
   }
 
   utils::Suite &currentSuite() { return Stack.empty() ? Root : Stack.back(); }
+
+  /// Two tests with one name in one describe share a path: --filter,
+  /// --exact and the failure cache cannot tell them apart. Both still run;
+  /// the warning is printed when the run starts.
+  void warnIfDuplicateTest(const std::string &name) {
+    const auto &tests = currentSuite().Tests;
+    const bool seen = std::any_of(
+        tests.begin(), tests.end(),
+        [&name](const utils::TestCase &t) { return t.Name == name; });
+    if (!seen)
+      return;
+    std::string path;
+    std::string file;
+    for (const auto &s : Stack) {
+      path = utils::joinTestPath(path, s.Name);
+      if (!s.File.empty())
+        file = s.File;
+    }
+    path = utils::joinTestPath(path, name);
+    DuplicateSuiteWarnings.push_back(
+        "test \"" + path + "\" is defined more than once" +
+        (file.empty() ? std::string() : " in " + file) +
+        "; both run, but --filter, --exact and the failure cache cannot "
+        "tell them apart");
+  }
 
   using HookList = std::vector<Void>;
 
@@ -1459,8 +1489,123 @@ public:
   virtual void only(const std::string &name, const Void &body) = 0;
 };
 
+} // namespace methods
+
+namespace detail {
+
+template <typename T> struct IsTupleRow : std::false_type {};
+template <typename... Ts>
+struct IsTupleRow<std::tuple<Ts...>> : std::true_type {};
+template <typename A, typename B>
+struct IsTupleRow<std::pair<A, B>> : std::true_type {};
+
+/// The elements of `row` as printed in names: `{0}`, `{1}`, ... A tuple or
+/// pair gives one element per member; any other row is element `{0}`.
+template <typename Row> std::vector<std::string> printedRow(const Row &row) {
+  if constexpr (IsTupleRow<Row>::value) {
+    return std::apply(
+        [](const auto &...items) {
+          return std::vector<std::string>{
+              ::cest::detail::toStringSafe(items)...};
+        },
+        row);
+  } else {
+    return {::cest::detail::toStringSafe(row)};
+  }
+}
+
+/// `pattern` with every `{N}` replaced by the Nth printed element of the
+/// row. A `{N}` past the last element, or anything else in braces, is kept.
+inline std::string formatRowName(const std::string &pattern,
+                                 const std::vector<std::string> &items) {
+  std::string out;
+  std::size_t i = 0;
+  while (i < pattern.size()) {
+    if (pattern[i] == '{') {
+      const std::size_t close = pattern.find('}', i + 1);
+      if (close != std::string::npos && close > i + 1 && close - i <= 4) {
+        const std::string digits = pattern.substr(i + 1, close - i - 1);
+        if (std::all_of(digits.begin(), digits.end(),
+                        [](char c) { return c >= '0' && c <= '9'; })) {
+          const auto index = static_cast<std::size_t>(std::stoul(digits));
+          if (index < items.size()) {
+            out += items[index];
+            i = close + 1;
+            continue;
+          }
+        }
+      }
+    }
+    out += pattern[i];
+    ++i;
+  }
+  return out;
+}
+
+/// Whether `fn` can take the members of a tuple or pair row as parameters.
+template <typename Fn, typename Row> struct AppliesTo : std::false_type {};
+template <typename Fn, typename... Ts>
+struct AppliesTo<Fn, std::tuple<Ts...>>
+    : std::is_invocable<const Fn &, const Ts &...> {};
+template <typename Fn, typename A, typename B>
+struct AppliesTo<Fn, std::pair<A, B>>
+    : std::is_invocable<const Fn &, const A &, const B &> {};
+
+/// Call `fn` with the row: a tuple or pair is unpacked into the parameters
+/// (std::apply) when `fn` takes them, otherwise the row is passed whole.
+template <typename Fn, typename Row>
+void invokeRow(const Fn &fn, const Row &row) {
+  if constexpr (AppliesTo<Fn, Row>::value) {
+    std::apply(fn, row);
+  } else {
+    static_assert(std::is_invocable_v<const Fn &, const Row &>,
+                  "the callable of it.each / describe.each must take the "
+                  "row, or the members of a tuple row");
+    fn(row);
+  }
+}
+
+} // namespace detail
+
+namespace methods {
+
+/**
+ * @brief What `it.each(rows)` and `describe.each(rows)` return: call it with
+ *        a name pattern and a callable to register one test (or describe
+ *        block) per row.
+ */
+template <typename Row, bool IsDescribe> class Each {
+public:
+  explicit Each(std::vector<Row> rows) : Rows(std::move(rows)) {}
+
+  template <typename Fn>
+  void operator()(const std::string &pattern, Fn fn) const {
+    for (const Row &row : Rows) {
+      const std::string name =
+          detail::formatRowName(pattern, detail::printedRow(row));
+      if constexpr (IsDescribe) {
+        Runner::instance().beginDescribe(name);
+        detail::invokeRow(fn, row);
+        Runner::instance().endDescribe();
+      } else {
+        Runner::instance().addTest(name,
+                                   [fn, row]() { detail::invokeRow(fn, row); });
+      }
+    }
+  }
+
+private:
+  std::vector<Row> Rows;
+};
+
 class It : public cest::methods::Block {
 public:
+  /// One test per row: `it.each<Row>({...})("name {0}", fn)`. See README,
+  /// "Parameterized tests".
+  template <typename Row> Each<Row, false> each(std::vector<Row> rows) const {
+    return Each<Row, false>(std::move(rows));
+  }
+
   virtual ~It() override = default;
 
   virtual void operator()(const std::string &name, const Void &body) override {
@@ -1478,6 +1623,11 @@ public:
 
 class Describe : public cest::methods::Block {
 public:
+  /// One describe block per row: `describe.each<Row>({...})("{0}", fn)`.
+  template <typename Row> Each<Row, true> each(std::vector<Row> rows) const {
+    return Each<Row, true>(std::move(rows));
+  }
+
   virtual ~Describe() override = default;
 
   virtual void operator()(const std::string &name, const Void &body) override {

@@ -27,19 +27,9 @@ A pragmatic plan for turning Cest from a working Jest-style test library into so
 
 > **Done.** `--filter=<pattern>` (substring) and `-e` / `--regex` (`std::regex_search`), matched against the dotted full path of each test. Excluded tests are counted (`Filtered: N tests excluded`) rather than reported as skipped, the filter is applied before `.only`, and a filter that matches nothing exits with `2`. See the README sections "Filtering tests" and "Exit codes".
 
-### 1.4 🟡 Parameterized tests (`it.each` / `describe.each`)
+### 1.4 ✅ Parameterized tests (`it.each` / `describe.each`)
 
-Run one test body over a table of inputs, each row reported as its own test.
-
-```cpp
-it.each<std::tuple<int, int, int>>({{1, 1, 2}, {2, 3, 5}})
-    ("adds {0} + {1} = {2}", [](int a, int b, int sum) { expect(a + b).toBe(sum); });
-```
-
-- Every row has its own path, so filtering, focus, shuffling and `--failed-first` work per row.
-- `{N}` in the name is replaced by the printed Nth element of the row (see 2.3).
-
-Tracked in #58.
+> **Done** (#58). `it.each<Row>(rows)("name {0}", fn)` registers one test per row, and `describe.each` one describe block per row. Tuple and pair rows are unpacked into the callable with `std::apply`. `{N}` is replaced by the Nth element of the row, printed like values in failure messages. Every row has its own path, so filtering, focus, shuffling and `--failed-first` work per row. Two tests with the same name in one describe, from `it.each` or plain `it`, now print a warning. `.skip` / `.only` on `it.each` are left for later. See the README section "Parameterized tests".
 
 ### 1.5 🟡 Test discovery for CTest and IDEs
 
