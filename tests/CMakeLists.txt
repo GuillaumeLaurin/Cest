@@ -21,6 +21,7 @@ add_executable(cest_tests
     test_sharding.cpp
     test_isolation.cpp
     test_death.cpp
+    test_snapshot.cpp
 )
 target_link_libraries(cest_tests PRIVATE Cest::Cest)
 
@@ -256,6 +257,16 @@ add_test(NAME sharding_scenarios
                  -DEXE=$<TARGET_FILE:cest_tests>
                  -DTOTAL=4
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/CheckShards.cmake)
+
+# Snapshots: written, matched, updated, obsolete, --ci and -j, in a scratch
+# directory (see CheckSnapshots.cmake).
+add_executable(cest_snapshot_fixture test_snapshot_fixture.cpp)
+target_link_libraries(cest_snapshot_fixture PRIVATE Cest::Cest)
+add_test(NAME snapshot_scenarios
+         COMMAND ${CMAKE_COMMAND}
+                 -DEXE=$<TARGET_FILE:cest_snapshot_fixture>
+                 -DDIR=${CMAKE_CURRENT_BINARY_DIR}/snapshot_scenarios
+                 -P ${CMAKE_CURRENT_SOURCE_DIR}/CheckSnapshots.cmake)
 
 # -j: the same results, in the same order, as a run in one process.
 add_test(NAME parallel_scenarios

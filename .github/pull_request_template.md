@@ -52,7 +52,7 @@ this section and understand the problem without running the code.
 - [ ] New feature (non-breaking change that adds functionality)
 - [ ] Breaking change (fix or feature that would cause existing code to
       behave differently)
-- [ ] Documentation only (README, ROADMAP, comments, contributing docs)
+- [ ] Documentation only (README, comments, contributing docs)
 - [ ] Build / CI / tooling (CMake, GitHub Actions, repo configuration)
 
 ## GitHub issues
