@@ -751,7 +751,7 @@ A const-qualified overload is provided for `const` methods. The replacement's fi
 - **Multiple/virtual inheritance under MSVC.** `hotpatchMethod` extracts the function address from a member pointer via `memcpy`. Under MSVC, this is reliable only for single-inheritance classes. Classes with multiple or virtual inheritance use a larger member-pointer representation.
 - **Not thread-safe during the patch itself.** Apply patches in single-threaded test setup, not concurrently.
 - **No "call original" from the replacement.** This is replace-and-restore, not a full detour trampoline.
-- **Build configuration:** when building Cest from source rather than via `find_package`, set `-DSTRICT_MODE=OFF` if you don't want the test binaries themselves to inherit `/guard:cf` from `CommonConfig`.
+- **Build configuration:** linking `Cest::Cest` only adds the C++20 requirement and the include path to your targets. Cest's own strict settings (`CommonConfig`: warnings as errors, `UNICODE`, `/guard:cf`, ...) reach your code only if you configure Cest with `-DSTRICT_MODE=ON`.
  
 ### Why three tiers?
  

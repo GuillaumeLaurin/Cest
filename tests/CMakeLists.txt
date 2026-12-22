@@ -1,5 +1,8 @@
 # tests/CMakeLists.txt
 
+# Build the self-tests with the project's strict settings (see STRICT_MODE).
+link_libraries(${Cest_ns}::${CommonConfig_target})
+
 add_executable(cest_tests
     main.cpp
     test_core.cpp
