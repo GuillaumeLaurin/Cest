@@ -34,6 +34,73 @@ TEST_SUITE("isolation") {
     });
   });
 
+  cest::describe("-j", []() {
+    cest::it("reads the number of jobs in every form", []() {
+      cest::expect(parseArgs({}).Jobs).toBe(1LL);
+      cest::expect(parseArgs({"-j", "4"}).Jobs).toBe(4LL);
+      cest::expect(parseArgs({"-j8"}).Jobs).toBe(8LL);
+      cest::expect(parseArgs({"--jobs=3"}).Jobs).toBe(3LL);
+      cest::expect(parseArgs({"--jobs", "2"}).Jobs).toBe(2LL);
+      cest::expect(parseArgs({"-j0"}).Jobs).toBe(0LL);
+    });
+
+    cest::it("rejects a missing or non-numeric value", []() {
+      cest::expect(parseArgs({"-j"}).Error.empty()).toBe(false);
+      cest::expect(parseArgs({"-jx"}).Error.empty()).toBe(false);
+      cest::expect(parseArgs({"--jobs=-1"}).Error.empty()).toBe(false);
+    });
+
+    cest::it("marks a worker as an isolated child", []() {
+      const auto opts = parseArgs({"--cest-worker"});
+      cest::expect(opts.Worker).toBe(true);
+      cest::expect(opts.IsolatedChild).toBe(true);
+    });
+  });
+
+  cest::describe("worker output", []() {
+    using cest::detail::childMarker;
+
+    cest::it("is cut at each test", []() {
+      const std::string output = "static init\n" + childMarker("begin", "a.x") +
+                                 "x says hi\n" + childMarker("passed") +
+                                 childMarker("begin", "a.y") +
+                                 childMarker("failed", "nope");
+      const auto split = cest::detail::splitWorkerOutput(output);
+      cest::expect(split.Tests.size()).toBe(std::size_t{2});
+      cest::expect(split.Tests[0].first).toBe(std::string("a.x"));
+      const auto x = cest::detail::parseChildOutput(split.Tests[0].second);
+      cest::expect(x.Status).toBe(std::string("passed"));
+      cest::expect(x.Output).toBe(std::string("static init\nx says hi\n"));
+      const auto y = cest::detail::parseChildOutput(split.Tests[1].second);
+      cest::expect(y.Message).toBe(std::string("nope"));
+    });
+
+    cest::it("gives before-hook errors to the next test", []() {
+      const std::string output =
+          childMarker("begin", "a.x") + childMarker("passed") +
+          childMarker("hook", "afterAll late") +
+          childMarker("hook", "beforeAll early") + childMarker("begin", "b.y") +
+          childMarker("passed") + childMarker("hook", "beforeAll crashed: X");
+      const auto split = cest::detail::splitWorkerOutput(output);
+      const auto x = cest::detail::parseChildOutput(split.Tests[0].second);
+      const auto y = cest::detail::parseChildOutput(split.Tests[1].second);
+      cest::expect(x.HookErrors.size()).toBe(std::size_t{1});
+      cest::expect(x.HookErrors[0].first).toBe(std::string("afterAll"));
+      cest::expect(y.HookErrors.size()).toBe(std::size_t{1});
+      cest::expect(y.HookErrors[0].first).toBe(std::string("beforeAll"));
+      const auto rest = cest::detail::parseChildOutput(split.Trailing);
+      cest::expect(rest.HookErrors.size()).toBe(std::size_t{1});
+      cest::expect(rest.HookErrors[0].second).toBe(std::string("crashed: X"));
+    });
+
+    cest::it("reads the test's own duration", []() {
+      const auto report = cest::detail::parseChildOutput(
+          childMarker("time", "1500") + childMarker("passed"));
+      cest::expect(report.DurationNs).toBe(1500LL);
+      cest::expect(cest::detail::parseChildOutput("").DurationNs).toBe(-1LL);
+    });
+  });
+
   cest::describe("--cest-death-child", []() {
     cest::it("reads the index of the death expectation", []() {
       cest::expect(parseArgs({"--cest-death-child=3"}).DeathChild).toBe(3LL);

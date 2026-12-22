@@ -9,6 +9,7 @@
  */
 
 #include <cstdint>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -18,6 +19,8 @@
 #include <cerrno>
 #include <csignal>
 #include <cstring>
+#include <fcntl.h>
+#include <pthread.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -214,43 +217,93 @@ inline std::string currentExecutable() {
 #endif
 }
 
+namespace detail {
+
+/// Held while a child is created. A child inherits the pipe ends that exist
+/// while it is created; with this held, those are only its own, so that
+/// another thread's pipe reaches end-of-file when its own child ends.
+inline std::mutex &spawnMutex() {
+  static std::mutex mutex;
+  return mutex;
+}
+
+} // namespace detail
+
 /// Run `program` with `args` (argv[1...]), wait for it, and return how it
 /// ended with its merged output. The child inherits the environment and
-/// the working directory.
+/// the working directory. When `input` is not empty, it is the child's
+/// standard input (then end-of-file); otherwise the child inherits ours.
+/// Several threads can run children at the same time.
 inline ProcessResult runProcess(const std::string &program,
-                                const std::vector<std::string> &args) {
+                                const std::vector<std::string> &args,
+                                const std::string &input = std::string()) {
   ProcessResult result;
+  const bool hasInput = !input.empty();
 #if defined(_WIN32)
   SECURITY_ATTRIBUTES security{};
   security.nLength = sizeof(security);
   security.bInheritHandle = TRUE;
   HANDLE readEnd = nullptr;
   HANDLE writeEnd = nullptr;
-  if (!::CreatePipe(&readEnd, &writeEnd, &security, 0))
-    return result;
-  ::SetHandleInformation(readEnd, HANDLE_FLAG_INHERIT, 0);
+  HANDLE inputRead = nullptr;
+  HANDLE inputWrite = nullptr;
 
   std::wstring commandLine = quoteArgument(widen(program));
   for (const auto &arg : args)
     commandLine += L" " + quoteArgument(widen(arg));
-
-  STARTUPINFOW startup{};
-  startup.cb = sizeof(startup);
-  startup.dwFlags = STARTF_USESTDHANDLES;
-  startup.hStdInput = ::GetStdHandle(STD_INPUT_HANDLE);
-  startup.hStdOutput = writeEnd;
-  startup.hStdError = writeEnd;
-  PROCESS_INFORMATION process{};
   const std::wstring application = widen(program);
-  const BOOL started =
-      ::CreateProcessW(application.c_str(), commandLine.data(), nullptr,
-                       nullptr, TRUE, 0, nullptr, nullptr, &startup, &process);
-  ::CloseHandle(writeEnd);
-  if (!started) {
-    ::CloseHandle(readEnd);
-    return result;
+
+  PROCESS_INFORMATION process{};
+  {
+    std::lock_guard<std::mutex> lock(detail::spawnMutex());
+    if (!::CreatePipe(&readEnd, &writeEnd, &security, 0))
+      return result;
+    ::SetHandleInformation(readEnd, HANDLE_FLAG_INHERIT, 0);
+    if (hasInput) {
+      if (!::CreatePipe(&inputRead, &inputWrite, &security, 0)) {
+        ::CloseHandle(readEnd);
+        ::CloseHandle(writeEnd);
+        return result;
+      }
+      ::SetHandleInformation(inputWrite, HANDLE_FLAG_INHERIT, 0);
+    }
+
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    startup.dwFlags = STARTF_USESTDHANDLES;
+    startup.hStdInput = hasInput ? inputRead : ::GetStdHandle(STD_INPUT_HANDLE);
+    startup.hStdOutput = writeEnd;
+    startup.hStdError = writeEnd;
+    const BOOL started = ::CreateProcessW(
+        application.c_str(), commandLine.data(), nullptr, nullptr, TRUE, 0,
+        nullptr, nullptr, &startup, &process);
+    ::CloseHandle(writeEnd);
+    if (hasInput)
+      ::CloseHandle(inputRead);
+    if (!started) {
+      ::CloseHandle(readEnd);
+      if (hasInput)
+        ::CloseHandle(inputWrite);
+      return result;
+    }
   }
   result.Started = true;
+
+  if (hasInput) {
+    // The child reads its input before it writes much, so this cannot
+    // block for long; a child that ends first makes WriteFile fail.
+    std::size_t sent = 0;
+    while (sent < input.size()) {
+      DWORD written = 0;
+      if (!::WriteFile(inputWrite, input.data() + sent,
+                       static_cast<DWORD>(input.size() - sent), &written,
+                       nullptr) ||
+          written == 0)
+        break;
+      sent += written;
+    }
+    ::CloseHandle(inputWrite);
+  }
 
   char buffer[4096];
   DWORD read = 0;
@@ -272,32 +325,87 @@ inline ProcessResult runProcess(const std::string &program,
   }
   return result;
 #else
-  int pipeEnds[2];
-  if (::pipe(pipeEnds) != 0)
-    return result;
-
   std::vector<char *> argv;
   argv.push_back(const_cast<char *>(program.c_str()));
   for (const auto &arg : args)
     argv.push_back(const_cast<char *>(arg.c_str()));
   argv.push_back(nullptr);
 
-  const pid_t pid = ::fork();
-  if (pid < 0) {
-    ::close(pipeEnds[0]);
+  int pipeEnds[2] = {-1, -1};
+  int inputEnds[2] = {-1, -1};
+  pid_t pid = -1;
+  {
+    std::lock_guard<std::mutex> lock(detail::spawnMutex());
+    if (::pipe(pipeEnds) != 0)
+      return result;
+    if (hasInput && ::pipe(inputEnds) != 0) {
+      ::close(pipeEnds[0]);
+      ::close(pipeEnds[1]);
+      return result;
+    }
+    // Our ends must not leak into children that another thread starts
+    // later (dup2 clears the flag on the child's 0, 1 and 2).
+    ::fcntl(pipeEnds[0], F_SETFD, FD_CLOEXEC);
+    ::fcntl(pipeEnds[1], F_SETFD, FD_CLOEXEC);
+    if (hasInput) {
+      ::fcntl(inputEnds[0], F_SETFD, FD_CLOEXEC);
+      ::fcntl(inputEnds[1], F_SETFD, FD_CLOEXEC);
+    }
+
+    pid = ::fork();
+    if (pid == 0) {
+      if (hasInput)
+        ::dup2(inputEnds[0], 0);
+      ::dup2(pipeEnds[1], 1);
+      ::dup2(pipeEnds[1], 2);
+      ::execv(program.c_str(), argv.data());
+      ::_exit(127);
+    }
     ::close(pipeEnds[1]);
-    return result;
+    if (hasInput)
+      ::close(inputEnds[0]);
+    if (pid < 0) {
+      ::close(pipeEnds[0]);
+      if (hasInput)
+        ::close(inputEnds[1]);
+      return result;
+    }
   }
-  if (pid == 0) {
-    ::dup2(pipeEnds[1], 1);
-    ::dup2(pipeEnds[1], 2);
-    ::close(pipeEnds[0]);
-    ::close(pipeEnds[1]);
-    ::execv(program.c_str(), argv.data());
-    ::_exit(127);
-  }
-  ::close(pipeEnds[1]);
   result.Started = true;
+
+  if (hasInput) {
+    // A child that ends before reading its input would raise SIGPIPE here:
+    // block it for this thread, and discard it if it was raised.
+    sigset_t pipeSignal;
+    sigset_t previous;
+    sigemptyset(&pipeSignal);
+    sigaddset(&pipeSignal, SIGPIPE);
+    ::pthread_sigmask(SIG_BLOCK, &pipeSignal, &previous);
+    std::size_t sent = 0;
+    bool broken = false;
+    while (sent < input.size()) {
+      const ssize_t n =
+          ::write(inputEnds[1], input.data() + sent, input.size() - sent);
+      if (n > 0) {
+        sent += static_cast<std::size_t>(n);
+        continue;
+      }
+      if (n < 0 && errno == EINTR)
+        continue;
+      broken = n < 0 && errno == EPIPE;
+      break;
+    }
+    ::close(inputEnds[1]);
+    if (broken) {
+      sigset_t pending;
+      sigemptyset(&pending);
+      if (::sigpending(&pending) == 0 && sigismember(&pending, SIGPIPE)) {
+        int signal = 0;
+        ::sigwait(&pipeSignal, &signal);
+      }
+    }
+    ::pthread_sigmask(SIG_SETMASK, &previous, nullptr);
+  }
 
   char buffer[4096];
   for (;;) {

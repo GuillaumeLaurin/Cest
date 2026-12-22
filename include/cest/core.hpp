@@ -46,10 +46,12 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <exception>
 #include <functional>
 #include <iostream>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -1004,7 +1006,8 @@ struct ChildReport {
   std::string Status;  ///< passed, failed, skipped, crashed, or empty.
   std::string Message; ///< Failure message or crash name.
   std::vector<std::pair<std::string, std::string>> HookErrors;
-  std::string Output; ///< Everything else the child printed.
+  std::string Output;        ///< Everything else the child printed.
+  long long DurationNs = -1; ///< The test's own time, -1 = not reported.
 };
 
 inline ChildReport parseChildOutput(const std::string &output) {
@@ -1025,7 +1028,11 @@ inline ChildReport parseChildOutput(const std::string &output) {
           space == std::string::npos
               ? ""
               : unescapeChildText(rest.substr(space + 1));
-      if (status == "hook") {
+      if (status == "time") {
+        report.DurationNs = std::strtoll(payload.c_str(), nullptr, 10);
+      } else if (status == "begin") {
+        // A -j worker's test boundary; see splitWorkerOutput.
+      } else if (status == "hook") {
         const auto split = payload.find(' ');
         report.HookErrors.emplace_back(
             payload.substr(0, split),
@@ -1061,6 +1068,69 @@ inline std::string childOutputSuffix(const std::string &output) {
   return out;
 }
 
+/// A -j worker's output, cut at its `begin <path>` lines: the text of each
+/// test, in the order they ran. The errors of beforeAll and beforeEach
+/// hooks go with the test that follows them; the others, with the test
+/// before them.
+struct WorkerOutput {
+  /// The path and the text of each test that began.
+  std::vector<std::pair<std::string, std::string>> Tests;
+  /// Before-hook errors after the last test began: they belong to the
+  /// next test, which did not begin (the worker crashed in that hook).
+  std::string Trailing;
+};
+
+inline WorkerOutput splitWorkerOutput(const std::string &output) {
+  WorkerOutput result;
+  auto &tests = result.Tests;
+  std::string pending; // Before the first test, or before-hook errors.
+  const std::string begin = std::string(ChildMarker) + "begin ";
+  const std::string hook = std::string(ChildMarker) + "hook before";
+  std::size_t start = 0;
+  while (start < output.size()) {
+    std::size_t end = output.find('\n', start);
+    if (end == std::string::npos)
+      end = output.size();
+    std::string line = output.substr(start, end - start);
+    if (!line.empty() && line.back() == '\r')
+      line.pop_back();
+    start = end + 1;
+    if (line.rfind(begin, 0) == 0) {
+      tests.emplace_back(unescapeChildText(line.substr(begin.size())), pending);
+      pending.clear();
+    } else if (tests.empty() || line.rfind(hook, 0) == 0) {
+      pending += line + "\n";
+    } else {
+      tests.back().second += line + "\n";
+    }
+  }
+  if (tests.empty()) {
+    result.Trailing = pending;
+  } else {
+    // Lines other than hook errors (output) stay with the last test.
+    std::size_t at = 0;
+    while (at < pending.size()) {
+      std::size_t end = pending.find('\n', at);
+      const std::string line = pending.substr(at, end - at + 1);
+      at = end + 1;
+      if (line.rfind(hook, 0) == 0)
+        result.Trailing += line;
+      else
+        tests.back().second += line;
+    }
+  }
+  return result;
+}
+
+/// How a test run in a child process (--isolate, -j) ended.
+struct IsolatedResult {
+  bool Started = true; ///< The child process could be created.
+  bool Crashed = false;
+  std::string Crash;
+  int ExitCode = 0;
+  ChildReport Report;
+};
+
 /// The only reporter of an --isolate child: one marker line per test and
 /// per hook error, for the parent to read.
 class ChildReporter : public reporters::IReporter {
@@ -1069,11 +1139,14 @@ public:
   void onRunStart(uint64_t, bool) override {}
   void onSuiteStart(const utils::Suite &, int) override {}
   void onSuiteEnd(const utils::Suite &, int) override {}
-  void onTestPass(const utils::TestCase &, std::chrono::nanoseconds) override {
+  void onTestPass(const utils::TestCase &,
+                  std::chrono::nanoseconds duration) override {
+    write("time", std::to_string(duration.count()));
     write("passed");
   }
   void onTestFail(const utils::TestCase &, const std::string &err,
-                  std::chrono::nanoseconds) override {
+                  std::chrono::nanoseconds duration) override {
+    write("time", std::to_string(duration.count()));
     write("failed", err);
   }
   void onTestSkip(const utils::TestCase &) override { write("skipped"); }
@@ -1352,6 +1425,9 @@ public:
   /// run again with `--exact=<path>`, so a crash fails that test only.
   void setIsolate(bool isolate) { Isolate = isolate; }
 
+  /// -j: run the tests in `jobs` worker processes (1 = in this process).
+  void setJobs(long long jobs) { Jobs = jobs < 1 ? 1 : jobs; }
+
   /// Death tests (detail::runDeathTest): the running test, and how many
   /// death expectations it ran so far.
   const std::string &currentTestPath() const { return CurrentTestPath; }
@@ -1429,6 +1505,12 @@ public:
 
     Isolate = opts.Isolate;
     IsolatedChild = opts.IsolatedChild;
+    Worker = opts.Worker;
+    if (opts.Jobs == 0) {
+      setJobs(static_cast<long long>(std::thread::hardware_concurrency()));
+    } else {
+      setJobs(opts.Jobs);
+    }
     DeathChild = opts.DeathChild;
     if (DeathChild > 0) {
       // Run only up to the requested expectation; report nothing else.
@@ -1438,6 +1520,16 @@ public:
     }
     DefaultTimeout = std::chrono::milliseconds(opts.TimeoutMs);
     if (IsolatedChild) {
+      if (Worker) {
+        // The -j parent writes the paths of this worker's tests on stdin.
+        std::string line;
+        while (std::getline(std::cin, line)) {
+          if (!line.empty() && line.back() == '\r')
+            line.pop_back();
+          if (!line.empty())
+            WorkerPaths.insert(line);
+        }
+      }
       // Report to the --isolate parent only; see ChildReporter.
       clearReporters();
       addReporter(std::make_shared<detail::ChildReporter>());
@@ -1536,8 +1628,15 @@ public:
     }
 
     PreviousFailures = previousFailures;
-    if (Isolate && Executable.empty())
+    Parallel = Jobs > 1 && !IsolatedChild;
+    if ((Isolate || Parallel) && Executable.empty())
       Executable = utils::currentExecutable();
+    const bool savedIsolate = Isolate;
+    if (Parallel) {
+      // The workers run the hooks and the tests; this process reports.
+      Isolate = true;
+      startWorkers();
+    }
     {
       // A death child lets a crash end it, for the parent to see.
       std::optional<utils::CrashHandler> crashHandler;
@@ -1550,6 +1649,10 @@ public:
       runSuite(Root, 0, {}, {});
       if (watch)
         stopWatchdog();
+    }
+    if (Parallel) {
+      joinWorkers();
+      Isolate = savedIsolate;
     }
 
     if (filtering) {
@@ -1621,7 +1724,19 @@ private:
   int Passed = 0, Failed = 0, Skipped = 0;
   int HookErrorCount = 0;
 
-  bool Isolate = false;       ///< --isolate: run each test in a child.
+  bool Isolate = false;              ///< --isolate: run each test in a child.
+  long long Jobs = 1;                ///< -j: worker processes.
+  bool Parallel = false;             ///< This run uses -j workers.
+  bool Worker = false;               ///< This process is a -j worker.
+  std::set<std::string> WorkerPaths; ///< The tests a worker runs.
+  // -j: the chunks of tests not yet given to a worker, the results, and
+  // the threads that each wait for one worker process at a time.
+  std::deque<std::vector<std::string>> WorkQueue;
+  std::set<std::string> ScheduledPaths;
+  std::map<std::string, detail::IsolatedResult> WorkerResults;
+  std::mutex WorkerMutex;
+  std::condition_variable WorkerDone;
+  std::vector<std::thread> WorkerThreads;
   bool IsolatedChild = false; ///< This process is such a child.
   std::string Executable;     ///< This binary, run again by --isolate.
   long long DeathChild = 0;   ///< --cest-death-child=<n>, 0 = no.
@@ -1810,6 +1925,9 @@ private:
       CurrentTestPath = utils::joinTestPath(currentPath(), t.Name);
       CurrentStart = start;
       DeathCounter = 0;
+      if (Worker)
+        std::cout << detail::childMarker("begin", CurrentTestPath)
+                  << std::flush;
       const auto timeout =
           t.Timeout.count() > 0 ? t.Timeout : SuiteTimeouts.back();
       if (timeout.count() > 0)
@@ -1995,6 +2113,15 @@ private:
   /// the open suites are closed, and the reporters finish, so a JUnit file
   /// is still written. The process then exits with ExitCrashed.
   void reportCrash(const std::string &crash) {
+    if (Worker && CurrentTest == nullptr) {
+      // A hook outside a test: the parent gives it to the next test.
+      std::cout << detail::childMarker("hook", (CurrentHook.empty()
+                                                    ? std::string("beforeAll")
+                                                    : CurrentHook) +
+                                                   " crashed: " + crash)
+                << std::flush;
+      return;
+    }
     if (IsolatedChild) {
       const std::string where = CurrentTest == nullptr && !CurrentHook.empty()
                                     ? " in " + CurrentHook
@@ -2054,17 +2181,41 @@ private:
 
   /// --isolate: run one test in a child process and report its result as
   /// if it had run here.
+  /// The arguments of an --isolate child or a -j worker.
+  std::vector<std::string> childArguments() const {
+    std::vector<std::string> args{"--no-random", "--no-cache"};
+    if (DefaultTimeout.count() > 0)
+      args.push_back("--timeout=" + std::to_string(DefaultTimeout.count()));
+    return args;
+  }
+
+  /// --isolate: run one test in a child process and report its result as
+  /// if it had run here. With -j, wait for the worker that runs it instead.
   void runIsolated(const utils::Suite &s, const utils::TestCase &t,
                    const std::string &path) {
     const auto start = std::chrono::steady_clock::now();
-    std::vector<std::string> args{"--exact=" + path, "--no-random",
-                                  "--no-cache", "--cest-isolated-child"};
-    if (DefaultTimeout.count() > 0)
-      args.push_back("--timeout=" + std::to_string(DefaultTimeout.count()));
-    const utils::ProcessResult child = utils::runProcess(Executable, args);
-    const auto duration = std::chrono::duration_cast<std::chrono::nanoseconds>(
-        std::chrono::steady_clock::now() - start);
-    const detail::ChildReport report = detail::parseChildOutput(child.Output);
+    detail::IsolatedResult result;
+    if (Parallel && ScheduledPaths.count(path) > 0) {
+      std::unique_lock<std::mutex> lock(WorkerMutex);
+      WorkerDone.wait(lock, [&] { return WorkerResults.count(path) > 0; });
+      result = WorkerResults[path];
+    } else {
+      std::vector<std::string> args = childArguments();
+      args.insert(args.begin(), "--exact=" + path);
+      args.push_back("--cest-isolated-child");
+      const utils::ProcessResult child = utils::runProcess(Executable, args);
+      result.Started = child.Started;
+      result.Crashed = child.Crashed;
+      result.Crash = child.Crash;
+      result.ExitCode = child.ExitCode;
+      result.Report = detail::parseChildOutput(child.Output);
+    }
+    const auto duration =
+        result.Report.DurationNs >= 0
+            ? std::chrono::nanoseconds(result.Report.DurationNs)
+            : std::chrono::duration_cast<std::chrono::nanoseconds>(
+                  std::chrono::steady_clock::now() - start);
+    const detail::ChildReport &report = result.Report;
 
     RanPaths.insert(path);
     const auto fail = [&](const std::string &message, bool crashed) {
@@ -2085,12 +2236,12 @@ private:
     }
 
     const std::string output = detail::childOutputSuffix(report.Output);
-    if (!child.Started) {
-      fail("--isolate could not run '" + Executable + "'", false);
+    if (!result.Started) {
+      fail("could not run '" + Executable + "'", false);
     } else if (report.Status == "crashed") {
       fail(report.Message + output, true);
-    } else if (child.Crashed) {
-      fail(child.Crash + output, true);
+    } else if (result.Crashed) {
+      fail(result.Crash + output, true);
     } else if (report.Status == "failed" || report.Status == "timedout") {
       fail(report.Message + output, false);
     } else if (report.Status == "passed") {
@@ -2104,8 +2255,150 @@ private:
       ++Skipped;
     } else {
       fail("the isolated test reported no result (exit code " +
-               std::to_string(child.ExitCode) + ")" + output,
+               std::to_string(result.ExitCode) + ")" + output,
            false);
+    }
+  }
+
+  /// The paths of the tests runSuite will run (not report as skipped), in
+  /// its order: what the -j workers are given.
+  void collectRunPaths(const utils::Suite &s, const std::string &prefix,
+                       std::vector<std::string> &out) const {
+    if (HasFocus && !s.Focussed && !s.HasFocussedDescendant)
+      return;
+    const std::string path = utils::joinTestPath(prefix, s.Name);
+    for (const auto &t : s.Tests) {
+      if (HasFocus && !s.Skipped && !s.Focussed && !t.Focussed)
+        continue;
+      if (!t.Skipped)
+        out.push_back(utils::joinTestPath(path, t.Name));
+    }
+    for (const auto &c : s.Children)
+      collectRunPaths(c, path, out);
+  }
+
+  /// -j: cut the tests into chunks (about four per worker, so that a
+  /// slow chunk does not hold the others back) and start the workers.
+  void startWorkers() {
+    std::vector<std::string> all;
+    collectRunPaths(Root, "", all);
+    std::vector<std::string> paths;
+    ScheduledPaths.clear();
+    for (const auto &path : all) {
+      if (ScheduledPaths.insert(path).second)
+        paths.push_back(path);
+    }
+    WorkerResults.clear();
+    WorkQueue.clear();
+    const std::size_t jobs = static_cast<std::size_t>(Jobs);
+    const std::size_t size =
+        std::max<std::size_t>(1, (paths.size() + jobs * 4 - 1) / (jobs * 4));
+    for (std::size_t i = 0; i < paths.size(); i += size)
+      WorkQueue.emplace_back(
+          paths.begin() + static_cast<std::ptrdiff_t>(i),
+          paths.begin() +
+              static_cast<std::ptrdiff_t>(std::min(i + size, paths.size())));
+    const std::size_t threads = std::min(jobs, WorkQueue.size());
+    for (std::size_t i = 0; i < threads; ++i)
+      WorkerThreads.emplace_back([this]() { workerLoop(); });
+  }
+
+  void joinWorkers() {
+    for (auto &thread : WorkerThreads)
+      thread.join();
+    WorkerThreads.clear();
+  }
+
+  void workerLoop() {
+    for (;;) {
+      std::vector<std::string> chunk;
+      {
+        std::lock_guard<std::mutex> lock(WorkerMutex);
+        if (WorkQueue.empty())
+          return;
+        chunk = std::move(WorkQueue.front());
+        WorkQueue.pop_front();
+      }
+      runChunk(std::move(chunk));
+    }
+  }
+
+  void storeResult(const std::string &path, detail::IsolatedResult result) {
+    {
+      std::lock_guard<std::mutex> lock(WorkerMutex);
+      WorkerResults.emplace(path, std::move(result));
+    }
+    WorkerDone.notify_all();
+  }
+
+  /// Run `paths` in worker processes until each has a result. A worker
+  /// that crashes or times out fails that test only: the tests it did not
+  /// reach go to a new worker.
+  void runChunk(std::vector<std::string> paths) {
+    std::vector<std::string> args = childArguments();
+    args.push_back("--cest-worker");
+    while (!paths.empty()) {
+      std::string input;
+      for (const auto &path : paths)
+        input += path + "\n";
+      const utils::ProcessResult child =
+          utils::runProcess(Executable, args, input);
+      if (!child.Started) {
+        for (const auto &path : paths) {
+          detail::IsolatedResult result;
+          result.Started = false;
+          storeResult(path, result);
+        }
+        return;
+      }
+
+      const detail::WorkerOutput output =
+          detail::splitWorkerOutput(child.Output);
+      const bool died = child.Crashed || child.ExitCode == ExitCrashed;
+      bool diedInTest = false;
+      for (std::size_t i = 0; i < output.Tests.size(); ++i) {
+        const auto &[path, text] = output.Tests[i];
+        detail::IsolatedResult result;
+        result.Report = detail::parseChildOutput(text);
+        result.ExitCode = child.ExitCode;
+        const bool last = i + 1 == output.Tests.size();
+        if (last && died &&
+            (result.Report.Status.empty() ||
+             result.Report.Status == "crashed" ||
+             result.Report.Status == "timedout")) {
+          diedInTest = true;
+          result.Crashed = result.Report.Status.empty();
+          result.Crash = child.Crashed ? child.Crash
+                                       : "the worker process ended with "
+                                         "code " +
+                                             std::to_string(child.ExitCode);
+        }
+        paths.erase(std::remove(paths.begin(), paths.end(), path), paths.end());
+        storeResult(path, std::move(result));
+      }
+
+      if (!died) {
+        // It ended normally: what it did not report, it did not run.
+        for (const auto &path : paths) {
+          detail::IsolatedResult result;
+          result.ExitCode = child.ExitCode;
+          result.Report = detail::parseChildOutput(output.Trailing);
+          result.Report.Status.clear();
+          storeResult(path, std::move(result));
+        }
+        return;
+      }
+      if (!diedInTest && !paths.empty()) {
+        // It died between tests (a beforeAll): the next test fails, with
+        // the hook's error, so that every round makes progress.
+        detail::IsolatedResult result;
+        result.Report = detail::parseChildOutput(output.Trailing);
+        result.Crashed = true;
+        result.Crash = "the worker process crashed before the test began" +
+                       (child.Crashed ? ": " + child.Crash : std::string());
+        storeResult(paths.front(), std::move(result));
+        paths.erase(paths.begin());
+      }
     }
   }
 
@@ -2117,6 +2410,12 @@ private:
       filtering = true;
       excluded += applyFilter(Root, "", [this](const std::string &path) {
         return matchesFilter(path);
+      });
+    }
+
+    if (!WorkerPaths.empty()) {
+      excluded += applyFilter(Root, "", [this](const std::string &path) {
+        return WorkerPaths.count(path) > 0;
       });
     }
 

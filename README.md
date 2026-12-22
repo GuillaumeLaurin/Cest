@@ -1011,6 +1011,7 @@ Every binary that defines `CEST_MAIN` accepts these options:
 | `--cache-path <dir>` | Directory of the failure cache. Defaults to `.cest-cache`. |
 | `--no-cache` | Neither read nor write the failure cache. |
 | `--shard=<index>/<total>` | Run only the tests of one shard (see "Sharding"). |
+| `-j <n>`, `--jobs=<n>` | Run the tests in `<n>` worker processes; `0` = one per hardware thread (see "Parallel execution"). |
 | `--isolate` | Run every test in its own process, so a crash fails that test only (see "Crashes and `--isolate`"). |
 | `--timeout=<ms>` | Fail a test that runs longer than `<ms>` milliseconds, when neither the test nor its `describe` sets a timeout (see "Timeouts"). |
 | `-h`, `--help` | Print the usage. |
@@ -1175,6 +1176,22 @@ The tests after the crash do not run. To keep going, use `--isolate`:
 - **Cost:** one process per test, so `--isolate` is slower. Use it when a suite has a test that crashes, or to find one.
 
 If you write your own `main` and call `Runner::run(argc, argv)`, `--isolate` works as long as the binary accepts the same arguments when it is run again.
+
+### Parallel execution
+
+```bash
+./cest_tests -j 8     # 8 worker processes
+./cest_tests -j 0     # one per hardware thread
+```
+
+`-j <n>` (or `--jobs=<n>`) runs the tests in `<n>` worker processes. Processes rather than threads, because tests share global state, and `hotpatch()` and `VTableGuard::forClass` rewrite code or tables for the whole process.
+
+- **Output:** this process keeps the reporters. It shows the results in the order of a sequential run, by file and `describe` block, and with the same seed (`--seed`). The JUnit file, the failure cache, `--filter`, `--shard` and `.only` work as usual.
+- **Chunks:** the tests are cut into chunks of consecutive tests, about four per worker. Each worker process runs one chunk, and a free worker takes the next chunk.
+- **`beforeAll` / `afterAll` run once per chunk** that has tests of the suite, not once per run. A suite whose tests are spread over three chunks runs its `beforeAll` three times, in three processes. A `beforeAll` that sets up something for all the tests of the suite still works. A `beforeAll` that must run only once per run (a shared database, a port, a file) needs its own guard, for example a file lock or a name made unique with the process id.
+- **Shared resources:** the tests of different chunks run at the same time. Tests that use the same file, port or directory must not run with `-j`, or must use names of their own.
+- **Crashes and timeouts:** they fail their test only. The worker's remaining tests go to a new worker process. A crash in a `beforeAll` fails the first test after it, and the worker's other tests run in a new process.
+- **Durations:** each worker times its own tests, so the reported durations do not include process start-up.
 
 ### Death tests
 
