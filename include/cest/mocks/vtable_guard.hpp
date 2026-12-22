@@ -72,6 +72,14 @@
 #define CEST_VTABLE_MSVC_ABI 0
 #endif
 
+// The copy of a table reads past its end (its length is unknown), which
+// AddressSanitizer would report: the copy is not instrumented.
+#if defined(__clang__) || defined(__GNUC__)
+#define CEST_VTABLE_NO_ASAN __attribute__((no_sanitize_address))
+#else
+#define CEST_VTABLE_NO_ASAN
+#endif
+
 namespace cest {
 
 namespace detail {
@@ -127,6 +135,15 @@ inline std::size_t readableEntries(void *const *first) {
   if (end > limit)
     end = limit;
   return static_cast<std::size_t>(end - begin) / sizeof(void *);
+}
+
+/// Copy `count` table entries. Volatile reads, so that the loop is not turned
+/// into a (sanitized) memcpy call.
+CEST_VTABLE_NO_ASAN inline void
+copyEntries(void **destination, void *const *source, std::size_t count) {
+  const auto *from = static_cast<void *const volatile *>(source);
+  for (std::size_t i = 0; i < count; ++i)
+    destination[i] = from[i];
 }
 
 /// Run `change` with the page(s) of `address` writable. On Windows the
@@ -238,8 +255,8 @@ public:
       throw std::out_of_range("cest::VTableGuard: slot out of range");
 
     guard.Copy = std::make_unique<void *[]>(detail::VTablePrefix + entries);
-    std::memcpy(guard.Copy.get(), original - detail::VTablePrefix,
-                (detail::VTablePrefix + entries) * sizeof(void *));
+    detail::copyEntries(guard.Copy.get(), original - detail::VTablePrefix,
+                        detail::VTablePrefix + entries);
     void **copied = guard.Copy.get() + detail::VTablePrefix;
     copied[slot] = detail::entryOf(replacement);
 
