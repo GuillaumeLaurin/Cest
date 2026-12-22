@@ -114,6 +114,9 @@ Example for `isEven` on value `3`:
 ```
 expect(3).isEven(even number)
 ```
+
+Like every failure, it is followed by the file and line of the `expect()` call
+(see [Where an assertion failed](#where-an-assertion-failed)).
  
 ### Coexistence with built-in matchers
  
@@ -428,6 +431,34 @@ expect(the quick brown fox jumps over the lazy dog).toBe(the quick brown fox jum
   (bytes for strings, elements for containers).
 
 This only changes the message: what counts as equal is unchanged.
+
+### Where an assertion failed
+
+Every failure ends with the file and line of the `expect()` that failed, in the
+console output, the summary and the JUnit report:
+
+```
+  ✗ adds two numbers (<1 ms)
+    expect(3).toBe(4)
+    at /home/me/project/tests/test_math.cpp:12
+```
+
+This works for every kind of expectation (built-in and custom matchers, mocks,
+call orders, `toThrow`) and in hooks. It needs `std::source_location`, which
+every supported compiler has except older libc++ versions; there, the line is
+left out.
+
+A helper that checks values for its caller can make failures point at the
+caller instead: take a `std::source_location` defaulted to `current()`, and
+pass it to `expect()` as a second argument.
+
+```cpp
+void expectValidUser(const User &user,
+                     std::source_location where = std::source_location::current()) {
+  cest::expect(user.Name.empty(), where).toBe(false);
+  cest::expect(user.Age, where).toBeGreaterThan(0);
+}
+```
 
 ### Negation
 

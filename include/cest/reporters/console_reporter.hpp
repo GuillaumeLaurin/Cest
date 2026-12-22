@@ -197,8 +197,7 @@ public:
         std::cout << "\n"
                   << utils::red() << utils::bold() << "  \xE2\x97\x8F "
                   << f.File << " > " << f.TestName << utils::reset() << "\n";
-        std::cout << "    " << utils::red() << f.Message << utils::reset()
-                  << "\n";
+        printMessage(std::cout, f.Message, 2);
       }
       for (const auto &h : HookErrors) {
         std::cout << "\n"
@@ -206,8 +205,7 @@ public:
                   << h.File << " > " << h.HookName
                   << (h.SuiteName.empty() ? "" : " in \"" + h.SuiteName + "\"")
                   << utils::reset() << "\n";
-        std::cout << "    " << utils::red() << h.Message << utils::reset()
-                  << "\n";
+        printMessage(std::cout, h.Message, 2);
       }
     }
 
@@ -279,6 +277,29 @@ private:
       os << "  ";
   }
 
+  /// Print `message` in red, every line indented by `levels`, so that the
+  /// lines after the first (a diff, `at <file>:<line>`) stay under their
+  /// test. With `firstLineIndented` false, the first line continues the line
+  /// already started.
+  static void printMessage(std::ostream &os, const std::string &message,
+                           int levels, bool firstLineIndented = true) {
+    std::size_t start = 0;
+    bool first = true;
+    while (true) {
+      const std::size_t end = message.find('\n', start);
+      if (!first || firstLineIndented)
+        indent(os, levels);
+      os << utils::red()
+         << message.substr(start, end == std::string::npos ? std::string::npos
+                                                           : end - start)
+         << utils::reset() << "\n";
+      if (end == std::string::npos)
+        break;
+      start = end + 1;
+      first = false;
+    }
+  }
+
   static bool subtreeHasNonPass(const Node &n) {
     if (n.Kind == NodeKind::TestFail || n.Kind == NodeKind::TestSkip ||
         n.Kind == NodeKind::HookError)
@@ -326,8 +347,7 @@ private:
       std::cout << utils::red() << "\xE2\x9C\x97 " << utils::reset() << n.Name;
       appendDuration(std::cout, n.Duration);
       std::cout << "\n";
-      indent(std::cout, depth + 2);
-      std::cout << utils::red() << n.Message << utils::reset() << "\n";
+      printMessage(std::cout, n.Message, depth + 2);
       break;
     }
     case NodeKind::TestSkip: {
@@ -341,7 +361,9 @@ private:
       indent(std::cout, depth + 1);
       std::cout << utils::red() << n.Name << " threw"
                 << (n.SuiteName.empty() ? "" : " in \"" + n.SuiteName + "\"")
-                << ": " << n.Message << utils::reset() << "\n";
+                << ": " << utils::reset();
+      printMessage(std::cout, n.Message, depth + 2,
+                   /*firstLineIndented=*/false);
       break;
     }
     }

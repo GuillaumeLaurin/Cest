@@ -55,6 +55,7 @@
 #include <utility>
 #include <vector>
 
+#include "cest/utils/source_location.hpp"
 #include "cest/utils/windows.hpp"
 
 namespace cest {
@@ -71,9 +72,21 @@ inline bool endsWith(const std::string &str, const std::string &suffix) {
 
 /**
  * @brief Error that we raise when assertion failed.
+ *
+ * `what()` is the failure message; where() is the `expect()` call that
+ * failed, when known (see detail::hasLocation).
  */
 struct AssertionError : std::runtime_error {
   using std::runtime_error::runtime_error;
+
+  AssertionError(const std::string &message,
+                 const detail::SourceLocation &where)
+      : std::runtime_error(message), Where(where) {}
+
+  const detail::SourceLocation &where() const noexcept { return Where; }
+
+private:
+  detail::SourceLocation Where{};
 };
 
 namespace detail {
@@ -250,7 +263,8 @@ public:
       : Stored(std::move(value)), Value(Stored.get()), Negated(negated) {}
 
   AbsExpectation(const AbsExpectation &other)
-      : Stored(other.Stored), Value(Stored.get()), Negated(other.Negated) {}
+      : Stored(other.Stored), Value(Stored.get()), Negated(other.Negated),
+        Where(other.Where) {}
 
   AbsExpectation &operator=(const AbsExpectation &) = delete;
 
@@ -262,10 +276,17 @@ public:
     return negated;
   }
 
+  /// Where the `expect()` call is, reported with a failure. expect() sets it;
+  /// a helper can pass its own caller's location to expect() instead.
+  void setLocation(const detail::SourceLocation &where) { Where = where; }
+
+  const detail::SourceLocation &location() const { return Where; }
+
 protected:
   detail::StoredValue<Actual> Stored;
   const Actual &Value;
   bool Negated;
+  detail::SourceLocation Where{};
 
   /// `details` is an optional explanation (a diff) printed on the lines after
   /// the `expect(...).matcher(...)` summary.
@@ -277,7 +298,7 @@ protected:
        << detail::truncateValue(expected) << ")";
     if (!details.empty())
       os << "\n  " << details;
-    throw AssertionError(os.str());
+    throw AssertionError(os.str(), this->Where);
   }
 };
 
@@ -647,7 +668,7 @@ public:
     if (threw == this->Negated) {
       std::ostringstream os;
       os << "expect(Value)" << (this->Negated ? ".not." : ".") << "toThrow()";
-      throw AssertionError(os.str());
+      throw AssertionError(os.str(), this->Where);
     }
   }
 
@@ -663,7 +684,7 @@ public:
       std::ostringstream os;
       os << "expect(Value)" << (this->Negated ? ".not." : ".")
          << "toThrowType<E>()";
-      throw AssertionError(os.str());
+      throw AssertionError(os.str(), this->Where);
     }
   }
 
@@ -681,7 +702,7 @@ public:
       std::ostringstream os;
       os << "expect to " << (this->Negated ? "not " : "") << "throw "
          << expected << " but received " << message;
-      throw AssertionError(os.str());
+      throw AssertionError(os.str(), this->Where);
     }
   }
 };
@@ -717,13 +738,27 @@ Expectation<std::decay_t<T>> expectImpl(T &&value, Rank<0>) {
 /// The value is taken by reference, never copied when it is an lvalue: see
 /// detail::StoredValue. The expectation must not outlive the expression it is
 /// used in (`expect(x).toBe(y);`).
-template <typename T> decltype(auto) expect(T &&value) {
-  return expectImpl(std::forward<T>(value),
-                    detail::Rank<detail::MaxMatcherRank>{});
+///
+/// `where` is reported with a failure (`at <file>:<line>`). Leave it out: it
+/// defaults to the line of the `expect()` call. A helper that checks values
+/// for its caller can take a `std::source_location` parameter defaulted the
+/// same way and pass it on, so failures point at the caller.
+template <typename T>
+decltype(auto)
+expect(T &&value,
+       detail::SourceLocation where = detail::SourceLocation::current()) {
+  auto expectation = expectImpl(std::forward<T>(value),
+                                detail::Rank<detail::MaxMatcherRank>{});
+  expectation.setLocation(where);
+  return expectation;
 }
 
-inline ThrowingExpectation expect(Void value) {
-  return ThrowingExpectation(std::move(value));
+inline ThrowingExpectation
+expect(Void value,
+       detail::SourceLocation where = detail::SourceLocation::current()) {
+  ThrowingExpectation expectation(std::move(value));
+  expectation.setLocation(where);
+  return expectation;
 }
 
 class Runner {
@@ -1112,6 +1147,19 @@ private:
 
   using HookList = std::vector<Void>;
 
+  /// The message reporters receive for a failed assertion: what failed, then
+  /// `at <file>:<line>` on its own line when the location is known.
+  static std::string failureMessage(const AssertionError &error) {
+    std::string message = error.what();
+    if (detail::hasLocation(error.where())) {
+      message += "\nat ";
+      message += error.where().file_name();
+      message += ':';
+      message += std::to_string(error.where().line());
+    }
+    return message;
+  }
+
   /// Run every hook in `hooks`. If any throw, dispatch onHookError to all
   /// reporters and return false. The first failure's message is written to
   /// `errOut`.
@@ -1121,6 +1169,14 @@ private:
     for (const auto &h : hooks) {
       try {
         h();
+      } catch (const AssertionError &e) {
+        std::string msg = failureMessage(e);
+        if (ok)
+          errOut = hookName + " threw: " + msg;
+        for (const auto &r : Reporters)
+          r->onHookError(owner, hookName, msg);
+        ok = false;
+        ++HookErrorCount;
       } catch (const std::exception &e) {
         std::string msg = e.what();
         if (ok)
@@ -1212,7 +1268,7 @@ private:
           t.Function();
         } catch (const AssertionError &e) {
           ok = false;
-          errMsg = e.what();
+          errMsg = failureMessage(e);
         } catch (const std::exception &e) {
           ok = false;
           errMsg = std::string("threw: ") + e.what();

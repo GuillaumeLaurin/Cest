@@ -19,6 +19,7 @@ function(cest_sources out_headers)
     cest/utils/test_case.hpp
     cest/utils/colors.hpp
     cest/utils/diff.hpp
+    cest/utils/source_location.hpp
     cest/utils/windows.hpp
     cest/core.hpp
     cest/fixture.hpp

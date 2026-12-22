@@ -290,12 +290,17 @@ private:
     std::ostringstream os;
     os << "expect(mock)" << (this->Negated ? ".not." : ".") << matcher << "("
        << extra << ")";
-    throw AssertionError(os.str());
+    throw AssertionError(os.str(), this->Where);
   }
 };
 
-template <typename Sig> MockExpectation<Sig> expect(MockFn<Sig> value) {
-  return MockExpectation<Sig>(std::move(value));
+template <typename Sig>
+MockExpectation<Sig>
+expect(MockFn<Sig> value,
+       detail::SourceLocation where = detail::SourceLocation::current()) {
+  MockExpectation<Sig> expectation(std::move(value));
+  expectation.setLocation(where);
+  return expectation;
 }
 
 class CallOrderExpectation {
@@ -304,8 +309,13 @@ public:
       : Order(std::move(order)), Negated(negated) {}
 
   CallOrderExpectation Not() const {
-    return CallOrderExpectation(Order, !Negated);
+    CallOrderExpectation negated(Order, !Negated);
+    negated.Where = Where;
+    return negated;
   }
+
+  /// See AbsExpectation::setLocation.
+  void setLocation(const detail::SourceLocation &where) { Where = where; }
 
   /// Passes when the given mocks were called in this order. Other calls may
   /// happen in between: only the relative order of the listed mocks matters
@@ -337,17 +347,22 @@ public:
          << ")\n  recorded calls: " << Order.describe();
       if (!Negated && next < wanted.size())
         os << "\n  stopped matching at: " << Order.label(wanted[next]);
-      throw AssertionError(os.str());
+      throw AssertionError(os.str(), Where);
     }
   }
 
 private:
   CallOrder Order;
   bool Negated;
+  detail::SourceLocation Where{};
 };
 
-inline CallOrderExpectation expect(CallOrder order) {
-  return CallOrderExpectation(std::move(order));
+inline CallOrderExpectation
+expect(CallOrder order,
+       detail::SourceLocation where = detail::SourceLocation::current()) {
+  CallOrderExpectation expectation(std::move(order));
+  expectation.setLocation(where);
+  return expectation;
 }
 
 } // namespace cest
