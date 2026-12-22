@@ -56,9 +56,9 @@ This is the base of 1.7, 1.9 and 2.5.
 
 > **Done** (#64). `--shard=<index>/<total>`, or `CEST_SHARD_INDEX` / `CEST_TOTAL_SHARDS`, runs the tests whose path hashes (FNV-1a, 64 bits) to that shard. A test stays on its shard when others are added. Sharding is applied after the filter and before ordering and focus. The other shards' tests are counted as filtered. An empty shard exits with `0` and says so, and invalid values exit with `2`. A CTest scenario checks that shards are disjoint, that their union is the full run, and that the flag and the variables agree. See the README section "Sharding".
 
-### 1.9 🔴 Parallel execution
+### 1.9 ✅ Parallel execution
 
-`-j <N>` runs tests in `N` worker processes. Processes rather than threads, because tests share global state and `hotpatch()` is process-wide. Reporters stay in the parent and the output keeps the sequential order. Builds on 1.6. Tracked in #65.
+> **Done** (#65). `-j <n>` / `--jobs=<n>` (`0` = one per hardware thread) runs the tests in worker processes, chunks of consecutive tests read on stdin. The parent keeps the reporters and shows the results in the order of a sequential run. A crash or a timeout fails its test only, and the worker's remaining tests go to a new worker. `beforeAll` / `afterAll` run once per chunk. See the README section "Parallel execution".
 
 ---
 

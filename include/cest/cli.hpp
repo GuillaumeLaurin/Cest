@@ -48,6 +48,11 @@ struct Options {
   bool NoCache = false;         ///< `--no-cache`.
   bool Isolate = false;         ///< `--isolate`: one process per test.
   long long TimeoutMs = 0;      ///< `--timeout=<ms>`, 0 = none.
+  /// `-j N` / `--jobs=N`: worker processes; 0 = one per hardware thread.
+  long long Jobs = 1;
+  /// `--cest-worker`: this process runs, for a `-j` parent, the tests
+  /// whose paths it reads on stdin. Internal.
+  bool Worker = false;
   /// `--cest-isolated-child`: this process runs one test for an
   /// `--isolate` parent and reports to it on stdout. Internal.
   bool IsolatedChild = false;
@@ -102,6 +107,9 @@ inline const char *usage() {
          "<ms>\n"
          "                              (default for tests without their "
          "own)\n"
+         "  -j, --jobs=<n>              Run the tests in <n> worker "
+         "processes\n"
+         "                              (0 = one per hardware thread)\n"
          "  --isolate                   Run every test in its own process, "
          "so a\n"
          "                              crash fails that test only\n"
@@ -313,6 +321,28 @@ inline Options parse(int argc, const char *const *argv) {
       continue;
     }
 
+    if (arg == "--cest-worker") {
+      opts.IsolatedChild = true;
+      opts.Worker = true;
+      continue;
+    }
+
+    if (arg.rfind("-j", 0) == 0 && arg.rfind("--", 0) != 0) {
+      std::string value = arg.substr(2);
+      if (value.empty()) {
+        if (i + 1 >= argc) {
+          opts.Error = "'-j' expects a number of jobs";
+          return opts;
+        }
+        value = argv[++i];
+      }
+      if (!detail::parseMilliseconds(value, opts.Jobs)) {
+        opts.Error = "'-j' expects a number of jobs, got '" + value + "'";
+        return opts;
+      }
+      continue;
+    }
+
     if (arg.rfind("--", 0) != 0) {
       opts.Error = "unexpected argument '" + arg + "'";
       return opts;
@@ -326,7 +356,7 @@ inline Options parse(int argc, const char *const *argv) {
       name = name.substr(0, eq);
     } else if (name == "reporter" || name == "output" ||
                name == "slow-threshold" || name == "filter" || name == "seed" ||
-               name == "cache-path" || name == "exact") {
+               name == "cache-path" || name == "exact" || name == "jobs") {
       if (i + 1 >= argc) {
         opts.Error = "option '--" + name + "' requires a value";
         return opts;
@@ -393,6 +423,11 @@ inline Options parse(int argc, const char *const *argv) {
       if (!detail::parseMilliseconds(value, opts.DeathChild) ||
           opts.DeathChild == 0) {
         opts.Error = "'--cest-death-child' expects a positive index";
+        return opts;
+      }
+    } else if (name == "jobs") {
+      if (!detail::parseMilliseconds(value, opts.Jobs)) {
+        opts.Error = "'--jobs' expects a number of jobs, got '" + value + "'";
         return opts;
       }
     } else if (name == "timeout") {

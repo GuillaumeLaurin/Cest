@@ -215,6 +215,9 @@ if(NOT CMAKE_CXX_FLAGS MATCHES "-fsanitize")
     --isolate --no-random)
   cest_add_exit_code_test(crash_isolate_hook cest_crash_fixture 1
     "never runs.*crashed: SIGABRT [(]abort[)] in beforeAll" --isolate --no-random --filter=hooks)
+  cest_add_exit_code_test(crash_parallel cest_crash_fixture 1
+    "some output of the test.*crashed: (SIGSEGV|access violation).*crashed: SIGABRT.*beforeAll.*crashed: SIGABRT.*never runs.*Tests: +4 failed, 1 passed, 5 total"
+    -j 3 --no-random)
   add_test(NAME crash_junit
            COMMAND ${CMAKE_COMMAND}
                    -DEXE=$<TARGET_FILE:cest_crash_fixture>
@@ -242,6 +245,9 @@ cest_add_exit_code_test(timeout_junit cest_timeout_fixture 4
 cest_add_exit_code_test(timeout_isolate cest_timeout_fixture 1
   "timed out after 200 ms.*timed out after 100 ms.*timed out after 100 ms.*Tests: +3 failed, 2 passed, 5 total"
   --isolate --no-random --timeout=100)
+cest_add_exit_code_test(timeout_parallel cest_timeout_fixture 1
+  "timed out after 200 ms.*timed out after 100 ms.*timed out after 100 ms.*Tests: +3 failed, 2 passed, 5 total"
+  -j 2 --no-random --timeout=100)
 
 # Sharding: disjoint shards that together run every test, --shard and the
 # environment variables, empty shards.
@@ -250,6 +256,12 @@ add_test(NAME sharding_scenarios
                  -DEXE=$<TARGET_FILE:cest_tests>
                  -DTOTAL=4
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/CheckShards.cmake)
+
+# -j: the same results, in the same order, as a run in one process.
+add_test(NAME parallel_scenarios
+         COMMAND ${CMAKE_COMMAND}
+                 -DEXE=$<TARGET_FILE:cest_tests>
+                 -P ${CMAKE_CURRENT_SOURCE_DIR}/CheckParallel.cmake)
 
 # Ordering: --seed / --no-random and the failure cache. The scenarios live in
 # CheckOrdering.cmake; each one runs in its own scratch directory.
