@@ -759,7 +759,7 @@ They work with `.Not()` and with spies. A failure names them by their descriptio
 
 ```
 expect(mock).toHaveBeenCalledWith(any<std::string>, that(mentions an invoice))
-  received: [1 call(s)]
+  received: [1 call(s): ("bob", "see you tomorrow")]
 ```
 
 #### Spying on an existing callable
