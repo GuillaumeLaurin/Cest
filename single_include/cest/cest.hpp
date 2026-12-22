@@ -3365,16 +3365,40 @@ inline SoftState &softState() {
   return state;
 }
 
+/// The messages of the cest::Info and CEST_CAPTURE scopes open on this
+/// thread, outermost first; and those of the scopes an exception left,
+/// for a test that ends with an exception rather than an assertion.
+struct InfoState {
+  std::vector<std::string> Messages;
+  std::vector<std::string> Unwound;
+};
+
+inline InfoState &infoState() {
+  thread_local InfoState state;
+  return state;
+}
+
+/// The open context messages, as lines to append to a failure.
+inline std::string contextLines(const std::vector<std::string> &messages) {
+  std::string out;
+  for (const auto &message : messages)
+    out += "\n  info: " + message;
+  return out;
+}
+
 /// Every failing expectation ends here: throw `error`, or, for a soft
 /// expectation (softExpect, or inside cest::soft), record it for the end
 /// of the test and return.
 inline void raiseFailure(const AssertionError &error, bool soft) {
+  const std::string context = contextLines(infoState().Messages);
   SoftState &state = softState();
   if (soft || state.Depth > 0) {
-    state.Failures.push_back({error.what(), error.where()});
+    state.Failures.push_back({error.what() + context, error.where()});
     return;
   }
-  throw error;
+  if (context.empty())
+    throw error;
+  throw AssertionError(error.what() + context, error.where());
 }
 
 } // namespace detail
@@ -3656,6 +3680,112 @@ template <typename T> std::string snapshotText(const T &value) {
     return toStringSafe(value);
   }
 }
+
+/// Splits the text of CEST_CAPTURE's arguments at its top-level commas.
+inline std::vector<std::string> splitCaptureNames(std::string_view text) {
+  std::vector<std::string> names;
+  std::string current;
+  int depth = 0;
+  char quote = 0;
+  for (std::size_t i = 0; i < text.size(); ++i) {
+    const char c = text[i];
+    if (quote != 0) {
+      current += c;
+      if (c == '\\' && i + 1 < text.size())
+        current += text[++i];
+      else if (c == quote)
+        quote = 0;
+      continue;
+    }
+    if (c == '"' || c == '\'') {
+      quote = c;
+    } else if (c == '(' || c == '[' || c == '{') {
+      ++depth;
+    } else if (c == ')' || c == ']' || c == '}') {
+      --depth;
+    } else if (c == ',' && depth == 0) {
+      names.push_back(current);
+      current.clear();
+      continue;
+    }
+    current += c;
+  }
+  names.push_back(current);
+  for (auto &name : names) {
+    const auto first = name.find_first_not_of(" \t\n");
+    const auto last = name.find_last_not_of(" \t\n");
+    name = first == std::string::npos ? std::string()
+                                      : name.substr(first, last - first + 1);
+  }
+  return names;
+}
+
+} // namespace detail
+
+/**
+ * @brief A message shown under any failure of its scope (GoogleTest's
+ *        SCOPED_TRACE, Catch2's INFO): `cest::Info context("id = ", id);`.
+ *
+ * The arguments are joined: strings as they are, other values printed as
+ * in failure messages (see cest::Printer). The message is kept from the
+ * construction to the end of the scope, on the current thread.
+ */
+class Info {
+public:
+  template <typename... Args> explicit Info(const Args &...args) {
+    std::string message;
+    ((message += detail::snapshotText(args)), ...);
+    push(std::move(message));
+  }
+
+  Info(const Info &) = delete;
+  Info &operator=(const Info &) = delete;
+
+  ~Info() {
+    auto &state = detail::infoState();
+    // Leaving because of an exception: keep the message for the report.
+    if (std::uncaught_exceptions() > Exceptions)
+      state.Unwound.insert(state.Unwound.begin(), state.Messages.back());
+    state.Messages.pop_back();
+  }
+
+protected:
+  struct Captured {};
+
+  /// CEST_CAPTURE: "name := value" for each argument.
+  template <typename... Args>
+  Info(Captured, std::string_view names, const Args &...args) {
+    const auto split = detail::splitCaptureNames(names);
+    std::string message;
+    std::size_t i = 0;
+    const auto add = [&](const auto &value) {
+      if (!message.empty())
+        message += ", ";
+      message += (i < split.size() ? split[i] : std::string("?")) +
+                 " := " + detail::toStringSafe(value);
+      ++i;
+    };
+    (add(args), ...);
+    push(std::move(message));
+  }
+
+private:
+  int Exceptions = std::uncaught_exceptions();
+
+  static void push(std::string message) {
+    detail::infoState().Messages.push_back(std::move(message));
+  }
+};
+
+namespace detail {
+
+/// What CEST_CAPTURE declares.
+class Capture : public Info {
+public:
+  template <typename... Args>
+  Capture(std::string_view names, const Args &...args)
+      : Info(Captured{}, names, args...) {}
+};
 
 } // namespace detail
 
@@ -5401,6 +5531,7 @@ private:
       DeathCounter = 0;
       SnapshotCounter = 0;
       detail::softState().Failures.clear();
+      detail::infoState().Unwound.clear();
       if (Worker)
         std::cout << detail::childMarker("begin", CurrentTestPath)
                   << std::flush;
@@ -5419,14 +5550,17 @@ private:
           t.Function();
         } catch (const AssertionError &e) {
           ok = false;
-          errMsg = failureMessage(e);
+          errMsg = failureMessage(e); // Has its context already.
         } catch (const std::exception &e) {
           ok = false;
-          errMsg = std::string("threw: ") + e.what();
+          errMsg = std::string("threw: ") + e.what() +
+                   detail::contextLines(detail::infoState().Unwound);
         } catch (...) {
           ok = false;
-          errMsg = "unknown throw";
+          errMsg = "unknown throw" +
+                   detail::contextLines(detail::infoState().Unwound);
         }
+        detail::infoState().Unwound.clear();
       }
 
       std::string afterEachErr;
@@ -6658,6 +6792,11 @@ inline void setTimeout(std::chrono::milliseconds timeout) {
 #endif
 #define TEST_SUITE(Name)                                                       \
   CEST_COUNTER_PUSH_ CEST_TEST_SUITE_IMPL(Name, __COUNTER__) CEST_COUNTER_POP_
+/// `CEST_CAPTURE(width, height);` shows `width := 3, height := 0` under
+/// any failure of the enclosing scope. See cest::Info.
+#define CEST_CAPTURE(...)                                                      \
+  CEST_COUNTER_PUSH_ const ::cest::detail::Capture CEST_CAT(                   \
+      cest_capture_, __COUNTER__)(#__VA_ARGS__, __VA_ARGS__) CEST_COUNTER_POP_
 } // namespace cest
 
 /// Each CEST_MATCHER for a type inherits the expectation that expect() returned

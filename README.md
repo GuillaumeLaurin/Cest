@@ -565,6 +565,32 @@ it("checks a table", [] {
 - **Threads:** recorded per thread. A soft expectation on another thread is not seen by the test.
 - **Other modes:** the failures reach the console, JUnit, `--isolate` and `-j` like any failure.
 
+### Context messages
+
+When an assertion fails inside a loop, a helper or an `it.each` row, add the context it needs: `cest::Info` and `CEST_CAPTURE` add messages to every failure of their scope. They are GoogleTest's `SCOPED_TRACE`, or Catch2's `INFO` and `CAPTURE`.
+
+```cpp
+for (std::size_t i = 0; i < values.size(); ++i) {
+  cest::Info context("index ", i);   // strings as they are, other values printed
+  CEST_CAPTURE(values[i]);           // "values[i] := -3"
+  expect(values[i] > 0).toBe(true);
+}
+```
+
+```
+● checks every value
+  expect(false).toBe(true)
+    info: index 2
+    info: values[i] := -3
+  at tests/test_values.cpp:16
+```
+
+- **Scope:** a message lasts from its declaration to the end of its scope. Nested scopes are shown outermost first, and messages of ended scopes are not shown.
+- **Values:** they are printed as in failure messages (see "Printing values"). `CEST_CAPTURE(a, b)` names each argument by its source text.
+- **Exceptions:** when a test ends with an exception rather than an assertion, the messages of the scopes the exception left are shown under `threw: ...`.
+- **Soft assertions:** each soft failure keeps the messages open when it was recorded.
+- **Threads:** messages are per thread.
+
 ## Parameterized tests
 
 `it.each` registers one test per row of a table, and `describe.each` one `describe` block per row. Each row is a test of its own: it has its own path and its own pass or failure, and works with filtering, focus, random order and `--failed-first`. A failing row does not stop the others.
