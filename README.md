@@ -470,6 +470,40 @@ expect(0.0).Not().toBeNaN();
 expect(value).Not().toBeInfinite();
 ```
 
+## Parameterized tests
+
+`it.each` registers one test per row of a table, and `describe.each` one `describe` block per row. Each row is a test of its own: it has its own path and its own pass or failure, and works with filtering, focus, random order and `--failed-first`. A failing row does not stop the others.
+
+```cpp
+using Row = std::tuple<int, int, int>;
+
+it.each<Row>({{1, 1, 2}, {2, 3, 5}, {-1, 1, 0}})
+    ("adds {0} + {1} = {2}", [](int a, int b, int sum) {
+      expect(a + b).toBe(sum);
+    });
+
+describe.each<std::string>({"sqlite", "postgres"})
+    ("{0} backend", [](const std::string &backend) {
+      it("connects", [backend] { /* ... */ });
+    });
+```
+
+```
+  ✓ adds 1 + 1 = 2
+  ✓ adds 2 + 3 = 5
+  ✓ adds -1 + 1 = 0
+  sqlite backend
+    ✓ connects
+  postgres backend
+    ✓ connects
+```
+
+- **Rows.** A `std::tuple` or `std::pair` row is unpacked into the parameters of the callable. The callable can also take the whole tuple. Any other row type (`int`, `std::string`, a struct) is passed as is.
+- **Names.** `{0}`, `{1}`, ... are replaced by the elements of the row, printed like values in failure messages. A row that is not a tuple is element `{0}`. A placeholder past the end of the row is left as written.
+- **Lifetime.** Rows and the callable are copied into each test, so they must be copyable.
+- **Duplicate names.** Give each row a different name, usually by using its values. Two tests with the same name in the same `describe` both run, but `--filter`, `--exact` and the failure cache cannot tell them apart. Cest prints a warning when that happens, for `it.each` rows and plain `it` alike.
+- `.skip` and `.only` are not available on `it.each` yet. Wrap the table in a `describe.skip` or `describe.only` instead.
+
 ## Skipping tests and suites
 
 Both `it` and `describe` support a `.skip()` call that marks a test or an entire suite as skipped. Skipped items appear in yellow in the output and are counted separately — they do not affect the pass/fail result.
