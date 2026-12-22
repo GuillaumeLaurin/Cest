@@ -931,13 +931,61 @@ A const-qualified overload is provided for `const` methods. The replacement's fi
  
 #### Caveats to know about
  
-- **Affects all instances.** `hotpatchMethod` patches the function code, which is shared across all instances of the class. Per-instance mocking of virtual methods is on the roadmap (vtable swap).
-- **Not for virtual methods.** Use `hotpatchMethod` only for non-virtual methods. Virtual dispatch goes through the vtable, which `hotpatch` does not touch.
+- **Affects all instances.** `hotpatchMethod` patches the function code, which is shared across all instances of the class. To replace a virtual method of one instance, use [`VTableGuard`](#virtual-methods-vtableguard).
+- **Not for virtual methods.** Use `hotpatchMethod` only for non-virtual methods. Virtual dispatch goes through the vtable, which `hotpatch` does not touch: use `VTableGuard` for those.
 - **Multiple/virtual inheritance under MSVC.** `hotpatchMethod` extracts the function address from a member pointer via `memcpy`. Under MSVC, this is reliable only for single-inheritance classes. Classes with multiple or virtual inheritance use a larger member-pointer representation.
 - **Not thread-safe during the patch itself.** Apply patches in single-threaded test setup, not concurrently.
 - **No "call original" from the replacement.** This is replace-and-restore, not a full detour trampoline.
 - **Build configuration:** linking `Cest::Cest` only adds the C++20 requirement and the include path to your targets. Cest's own strict settings (`CommonConfig`: warnings as errors, `UNICODE`, `/guard:cf`, ...) reach your code only if you configure Cest with `-DSTRICT_MODE=ON`.
  
+### Virtual methods: `VTableGuard`
+
+`VTableGuard` replaces a virtual method by editing virtual tables, not code. That makes it the right granularity for virtual methods: one instance can be changed and its siblings left alone. It needs none of the hot-patching build flags, works on Linux, macOS and Windows in every build configuration, and ships in `Cest::Mock` (`#include <mocks.hpp>`).
+
+```cpp
+struct Service {
+  virtual ~Service() = default;
+  virtual int fetch(int id);
+};
+
+int fakeFetch(Service *self, int id) { return 42; }   // `this` comes first
+
+Service service, other;
+{
+  auto guard = cest::VTableGuard::forInstance(&service, &Service::fetch, &fakeFetch);
+  useService(service);   // service.fetch(...) -> 42
+  useService(other);     // other.fetch(...)   -> the real one
+}                        // service's vptr is restored here
+
+auto global = cest::VTableGuard::forClass(&service, &Service::fetch, &fakeFetch);
+// every Service now uses fakeFetch, until `global` is destroyed
+```
+
+- **`forInstance`** copies the instance's table to the heap, replaces one slot in the copy, and points the instance's vptr at it. No code and no shared table changes.
+- **`forClass`** replaces the slot in the class's table itself, so every instance is affected. The table's page is made writable for that. On Linux and macOS it stays writable afterwards, because its previous protection cannot be read back portably. Use it sparingly.
+- **Other methods:**
+  - `restore()` undoes the change early;
+  - guards are move-only;
+  - `const` methods take a `const Class *` replacement.
+- **The slot** of `&Class::method` is found automatically on the Itanium ABI (GCC and Clang on Linux and macOS, and MinGW). With the MSVC ABI (MSVC, clang-cl, Clang targeting `*-windows-msvc`), a pointer to a virtual method is a thunk that holds no index. Pass the slot yourself with `forInstanceSlot(instance, slot, replacement)` / `forClassSlot(...)`:
+  - count the virtual functions in declaration order, from 0, including those inherited from bases;
+  - a virtual destructor takes one slot with MSVC and two on Itanium;
+  - overloads of the same name do not follow declaration order with MSVC, so avoid relying on them.
+
+Caveats:
+
+- The guard must not outlive the instance.
+- One vptr at the start of the object is assumed. With multiple inheritance, pass a pointer to the base sub-object that declares the method.
+- `typeid` and `dynamic_cast` keep working on the patched instance: the copied table keeps the RTTI pointer and the offset-to-top.
+- The compiler skips the table when it can prove which function a call reaches (devirtualization):
+  - when it sees the object's construction in the same function;
+  - when the class is `final` or has internal linkage (declared in an anonymous namespace);
+  - with LTO or `-fwhole-program`.
+
+  Code under test that takes a `Service &` from elsewhere is called through the table.
+- The replacement is a free function whose first parameter is the instance. That matches the member calling convention on the 64-bit ABIs Cest supports, except for a method that returns a class by value on MSVC (the hidden return pointer comes second for members). Keep such methods out of `VTableGuard`, or use a mock class instead.
+- Not thread-safe while a guard is created or destroyed.
+
 ### Why three tiers?
  
 The original design goal was "cross-platform" + "mock everything (even non-virtual)" + "no inheritance". These three constraints cannot all be satisfied *cleanly* at the same time. Tier A (`Cest::Mock`) covers 95% of real unit-testing needs with zero compromise. Tier B (`Cest::Mock`) catches the remaining 5% with zero annotation cost in exchange for losing inlining. Tier C (`Cest::MockStrict`) gives you the same hot-patching power while keeping your test binary fully optimized, at the cost of one annotation per hot-patchable function.

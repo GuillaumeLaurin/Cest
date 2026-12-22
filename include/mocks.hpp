@@ -11,4 +11,6 @@
 
 #include "cest/mocks/hot_patch_method.hpp"
 
+#include "cest/mocks/vtable_guard.hpp"
+
 #endif // CEST_MOCKS_HPP
