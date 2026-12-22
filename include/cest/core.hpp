@@ -171,6 +171,52 @@ private:
 
 namespace detail {
 
+/**
+ * @brief The value given to expect().
+ *
+ * An lvalue is not copied: the expectation refers to the caller's object,
+ * which outlives the `expect(x).matcher(...)` expression. That is what lets
+ * move-only types (`std::unique_ptr`) and large containers be checked without
+ * a copy. An rvalue (`expect(f())`) is moved into the expectation: inline
+ * when it is small and trivially copyable, on the heap otherwise. Copies of
+ * the expectation (`.Not()`) share that storage.
+ */
+template <typename T> class StoredValue {
+  static constexpr bool Small =
+      std::is_trivially_copyable_v<T> && sizeof(T) <= 4 * sizeof(void *);
+  struct NoLocal {};
+
+public:
+  explicit StoredValue(const T &ref) : Ptr(&ref) {}
+
+  explicit StoredValue(T &&value) {
+    if constexpr (Small) {
+      Local.emplace(std::move(value));
+      Ptr = &*Local;
+    } else {
+      Owned = std::make_shared<T>(std::move(value));
+      Ptr = Owned.get();
+    }
+  }
+
+  StoredValue(const StoredValue &other)
+      : Owned(other.Owned), Local(other.Local), Ptr(other.Ptr) {
+    if constexpr (Small) {
+      if (Local)
+        Ptr = &*Local;
+    }
+  }
+
+  StoredValue &operator=(const StoredValue &) = delete;
+
+  const T &get() const { return *Ptr; }
+
+private:
+  std::shared_ptr<T> Owned;
+  std::conditional_t<Small, std::optional<T>, NoLocal> Local;
+  const T *Ptr = nullptr;
+};
+
 /// `char *` / `const char *`: compared by content, not by address.
 template <typename T>
 concept CString = std::is_same_v<std::decay_t<T>, const char *> ||
@@ -194,15 +240,28 @@ template <typename A, typename B> bool valueEquals(const A &a, const B &b) {
 
 template <typename Actual, typename Derived> class AbsExpectation {
 public:
-  AbsExpectation(Actual value, bool negated = false)
-      : Value(value), Negated(negated) {}
+  AbsExpectation(const Actual &value, bool negated = false)
+      : Stored(value), Value(Stored.get()), Negated(negated) {}
+
+  AbsExpectation(Actual &&value, bool negated = false)
+      : Stored(std::move(value)), Value(Stored.get()), Negated(negated) {}
+
+  AbsExpectation(const AbsExpectation &other)
+      : Stored(other.Stored), Value(Stored.get()), Negated(other.Negated) {}
+
+  AbsExpectation &operator=(const AbsExpectation &) = delete;
 
   virtual ~AbsExpectation() = default;
 
-  Derived Not() const { return Derived(this->Value, !this->Negated); }
+  Derived Not() const {
+    Derived negated(static_cast<const Derived &>(*this));
+    static_cast<AbsExpectation &>(negated).Negated = !this->Negated;
+    return negated;
+  }
 
 protected:
-  Actual Value;
+  detail::StoredValue<Actual> Stored;
+  const Actual &Value;
   bool Negated;
 
   /// `details` is an optional explanation (a diff) printed on the lines after
@@ -222,8 +281,10 @@ protected:
 template <typename Actual>
 class Expectation : public AbsExpectation<Actual, Expectation<Actual>> {
 public:
-  Expectation(Actual value, bool negated = false)
-      : AbsExpectation<Actual, Expectation<Actual>>(value, negated) {}
+  using AbsExpectation<Actual, Expectation<Actual>>::AbsExpectation;
+
+  /// Number of CEST_MATCHERs layered on top of this class for `Actual`.
+  static constexpr int CestMatcherLevel = 0;
 
   template <typename Expected> void toBe(const Expected &expected) const {
     bool eq;
@@ -571,7 +632,7 @@ private:
 class ThrowingExpectation : public AbsExpectation<Void, ThrowingExpectation> {
 public:
   ThrowingExpectation(Void value, bool negated = false)
-      : AbsExpectation<Void, ThrowingExpectation>(value, negated) {}
+      : AbsExpectation<Void, ThrowingExpectation>(std::move(value), negated) {}
 
   void toThrow() const {
     bool threw = false;
@@ -622,8 +683,40 @@ public:
   }
 };
 
-template <typename T> Expectation<T> expect(T value) {
-  return Expectation<T>(std::move(value));
+namespace detail {
+
+/// Priority tag: `Rank<N>` converts to every `Rank<M>` with M < N, and the
+/// closest one is the better conversion. Each CEST_MATCHER registered for a
+/// type takes the next rank, so the matcher defined last for a type (which
+/// inherits the ones before it) is always the one expect() returns.
+template <int N> struct Rank : Rank<N - 1> {};
+template <> struct Rank<0> {};
+
+/// How many CEST_MATCHERs can be stacked on one type.
+inline constexpr int MaxMatcherRank = 64;
+
+/// Generic expectation, for any type. An lvalue of the expected type is
+/// referred to; anything else (an rvalue, a string literal decaying to
+/// `const char *`) is stored. See StoredValue.
+template <typename T>
+Expectation<std::decay_t<T>> expectImpl(T &&value, Rank<0>) {
+  using A = std::decay_t<T>;
+  if constexpr (std::is_lvalue_reference_v<T> &&
+                std::is_same_v<std::remove_cvref_t<T>, A>) {
+    return Expectation<A>(static_cast<const A &>(value));
+  } else {
+    return Expectation<A>(A(std::forward<T>(value)));
+  }
+}
+
+} // namespace detail
+
+/// The value is taken by reference, never copied when it is an lvalue: see
+/// detail::StoredValue. The expectation must not outlive the expression it is
+/// used in (`expect(x).toBe(y);`).
+template <typename T> decltype(auto) expect(T &&value) {
+  return expectImpl(std::forward<T>(value),
+                    detail::Rank<detail::MaxMatcherRank>{});
 }
 
 inline ThrowingExpectation expect(Void value) {
@@ -1410,18 +1503,37 @@ inline void afterEach(Void function) {
   CEST_COUNTER_PUSH_ CEST_TEST_SUITE_IMPL(Name, __COUNTER__) CEST_COUNTER_POP_
 } // namespace cest
 
+/// Each CEST_MATCHER for a type inherits the expectation that expect() returned
+/// for that type until now (the built-in one, or the previous CEST_MATCHER),
+/// and takes the next detail::Rank. So any number of matchers can be defined
+/// for one type, and all of them are available on `expect(value)`. Define
+/// them before the first expect() on that type in the translation unit.
 #define CEST_MATCHER(Name, Type, Predicate, Description)                       \
   struct CEST_CAT(Tag_, Name) {};                                              \
   namespace cest {                                                             \
   template <>                                                                  \
   struct has_matcher<Type, CEST_CAT(Tag_, Name)> : std::true_type {};          \
-  class CEST_CAT(Expectation, Name) : public Expectation<Type> {               \
+  namespace detail {                                                           \
+  using CEST_CAT(CestMatcherBase_, Name) =                                     \
+      decltype(::cest::detail::expectImpl(                                     \
+          std::declval<Type>(),                                                \
+          ::cest::detail::Rank<::cest::detail::MaxMatcherRank>{}));            \
+  }                                                                            \
+  class CEST_CAT(Expectation, Name)                                            \
+      : public ::cest::detail::CEST_CAT(CestMatcherBase_, Name) {              \
+    using Base = ::cest::detail::CEST_CAT(CestMatcherBase_, Name);             \
+                                                                               \
   public:                                                                      \
-    CEST_CAT(Expectation, Name)(Type value, bool negated = false)              \
-        : Expectation<Type>(value, negated) {}                                 \
+    using Base::Base;                                                          \
+                                                                               \
+    static constexpr int CestMatcherLevel = Base::CestMatcherLevel + 1;        \
+    static_assert(CestMatcherLevel <= ::cest::detail::MaxMatcherRank,          \
+                  "too many CEST_MATCHERs for one type");                      \
                                                                                \
     CEST_CAT(Expectation, Name) Not() const {                                  \
-      return CEST_CAT(Expectation, Name)(this->Value, !this->Negated);         \
+      CEST_CAT(Expectation, Name) negated(*this);                              \
+      negated.Negated = !this->Negated;                                        \
+      return negated;                                                          \
     }                                                                          \
                                                                                \
     void Name() const {                                                        \
@@ -1431,10 +1543,18 @@ inline void afterEach(Void function) {
         this->fail(#Name, Description);                                        \
     }                                                                          \
   };                                                                           \
-                                                                               \
-  template <HasMatcher<CEST_CAT(Tag_, Name)> T>                                \
-  inline CEST_CAT(Expectation, Name) expect(T value) {                         \
-    return CEST_CAT(Expectation, Name)(std::move(value));                      \
+  namespace detail {                                                           \
+  template <typename T>                                                        \
+    requires HasMatcher<std::decay_t<T>, CEST_CAT(Tag_, Name)>                 \
+  CEST_CAT(Expectation, Name)                                                  \
+  expectImpl(T &&value, Rank<CEST_CAT(Expectation, Name)::CestMatcherLevel>) { \
+    if constexpr (std::is_lvalue_reference_v<T> &&                             \
+                  std::is_same_v<std::remove_cvref_t<T>, Type>) {              \
+      return CEST_CAT(Expectation, Name)(static_cast<const Type &>(value));    \
+    } else {                                                                   \
+      return CEST_CAT(Expectation, Name)(Type(std::forward<T>(value)));        \
+    }                                                                          \
+  }                                                                            \
   }                                                                            \
   }
 

@@ -3,6 +3,7 @@
 #include <array>
 #include <cfloat>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -1012,7 +1013,6 @@ TEST_SUITE("expect: toMatchObject") {
              });
   });
 }
-
 TEST_SUITE("expect: C strings") {
   // Two copies of the same text, at different addresses.
   const std::string text = "abc";
@@ -1060,5 +1060,52 @@ TEST_SUITE("expect: C strings") {
       }
       cest::expect(message).toMatch("expect(nullptr)");
     });
+  });
+}
+
+namespace {
+/// Counts its copies, to check that expect() takes lvalues by reference.
+struct CopyCounter {
+  static inline int Copies = 0;
+  int Id = 0;
+  explicit CopyCounter(int id) : Id(id) {}
+  CopyCounter(const CopyCounter &other) : Id(other.Id) { ++Copies; }
+  CopyCounter &operator=(const CopyCounter &) = default;
+  bool operator==(const CopyCounter &other) const { return Id == other.Id; }
+};
+} // namespace
+
+TEST_SUITE("expect: how the value is held") {
+  cest::describe("lvalues", []() {
+    cest::it("are not copied", []() {
+      const CopyCounter value(1);
+      CopyCounter::Copies = 0;
+      cest::expect(value).toEqual(CopyCounter(1));
+      cest::expect(value).Not().toEqual(CopyCounter(2));
+      cest::expect(CopyCounter::Copies).toBe(0);
+    });
+    cest::it("can be move-only", []() {
+      auto owned = std::make_unique<int>(7);
+      std::unique_ptr<int> empty;
+      cest::expect(owned).toBeTruthy();
+      cest::expect(owned).Not().toBeFalsy();
+      cest::expect(empty).toBe(nullptr);
+      cest::expect(*owned).toBe(7);
+    });
+  });
+
+  cest::describe("rvalues", []() {
+    cest::it("small values survive .Not()",
+             []() { cest::expect(1 + 1).Not().toBe(3); });
+    cest::it("large values survive .Not()", []() {
+      cest::expect(std::string(100, 'x')).Not().toHaveLength(3);
+      cest::expect(std::vector<int>{1, 2, 3}).Not().toBeEmpty();
+    });
+    cest::it("can be move-only", []() {
+      cest::expect(std::make_unique<int>(3)).toBeTruthy();
+      cest::expect(std::make_unique<int>(3)).Not().toBeFalsy();
+    });
+    cest::it("string literals are stored as char pointers",
+             []() { cest::expect("abc").toEqual(std::string("abc")); });
   });
 }

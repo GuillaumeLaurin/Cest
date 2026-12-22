@@ -128,12 +128,27 @@ cest::expect(42).isEven();   // custom matcher
 cest::expect(42).toBe(42);   // built-in matcher — still works
 ```
  
-C++ overload resolution picks the most-constrained `expect()` overload, so
-there is no ambiguity.
+### Several matchers for one type
+
+Any number of custom matchers (up to 64) can be defined for the same type, and
+all of them are available on `expect(value)`, together with the built-ins:
+
+```cpp
+CEST_MATCHER(isEven, int, [](int n) { return n % 2 == 0; }, "even number");
+CEST_MATCHER(isOdd, int, [](int n) { return n % 2 != 0; }, "odd number");
+
+cest::expect(4).isEven();
+cest::expect(3).isOdd();
+cest::expect(3).Not().isEven();
+```
+
+Each `CEST_MATCHER` builds on the matchers defined before it for that type.
+Define them all before the first `expect()` on that type in a translation
+unit, which is what a shared header (below) or the top of the file gives you.
  
 ### Sharing matchers across files
  
-Because `CEST_MATCHER` defines a free `expect()` overload at namespace scope,
+Because `CEST_MATCHER` defines its expectation class at namespace scope,
 the cleanest way to share a matcher across multiple translation units is to put
 its definition in its own header and `#include` that header wherever needed:
  
@@ -151,6 +166,8 @@ the same translation unit.
 ### Equality
 
 `toBe(expected)` — passes if `value == expected` (using `operator==`). Two C strings (`char *` / `const char *`, string literals included) are compared by content, not by address: `expect(s.c_str()).toBe("abc")` passes when `s` holds `"abc"`. A null pointer equals only another null pointer, and prints as `nullptr`. The same applies to `toEqual`, `toStrictEqual` (a string literal and a `const char *` count as the same type) and `toContain`.
+
+`expect(value)` does not copy an lvalue: it refers to it for the duration of the `expect(...).matcher(...)` expression, so move-only types (`std::unique_ptr`) and large containers can be checked directly. A temporary (`expect(f())`) is kept alive by the expectation. If you store the expectation (`auto e = expect(x);`), `x` must outlive it.
 
 `toEqual(expected)` — alias for `toBe`; use when the intent is deep-value equality rather than identity.
 
