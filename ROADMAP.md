@@ -264,9 +264,9 @@ That's the whole user experience. If anything is more complicated than that, the
 
 > **Done** (#59). `tabulate` only draws the bordered summary of `ConsoleReporter(true)`. It is now optional everywhere: the `CEST_WITH_TABULATE` CMake option is `ON` when tabulate is found, the vcpkg port has a `table` feature, and without CMake defining `CEST_WITH_TABULATE` turns it on. Without it, the table falls back to the Jest-style summary. A CI job builds and tests Cest with no tabulate installed. Before this change, the table code was behind a macro that nothing defined, so even with tabulate the table was never drawn.
 
-### 7.2 🟡 Single header and FetchContent
+### 7.2 ✅ Single header and FetchContent
 
-Generate an amalgamated `single_include/cest/cest.hpp` (checked in CI and attached to releases), and document `FetchContent` and a Compiler Explorer link: the two quickest ways to try a test library. Builds on 7.1. Tracked in #60.
+> **Done** (#60). `tools/amalgamate.py` generates `single_include/cest/cest.hpp`: version, core, reporters, fixtures and mocks in one file, with only standard and platform includes left. It compiles on its own with `-std=c++20`, with and without `CEST_MAIN`. A self-test target builds against it alone on every CI platform. A CI job fails when the committed copy is out of date, and also builds `examples/fetchcontent`. A release workflow attaches the header to every GitHub release. See the README section "Try it in one minute".
 
 ---
 
