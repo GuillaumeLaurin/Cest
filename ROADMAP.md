@@ -27,6 +27,51 @@ A pragmatic plan for turning Cest from a working Jest-style test library into so
 
 > **Done.** `--filter=<pattern>` (substring) and `-e` / `--regex` (`std::regex_search`), matched against the dotted full path of each test. Excluded tests are counted (`Filtered: N tests excluded`) rather than reported as skipped, the filter is applied before `.only`, and a filter that matches nothing exits with `2`. See the README sections "Filtering tests" and "Exit codes".
 
+### 1.4 🟡 Parameterized tests (`it.each` / `describe.each`)
+
+Run one test body over a table of inputs, each row reported as its own test.
+
+```cpp
+it.each<std::tuple<int, int, int>>({{1, 1, 2}, {2, 3, 5}})
+    ("adds {0} + {1} = {2}", [](int a, int b, int sum) { expect(a + b).toBe(sum); });
+```
+
+- Every row has its own path, so filtering, focus, shuffling and `--failed-first` work per row.
+- `{N}` in the name is replaced by the printed Nth element of the row (see 2.3).
+
+Tracked in #58.
+
+### 1.5 🟡 Test discovery for CTest and IDEs
+
+CTest, and the IDE test explorers built on it, see one test per binary today.
+
+- `--list-tests` (text or JSON) prints the tests that would run, without running them.
+- `--exact=<path>` runs one test by its full path, with no regex escaping.
+- `cest_discover_tests(target)` registers one CTest test per `it`, like `gtest_discover_tests`.
+
+Tracked in #57.
+
+### 1.6 🔴 Crash reporting and process isolation
+
+A segfault or `abort()` in one test ends the run with no summary and no test name.
+
+- By default, signal handlers (and `SetUnhandledExceptionFilter` on Windows) print the running test, let the reporters write what they have, and exit with a new code `4`.
+- `--isolate` runs each test in a child process (re-executing the binary with `--exact`), so a crash fails that test only.
+
+This is the base of 1.7, 1.9 and 2.5. Tracked in #61.
+
+### 1.7 🟡 Per-test timeouts
+
+`it(name, fn, {.timeout = 500ms})`, a per-`describe` default and `--timeout=<ms>`. A watchdog reports the hung test by name; since a C++ thread cannot be cancelled, it ends the process (or, with `--isolate`, only the child). Tracked in #62.
+
+### 1.8 🟢 Sharding
+
+`--shard=<index>/<count>` (or `CEST_SHARD_INDEX` / `CEST_TOTAL_SHARDS`) splits a run across CI machines. Tests are assigned by a stable hash of their path, so shards are disjoint and together cover the whole suite. Tracked in #64.
+
+### 1.9 🔴 Parallel execution
+
+`-j <N>` runs tests in `N` worker processes. Processes rather than threads, because tests share global state and `hotpatch()` is process-wide. Reporters stay in the parent and the output keeps the sequential order. Builds on 1.6. Tracked in #65.
+
 ---
 
 ## 2. Matchers
@@ -46,6 +91,22 @@ A pragmatic plan for turning Cest from a working Jest-style test library into so
 ### 2.2 ✅ Custom matchers
 
 > **Done.** Shipped via #13. Users can register their own matchers with the `CEST_MATCHER(Name, Type, Predicate, Description)` macro. See the README "Custom matchers" section.
+
+### 2.3 🟢 Custom value printers
+
+Values without `operator<<` print as `<non-printable>`. A `cest::Printer<T>` specialisation, then `std::formatter<T>`, then `operator<<` will be tried, everywhere values are printed (messages, diffs, mock calls, `it.each` names). Strings get quoted in messages. Tracked in #68.
+
+### 2.4 🟡 Custom matchers with arguments
+
+`CEST_MATCHER_ARGS(toBeWithin, int, (int low, int high), predicate, description)` gives `expect(5).toBeWithin(1, 10)`, stacking with the other matchers of the type and printing its arguments on failure. Tracked in #69.
+
+### 2.5 🟡 Death tests
+
+`expect(Void(...)).toAbort()`, `.toExit(code)` and `.toExitWithOutput(code, text)` run the callable in a child process (`fork()` on POSIX, re-execution on Windows), so code that calls `exit`, `abort` or `assert` can be tested. Builds on 1.6. Tracked in #63.
+
+### 2.6 🔴 Snapshot testing
+
+`expect(value).toMatchSnapshot()` writes the printed value to `__snapshots__/<file>.snap` on the first run and compares against it afterwards, with the diffs of 6.1. `--update-snapshots` / `-u` rewrites them, obsolete snapshots are reported, and the `Snapshots:` summary line (always `0 total` today) becomes real. Builds on 2.3. Tracked in #70.
 
 ---
 
@@ -75,9 +136,11 @@ Hot-patching today rewrites function code, which is shared across all instances 
 - `VTableGuard::forClass(any_instance, &Class::method, &replacement)` — modifies the actual class vtable in place. Affects all instances. Use sparingly; useful for global stubs.
 - Slot index extraction works automatically on Itanium ABI (Linux, macOS — GCC and Clang). On MSVC, the slot index must be passed explicitly via `forInstanceSlot(instance, slot, replacement)` because MSVC's pointer-to-virtual-member is a generated thunk, not an encoded index.
 
-**Caveats to document:** the guard must outlive the instance (otherwise the vptr points into freed memory); single-vptr layout is assumed (multiple inheritance with multiple sub-objects requires adjusting the instance pointer to the right sub-object); the swapped vtable is a copy, so RTTI on the patched instance still returns the original `type_info`.
+**Caveats to document:** the guard must not outlive the instance (its destructor restores the vptr, which would write into freed memory); single-vptr layout is assumed (multiple inheritance with multiple sub-objects requires adjusting the instance pointer to the right sub-object); the swapped vtable is a copy, so RTTI on the patched instance still returns the original `type_info`.
 
 **Implementation notes.** This is a separate tool from `hotpatch` — it doesn't touch executable memory at all, just data. No `VirtualProtect` / `mprotect` needed for the per-instance variant; the class-wide variant does need write access to the vtable section.
+
+Tracked in #71.
 
 ### 3.3 ✅ Spy on existing callables
 
@@ -108,6 +171,14 @@ MockFn<void(std::string)> logAudit{order};
 expect(order).toHaveCalledInOrder(sendEmail, logAudit);
 ```
 
+### 3.5 🟡 Argument matchers
+
+`cest::any<T>()`, `cest::anything()` and `cest::that<T>(predicate)` in `toHaveBeenCalledWith`, for calls where only some arguments, or a property of one, matter. Tracked in #66.
+
+### 3.6 🟢 Last and Nth call assertions
+
+`toHaveBeenLastCalledWith(...)` and `toHaveBeenNthCalledWith(n, ...)` (1-based, like Jest), for mocks and spies. Tracked in #67.
+
 ---
 
 ## 4. Reporting and CI
@@ -132,6 +203,10 @@ expect(order).toHaveCalledInOrder(sendEmail, logAudit);
 > **Done.** Exit codes `0` (passed), `1` (a test failed), `2` (bad command line, or `--filter` matched nothing) and `3` (a `beforeAll` / `afterAll` threw and no test failed). `--summary-only` prints `PASS 42 FAIL 0 SKIP 3 DURATION 1.400s`.
 >
 > A throwing hook does not abort the run, so code `3` means "a hook threw", not "the run was aborted".
+
+### 4.4 🟡 File and line of failing assertions
+
+Failure messages say what failed but not where. `expect()` captures its call site with a defaulted `std::source_location` parameter, and the console and JUnit reporters print `at <file>:<line>`. Tracked in #56.
 
 ---
 
@@ -187,16 +262,27 @@ That's the whole user experience. If anything is more complicated than that, the
 
 > **Done.** Internal symbols are numbered with `__COUNTER__` (two suites on one line, or generated by one macro, no longer collide), the name is kept in the registration object, and reusing a name within one file prints a warning when the run starts. The name cannot become part of the identifier itself because suite names are string literals.
 
+## 7. Distribution
+
+### 7.1 🟢 Optional tabulate dependency
+
+`tabulate` is required today, but only the optional bordered summary (`ConsoleReporter(true)`) uses it. Include it only when available, make it optional in CMake and a feature of the vcpkg port, so that header-only means no dependency. Tracked in #59.
+
+### 7.2 🟡 Single header and FetchContent
+
+Generate an amalgamated `single_include/cest/cest.hpp` (checked in CI and attached to releases), and document `FetchContent` and a Compiler Explorer link: the two quickest ways to try a test library. Builds on 7.1. Tracked in #60.
+
 ---
 
 ## Ordering
 
-With the matcher parity (#2.1), focus/skip (#1.2), custom matchers (#2.2), and Windows hot-patch (#3.1) all done, the next priorities are:
+Sections 1 to 6 as first planned are done, except 3.2. The next priorities, by how much they help someone adopting Cest:
 
-1. ~~**1.3 CLI filtering**~~ (done) — once the suite has a few dozen tests it becomes painful to run only one. The skip/focus plumbing from 1.2 already exists; filtering is a thin layer on top.
-2. ~~**4.1 JUnit reporter** (plus **4.2 timing** as a prerequisite)~~ — done.
-3. **5.0 Code coverage** — pairs naturally with the JUnit reporter; same CI run produces both artifacts. Do it right after 4.1 while you're still in "CI wiring" mode.
-4. **3.2 VTable-based mocking** — small effort, completes the mocking story for virtual methods. Natural follow-up to the hot-patch work.
-5. ~~**1.1 Randomization**~~ (done) — valuable but can wait until the suite is big enough that ordering bugs become plausible.
-6. **3.3 / 3.4 Mock enhancements** — nice to have, rarely blocking.
-7. **6.x Ergonomics** — polish, do last.
+1. **4.4 File and line in failures** — the most visible gap; every other framework has it.
+2. **1.5 Test discovery** — CTest and IDE integration are what make people choose a framework; `--exact` is also reused by 1.6.
+3. **1.4 `it.each`** — table-driven tests, a Jest signature feature.
+4. **7.1 / 7.2 Distribution** — an optional dependency, then a single header and `FetchContent`.
+5. **2.3 Printers, then 3.5 / 3.6 mock assertions and 2.4 matchers with arguments** — small to medium items that remove daily friction.
+6. **1.6 Crash reporting and isolation**, then **1.7 timeouts**, **2.5 death tests** and **1.9 parallel execution**, which build on it; **1.8 sharding** can go at any time.
+7. **2.6 Snapshots** — the largest item, after 2.3.
+8. **3.2 `VTableGuard`** — small, completes the mocking story for virtual methods.
