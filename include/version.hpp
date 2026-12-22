@@ -1,5 +1,5 @@
-#ifndef VERSION_HPP
-#define VERSION_HPP
+#ifndef CEST_VERSION_HPP
+#define CEST_VERSION_HPP
 
 #include "cest/macros/stringify.hpp"
 
@@ -51,4 +51,4 @@
   CEST_VERSION_CHECK(CEST_VERSION_MAJOR, CEST_VERSION_MINOR,                   \
                      CEST_VERSION_BUGFIX)
 
-#endif // VERSION_HPP
+#endif // CEST_VERSION_HPP

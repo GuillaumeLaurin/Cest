@@ -1,5 +1,5 @@
-#ifndef I_REPORTER_HPP
-#define I_REPORTER_HPP
+#ifndef CEST_REPORTERS_I_REPORTER_HPP
+#define CEST_REPORTERS_I_REPORTER_HPP
 
 #include "cest/utils/suite.hpp"
 
@@ -86,4 +86,4 @@ public:
 
 } // namespace cest
 
-#endif // I_REPORTER_HPP
+#endif // CEST_REPORTERS_I_REPORTER_HPP

@@ -1,9 +1,9 @@
-#ifndef CORE_HPP
-#define CORE_HPP
+#ifndef CEST_CORE_HPP
+#define CEST_CORE_HPP
 // -*- C++ -*- Header-only
 
 /**
- * @file include/core.hpp
+ * @file include/cest/core.hpp
  * This is the core of the Cest testing library.
  */
 #include "cest/type_traits.hpp"
@@ -1398,4 +1398,4 @@ int main(int argc, char **argv) {
 }
 #endif // CEST_MAIN
 
-#endif // CORE_HPP
+#endif // CEST_CORE_HPP

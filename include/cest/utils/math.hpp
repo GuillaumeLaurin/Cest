@@ -1,9 +1,9 @@
-#ifndef MATH_HPP
-#define MATH_HPP
+#ifndef CEST_UTILS_MATH_HPP
+#define CEST_UTILS_MATH_HPP
 // -*- C++ -*- Header-only
 
 /**
- * @file include/math.hpp
+ * @file include/cest/utils/math.hpp
  * This is the mathematic header file for Cest testing library.
  */
 #include <cassert>
@@ -74,4 +74,4 @@ unsigned long long eUlpDifference(double x, double y) {
 } // namespace math
 } // namespace cest
 
-#endif // MATH_HPP
+#endif // CEST_UTILS_MATH_HPP

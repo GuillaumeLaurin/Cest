@@ -1,5 +1,5 @@
-#ifndef CLI_HPP
-#define CLI_HPP
+#ifndef CEST_CLI_HPP
+#define CEST_CLI_HPP
 
 #include <cstdint>
 #include <cstdlib>
@@ -248,4 +248,4 @@ inline Options parse(int argc, const char *const *argv) {
 
 } // namespace cest
 
-#endif // CLI_HPP
+#endif // CEST_CLI_HPP

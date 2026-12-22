@@ -1,5 +1,5 @@
-#ifndef MOCKS_HPP
-#define MOCKS_HPP
+#ifndef CEST_MOCKS_HPP
+#define CEST_MOCKS_HPP
 
 #include "cest/macros/attributes.hpp"
 
@@ -11,4 +11,4 @@
 
 #include "cest/mocks/hot_patch_method.hpp"
 
-#endif // MOCKS_HPP
+#endif // CEST_MOCKS_HPP

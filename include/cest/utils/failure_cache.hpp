@@ -1,5 +1,5 @@
-#ifndef FAILURE_CACHE_HPP
-#define FAILURE_CACHE_HPP
+#ifndef CEST_UTILS_FAILURE_CACHE_HPP
+#define CEST_UTILS_FAILURE_CACHE_HPP
 
 #include <algorithm>
 #include <filesystem>
@@ -137,4 +137,4 @@ private:
 
 } // namespace cest
 
-#endif // FAILURE_CACHE_HPP
+#endif // CEST_UTILS_FAILURE_CACHE_HPP

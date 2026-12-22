@@ -1,5 +1,5 @@
-#ifndef TEST_PATH_HPP
-#define TEST_PATH_HPP
+#ifndef CEST_UTILS_TEST_PATH_HPP
+#define CEST_UTILS_TEST_PATH_HPP
 
 #include <string>
 
@@ -29,4 +29,4 @@ inline std::string joinTestPath(const std::string &prefix,
 
 } // namespace cest
 
-#endif // TEST_PATH_HPP
+#endif // CEST_UTILS_TEST_PATH_HPP

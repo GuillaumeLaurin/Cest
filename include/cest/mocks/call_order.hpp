@@ -1,5 +1,5 @@
-#ifndef CEST_CALL_ORDER_HPP
-#define CEST_CALL_ORDER_HPP
+#ifndef CEST_MOCKS_CALL_ORDER_HPP
+#define CEST_MOCKS_CALL_ORDER_HPP
 
 #include <cstddef>
 #include <memory>
@@ -101,4 +101,4 @@ private:
 
 } // namespace cest
 
-#endif // CEST_CALL_ORDER_HPP
+#endif // CEST_MOCKS_CALL_ORDER_HPP

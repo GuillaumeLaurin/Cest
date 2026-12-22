@@ -1,9 +1,9 @@
-#ifndef MOCK_HPP
-#define MOCK_HPP
+#ifndef CEST_MOCKS_MOCK_HPP
+#define CEST_MOCKS_MOCK_HPP
 // -*-- C++ -*- Header-only
 
 /**
- * @file include/mock.hpp
+ * @file include/cest/mocks/mock.hpp
  *
  * Philosophy :
  *  * No virtual base classes, no interface pollution.
@@ -352,4 +352,4 @@ inline CallOrderExpectation expect(CallOrder order) {
 
 } // namespace cest
 
-#endif // MOCK_HPP
+#endif // CEST_MOCKS_MOCK_HPP

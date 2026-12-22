@@ -1,9 +1,9 @@
-#ifndef HOT_PATCH_HPP
-#define HOT_PATCH_HPP
+#ifndef CEST_MOCKS_HOT_PATCH_HPP
+#define CEST_MOCKS_HOT_PATCH_HPP
 // -*-- C++ -*- Header-only
 
 /**
- * @file include/hot_patch.hpp
+ * @file include/cest/mocks/hot_patch.hpp
  *
  * Philosophy:
  *  * Overwrites the first instructions of a target function with a jump to a
@@ -246,4 +246,4 @@ template <typename Fn> HotpatchGuard hotpatch(Fn *, Fn *) {
 
 } // namespace cest
 
-#endif // HOT_PATCH_HPP
+#endif // CEST_MOCKS_HOT_PATCH_HPP

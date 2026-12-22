@@ -1,5 +1,5 @@
-#ifndef SUITE_HPP
-#define SUITE_HPP
+#ifndef CEST_UTILS_SUITE_HPP
+#define CEST_UTILS_SUITE_HPP
 
 #include "cest/utils/test_case.hpp"
 
@@ -31,4 +31,4 @@ struct Suite {
 
 } // namespace cest
 
-#endif // SUITE_HPP
+#endif // CEST_UTILS_SUITE_HPP
