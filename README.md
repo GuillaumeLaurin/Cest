@@ -1675,7 +1675,7 @@ When in doubt, read a neighbouring file and match it. If the neighbouring file i
 
 ### What to work on
 
-The [ROADMAP.md](ROADMAP.md) lists everything that's on the table. If you want to tackle something, open an issue first saying *which* item and *how* you plan to approach it — this avoids two people working on the same feature in parallel. Small, isolated items (new matchers, docstring improvements, build-system cleanups) don't need a prior issue; just open the PR.
+The [open issues](https://github.com/GuillaumeLaurin/Cest/issues) list what's on the table. If you want to tackle something, open an issue first (or comment on an existing one) saying *what* and *how* you plan to approach it — this avoids two people working on the same feature in parallel. Small, isolated items (new matchers, docstring improvements, build-system cleanups) don't need a prior issue; just open the PR.
 
 Things that will be rejected on sight, no matter how well-written:
 
@@ -1683,7 +1683,7 @@ Things that will be rejected on sight, no matter how well-written:
 - Renames that don't serve a clear purpose.
 - New dependencies. `cest` is header-only and self-contained. It will stay that way.
 - Anything that adds a virtual base class or inheritance requirement to the mock module. The "no inheritance" constraint is load-bearing, not incidental.
-- Features that duplicate what an external tool already does well (see ROADMAP section 5 — coverage reporting is CMake glue around `llvm-cov`, not a custom collector).
+- Features that duplicate what an external tool already does well (for example, coverage reporting is CMake glue around `llvm-cov`, not a custom collector; see "Code coverage").
 
 ### Reporting bugs
 
