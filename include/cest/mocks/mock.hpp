@@ -145,11 +145,11 @@ public:
     return false;
   }
 
+  /// `[2 call(s): (1, "a"), (2, "b")]`, arguments printed like values in
+  /// failure messages (see cest::Printer). The first 10 calls are listed.
   std::string describeCalls() const {
     std::lock_guard<std::mutex> g(Value->Mutex);
-    std::ostringstream os;
-    os << "[" << Value->Calls.size() << " call(s)]";
-    return os.str();
+    return detail::describeCallList(Value->Calls);
   }
 
 private:
@@ -237,11 +237,11 @@ public:
     return false;
   }
 
+  /// `[2 call(s): (1, "a"), (2, "b")]`, arguments printed like values in
+  /// failure messages (see cest::Printer). The first 10 calls are listed.
   std::string describeCalls() const {
     std::lock_guard<std::mutex> g(Value->Mutex);
-    std::ostringstream os;
-    os << "[" << Value->Calls.size() << " call(s)]";
-    return os.str();
+    return detail::describeCallList(Value->Calls);
   }
 
 private:

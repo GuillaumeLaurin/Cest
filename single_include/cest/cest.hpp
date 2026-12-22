@@ -2165,6 +2165,14 @@ inline Options parse(int argc, const char *const *argv) {
 #include <type_traits>
 #include <utility>
 #include <vector>
+#include <version>
+
+#if defined(__cpp_lib_format) && __cpp_lib_format >= 201907L
+#include <format>
+#define CEST_HAS_STD_FORMAT 1
+#else
+#define CEST_HAS_STD_FORMAT 0
+#endif
 
 // ---- begin include/cest/utils/source_location.hpp ----
 #ifndef CEST_UTILS_SOURCE_LOCATION_HPP
@@ -2267,11 +2275,28 @@ private:
   detail::SourceLocation Where{};
 };
 
-namespace detail {
 /**
- * @brief Converts safely a type T to string if the type is streamable
- * @returns a string
+ * @brief Customisation point: how values of type `T` are printed in failure
+ *        messages, diffs, mock call lists and `it.each` names.
+ *
+ * Specialise it, before the first expectation that prints a `T`, with a
+ * static `print` that returns a string:
+ *
+ * @code
+ * template <> struct cest::Printer<Order> {
+ *   static std::string print(const Order &o) {
+ *     return "Order#" + std::to_string(o.Id);
+ *   }
+ * };
+ * @endcode
+ *
+ * The second parameter allows partial specialisations constrained with
+ * std::enable_if_t. A specialisation wins over std::formatter and
+ * operator<<.
  */
+template <typename T, typename Enable = void> struct Printer {};
+
+namespace detail {
 template <typename T> struct is_pair : std::false_type {};
 template <typename A, typename B>
 struct is_pair<std::pair<A, B>> : std::true_type {};
@@ -2292,10 +2317,87 @@ template <typename T> bool isNullCString(const T &v) {
   }
 }
 
+/// `cest::Printer<T>` has been specialised with a usable `print`.
+template <typename T>
+concept HasCestPrinter = requires(const T &v) {
+  { ::cest::Printer<T>::print(v) } -> std::convertible_to<std::string>;
+};
+
+/// A class or enum that `std::format` can print. Built-in types keep Cest's
+/// own formatting, so messages read the same with or without <format>.
+#if CEST_HAS_STD_FORMAT
+template <typename T>
+concept HasStdFormatter =
+    (std::is_class_v<T> || std::is_enum_v<T>) &&
+    std::is_default_constructible_v<std::formatter<T, char>>;
+#else
+template <typename T>
+concept HasStdFormatter = false;
+#endif
+
+/// Strings, printed in quotes in messages so that "1" and 1 differ.
+template <typename T>
+concept PrintedAsString = std::is_same_v<std::decay_t<T>, std::string> ||
+                          std::is_same_v<std::decay_t<T>, std::string_view> ||
+                          std::is_same_v<std::decay_t<T>, const char *> ||
+                          std::is_same_v<std::decay_t<T>, char *>;
+
+/// `text` between double quotes, with `"`, backslash and control characters
+/// escaped.
+inline std::string quotedString(std::string_view text) {
+  static const char Hex[] = "0123456789abcdef";
+  std::string out = "\"";
+  for (const char c : text) {
+    switch (c) {
+    case '"':
+      out += "\\\"";
+      break;
+    case '\\':
+      out += "\\\\";
+      break;
+    case '\n':
+      out += "\\n";
+      break;
+    case '\t':
+      out += "\\t";
+      break;
+    case '\r':
+      out += "\\r";
+      break;
+    default:
+      if (static_cast<unsigned char>(c) < 0x20) {
+        out += "\\x";
+        out += Hex[static_cast<unsigned char>(c) >> 4];
+        out += Hex[static_cast<unsigned char>(c) & 0xF];
+      } else {
+        out += c;
+      }
+    }
+  }
+  return out + "\"";
+}
+
+/**
+ * @brief How a value is printed in failure messages, diffs, mock call lists
+ *        and `it.each` names.
+ *
+ * In order: a cest::Printer<T> specialisation; strings, quoted; a `char`,
+ * in single quotes; `bool` as true / false; containers and pairs, element by
+ * element with this same function; a class or enum with a std::formatter;
+ * anything with operator<<; numbers; `<non-printable>` otherwise.
+ */
 template <typename T> std::string toStringSafe(const T &v) {
   if (isNullCString(v))
     return "nullptr";
-  if constexpr (is_container_v<T> && !std::is_same_v<T, std::string>) {
+  if constexpr (HasCestPrinter<T>) {
+    return std::string(::cest::Printer<T>::print(v));
+  } else if constexpr (PrintedAsString<T>) {
+    return quotedString(std::string_view(v));
+  } else if constexpr (std::is_same_v<T, char>) {
+    return std::string(1, '\'') + v + "'";
+  } else if constexpr (std::is_same_v<T, bool>) {
+    return v ? "true" : "false";
+  } else if constexpr (is_container_v<T> && !std::is_same_v<T, std::string>) {
     std::string result = "[";
     auto iter = v.begin();
     while (iter != v.end()) {
@@ -2313,18 +2415,16 @@ template <typename T> std::string toStringSafe(const T &v) {
     return result + "]";
   } else if constexpr (is_pair_v<T>) {
     return "{" + toStringSafe(v.first) + ": " + toStringSafe(v.second) + "}";
+  } else if constexpr (HasStdFormatter<T>) {
+    return std::format("{}", v);
   } else if constexpr (is_streamable<T>::value) {
     std::ostringstream os;
     os << v;
     return os.str();
-  } else if constexpr (std::is_same_v<T, bool>) {
-    return v ? "true" : "false";
-  } else if constexpr (std::is_same_v<T, char>) {
-    return std::string(1, v);
   } else if constexpr (std::is_arithmetic_v<T>) {
     return std::to_string(v);
   } else if constexpr (std::is_convertible_v<T, std::string>) {
-    return std::string(v);
+    return quotedString(std::string(v));
   } else {
     return "<non-printable>";
   }
@@ -3772,18 +3872,59 @@ struct IsTupleRow<std::tuple<Ts...>> : std::true_type {};
 template <typename A, typename B>
 struct IsTupleRow<std::pair<A, B>> : std::true_type {};
 
+/// The arguments of one call, `(1, "a")`, printed with toStringSafe.
+template <typename... Ts>
+std::string printArguments(const std::tuple<Ts...> &arguments) {
+  std::string out = "(";
+  std::apply(
+      [&out](const auto &...items) {
+        bool first = true;
+        ((out += (first ? "" : ", ") + toStringSafe(items), first = false),
+         ...);
+      },
+      arguments);
+  return out + ")";
+}
+
+/// `[2 call(s): (1, "a"), (2, "b")]`: the calls a mock recorded, the first
+/// 10 of them in full.
+template <typename Call>
+std::string describeCallList(const std::vector<Call> &calls) {
+  constexpr std::size_t Listed = 10;
+  std::string out = "[" + std::to_string(calls.size()) + " call(s)";
+  for (std::size_t i = 0; i < calls.size() && i < Listed; ++i)
+    out += (i == 0 ? ": " : ", ") + printArguments(calls[i]);
+  if (calls.size() > Listed)
+    out += ", " + std::string(Ellipsis) + " (" +
+           std::to_string(calls.size() - Listed) + " more)";
+  return out + "]";
+}
+
+/// A value as it appears in an `it.each` name: like in failure messages,
+/// except that a string or a char is written without quotes ("sqlite
+/// backend", not "\"sqlite\" backend").
+template <typename T> std::string namedValue(const T &value) {
+  if constexpr (!HasCestPrinter<T> && PrintedAsString<T>) {
+    return isNullCString(value) ? std::string("nullptr")
+                                : std::string(std::string_view(value));
+  } else if constexpr (!HasCestPrinter<T> && std::is_same_v<T, char>) {
+    return std::string(1, value);
+  } else {
+    return ::cest::detail::toStringSafe(value);
+  }
+}
+
 /// The elements of `row` as printed in names: `{0}`, `{1}`, ... A tuple or
 /// pair gives one element per member; any other row is element `{0}`.
 template <typename Row> std::vector<std::string> printedRow(const Row &row) {
   if constexpr (IsTupleRow<Row>::value) {
     return std::apply(
         [](const auto &...items) {
-          return std::vector<std::string>{
-              ::cest::detail::toStringSafe(items)...};
+          return std::vector<std::string>{namedValue(items)...};
         },
         row);
   } else {
-    return {::cest::detail::toStringSafe(row)};
+    return {namedValue(row)};
   }
 }
 
@@ -4441,11 +4582,11 @@ public:
     return false;
   }
 
+  /// `[2 call(s): (1, "a"), (2, "b")]`, arguments printed like values in
+  /// failure messages (see cest::Printer). The first 10 calls are listed.
   std::string describeCalls() const {
     std::lock_guard<std::mutex> g(Value->Mutex);
-    std::ostringstream os;
-    os << "[" << Value->Calls.size() << " call(s)]";
-    return os.str();
+    return detail::describeCallList(Value->Calls);
   }
 
 private:
@@ -4533,11 +4674,11 @@ public:
     return false;
   }
 
+  /// `[2 call(s): (1, "a"), (2, "b")]`, arguments printed like values in
+  /// failure messages (see cest::Printer). The first 10 calls are listed.
   std::string describeCalls() const {
     std::lock_guard<std::mutex> g(Value->Mutex);
-    std::ostringstream os;
-    os << "[" << Value->Calls.size() << " call(s)]";
-    return os.str();
+    return detail::describeCallList(Value->Calls);
   }
 
 private:
