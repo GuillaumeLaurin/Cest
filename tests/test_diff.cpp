@@ -80,7 +80,7 @@ TEST_SUITE("assertion diffs") {
       const std::string msg = messageOf(
           [] { expect(std::string("abc")).toBe(std::string("abd")); });
       expect(has(msg, "first difference")).toBe(false);
-      expect(has(msg, "expect(abc).toBe(abd)")).toBe(true);
+      expect(has(msg, "expect(\"abc\").toBe(\"abd\")")).toBe(true);
     });
 
     it("compare multi-line strings line by line", [] {
@@ -118,8 +118,8 @@ TEST_SUITE("assertion diffs") {
       const std::map<std::string, int> a{{"a", 1}, {"b", 2}};
       const std::map<std::string, int> b{{"a", 1}, {"b", 3}};
       const std::string msg = messageOf([&] { expect(a).toEqual(b); });
-      expect(has(msg, "key b")).toBe(true);
-      expect(has(msg, "got {b: 2}, expected {b: 3}")).toBe(true);
+      expect(has(msg, "key \"b\"")).toBe(true);
+      expect(has(msg, "got {\"b\": 2}, expected {\"b\": 3}")).toBe(true);
     });
 
     it("keep equality semantics", [] {
@@ -132,7 +132,8 @@ TEST_SUITE("assertion diffs") {
     it("cuts very long strings with an N more marker", [] {
       const std::string big(1000, 'a');
       const std::string msg = messageOf([&] { expect(big).toBe("b"); });
-      expect(has(msg, "\xE2\x80\xA6 (500 more)")).toBe(true);
+      // 1000 characters, plus the two quotes, cut after 500.
+      expect(has(msg, "\xE2\x80\xA6 (502 more)")).toBe(true);
       expect(msg.size() < std::size_t(1200)).toBe(true);
     });
 

@@ -14,6 +14,7 @@ add_executable(cest_tests
     test_location.cpp
     test_each.cpp
     test_discovery.cpp
+    test_printers.cpp
 )
 target_link_libraries(cest_tests PRIVATE Cest::Cest)
 
