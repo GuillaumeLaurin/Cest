@@ -12,6 +12,7 @@ add_executable(cest_tests
     test_reporters.cpp
     test_ordering.cpp
     test_location.cpp
+    test_discovery.cpp
 )
 target_link_libraries(cest_tests PRIVATE Cest::Cest)
 
@@ -47,13 +48,18 @@ if(NOT APPLE)
            CONFIGURATIONS Debug)
 endif()
 
-add_test(NAME cest_tests        COMMAND cest_tests --no-cache)
+# One CTest test per `it` (see cest_discover_tests), so `ctest -N` lists them
+# and `ctest -R` runs one.
+cest_discover_tests(cest_tests TEST_PREFIX "unit: ")
+# And once as a whole, for what only shows when every test runs in one process
+# (registration order, hooks around a whole suite).
+add_test(NAME cest_tests COMMAND cest_tests --no-cache)
 add_test(NAME cest_focus_tests  COMMAND cest_focus_tests --no-cache)
-add_test(NAME cest_mock_tests   COMMAND cest_mock_tests --no-cache)
+cest_discover_tests(cest_mock_tests TEST_PREFIX "mock: ")
 
 add_executable(cest_spy_tests test_spy.cpp)
 target_link_libraries(cest_spy_tests PRIVATE Cest::Cest)
-add_test(NAME cest_spy_tests COMMAND cest_spy_tests --no-cache)
+cest_discover_tests(cest_spy_tests TEST_PREFIX "spy: ")
 
 # Reusing a TEST_SUITE name in one file is reported on stderr.
 add_executable(cest_duplicate_suite_tests test_duplicate_suite.cpp)
@@ -94,6 +100,17 @@ cest_add_cli_test(filter_before_focus 0 "2 passed"                         --fil
 cest_add_cli_test(focus_without_filter 0 "Focus mode activated"            "")
 cest_add_cli_test(summary_only        0 "PASS 2 FAIL 0 SKIP 1 DURATION [0-9.]+s" "--summary-only;--filter=pass")
 cest_add_cli_test(summary_only_fail   1 "PASS 0 FAIL 1 SKIP 0 DURATION"    "--summary-only;--filter=fail")
+
+# Test discovery: --list-tests and --exact (see cest_discover_tests).
+cest_add_cli_test(list_tests          0 "^pass[.]first\r?\npass[.]second\r?\npass[.]skipped\r?\n$" "--list-tests;--filter=pass")
+cest_add_cli_test(list_tests_focus    0 "^focus[.]focused\r?\n$"           --list-tests)
+cest_add_cli_test(list_tests_json     0 "\"path\": \"pass[.]skipped\", \"file\": \"[^\"]*test_runner_cli[.]cpp\", \"skipped\": true, \"focused\": false" "--list-tests=json;--filter=pass.skipped")
+cest_add_cli_test(list_tests_json_focus 0 "\"path\": \"focus[.]focused\",.*\"focused\": true" --list-tests=json)
+cest_add_cli_test(list_tests_no_match 2 "^$"                               "--list-tests;--filter=does-not-exist")
+cest_add_cli_test(list_tests_bad      2 "'--list-tests' expects 'text' or 'json'" --list-tests=xml)
+cest_add_cli_test(exact_special_chars 0 "Tests: +1 passed, 1 total"        "--exact=special.odd name (1) [x].y")
+cest_add_cli_test(exact_not_substring 2 "Filtered: +[0-9]+ tests excluded" --exact=pass)
+cest_add_cli_test(exact_with_filter   2 "'--exact' and '--filter' cannot be used together" "--exact=pass.first;--filter=pass")
 
 # `it` and hooks written directly in a TEST_SUITE, outside any `describe`:
 # the failing test is listed under its file, which is marked FAIL, and the

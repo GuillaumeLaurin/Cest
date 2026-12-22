@@ -239,6 +239,11 @@ if(STRICT_MODE)
   )
 endif()
 
+# cest_discover_tests(): one CTest test per Cest test. Functions are global,
+# so a project that adds Cest with add_subdirectory() or FetchContent can call
+# it too; find_package(Cest) includes it from the package config.
+include(CestDiscoverTests)
+
 if(CEST_ENABLE_COVERAGE)
   include(CestCoverage)
   cest_enable_coverage_flags()
