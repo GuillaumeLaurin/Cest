@@ -130,6 +130,9 @@ jobs:
           check_name: JUnit test report
           detailed_summary: true
           fail_on_failure: false
+          # A missing or empty report (e.g. the build failed) must not show up
+          # as a green "JUnit test report" check.
+          require_tests: true
 
   # ---------------------------------------------------------------------------
   # Strict warnings — GCC/Linux only.
