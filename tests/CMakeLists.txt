@@ -11,6 +11,7 @@ add_executable(cest_tests
     test_diff.cpp
     test_reporters.cpp
     test_ordering.cpp
+    test_location.cpp
 )
 target_link_libraries(cest_tests PRIVATE Cest::Cest)
 
@@ -114,6 +115,15 @@ add_executable(cest_windows_header_tests
 target_link_libraries(cest_windows_header_tests PRIVATE Cest::Cest)
 add_test(NAME cest_windows_header_tests
          COMMAND cest_windows_header_tests --no-cache)
+
+# A failed assertion is printed with `at <file>:<line>` under its message,
+# in a test body and in a hook. `[^a]+` spans the line break and indent.
+add_executable(cest_location_fixture test_location_fixture.cpp)
+target_link_libraries(cest_location_fixture PRIVATE Cest::Cest)
+cest_add_exit_code_test(location_in_test_body cest_location_fixture 1
+  "toBe[(]2[)][^a]+at [^ ]*test_location_fixture[.]cpp:9")
+cest_add_exit_code_test(location_in_hook cest_location_fixture 1
+  "beforeEach threw: expect[(]1[)][.]toBe[(]3[)][^a]+at [^ ]*test_location_fixture[.]cpp:13")
 
 # Ordering: --seed / --no-random and the failure cache. The scenarios live in
 # CheckOrdering.cmake; each one runs in its own scratch directory.
