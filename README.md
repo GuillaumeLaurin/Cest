@@ -1010,6 +1010,8 @@ Every binary that defines `CEST_MAIN` accepts these options:
 | `--failed-first-only` | Run only the tests that failed last time. |
 | `--cache-path <dir>` | Directory of the failure cache. Defaults to `.cest-cache`. |
 | `--no-cache` | Neither read nor write the failure cache. |
+| `--shard=<index>/<total>` | Run only the tests of one shard (see "Sharding"). |
+| `--isolate` | Run every test in its own process, so a crash fails that test only (see "Crashes and `--isolate`"). |
 | `-h`, `--help` | Print the usage. |
 
 ```bash
@@ -1145,6 +1147,34 @@ steps:
 - A shard with no tests exits with `0` and says so on standard error. A filter that matches nothing still exits with `2`.
 - The flag wins over the environment variables. `index` starts at `1`, and invalid values exit with `2`. The two variables must be set together.
 
+### Crashes and `--isolate`
+
+A segmentation fault or an `abort()` used to end the run with no summary and no test name. Cest now catches them:
+- on Linux and macOS, `SIGSEGV`, `SIGABRT`, `SIGFPE`, `SIGILL` and `SIGBUS`, on an alternate stack so a stack overflow is caught too;
+- on Windows, unhandled structured exceptions and `abort()`.
+
+When a crash happens, Cest:
+
+- prints the test (or hook) that was running: `cest: test "parser.reads a file" crashed: SIGSEGV (segmentation fault)`;
+- reports that test as failed (`crashed: ...`). The JUnit reporter writes it as `<error type="Crash">` and still writes its file;
+- records the crash in the failure cache, so `--failed-first` runs that test first next time;
+- exits with code `4`.
+
+The tests after the crash do not run. To keep going, use `--isolate`:
+
+```bash
+./cest_tests --isolate
+```
+
+`--isolate` runs every test in its own child process. The parent runs the binary again with `--exact=<path>`, so it works the same on every platform. A crash then fails that test only (`crashed: SIGSEGV`, or `access violation (0xC0000005)` on Windows), and the run goes on. The exit code is `1` if any test failed or crashed.
+
+- **Hooks:** `beforeAll` and `afterAll` run in each child, around its one test, and not in the parent.
+- **Output:** what a failing or crashing test printed is shown under its failure. The output of passing tests is not shown.
+- **Order:** filtering, sharding, focus, ordering and the failure cache work as usual. They are applied in the parent.
+- **Cost:** one process per test, so `--isolate` is slower. Use it when a suite has a test that crashes, or to find one.
+
+If you write your own `main` and call `Runner::run(argc, argv)`, `--isolate` works as long as the binary accepts the same arguments when it is run again.
+
 ### CTest and IDE integration
 
 `cest_discover_tests()` registers one CTest test per `it`, like CMake's `gtest_discover_tests()`. `ctest -R` can then run a single test, CTest's `-j` runs them in parallel, and IDE test explorers built on CTest list each test (VS Code with CMake Tools or C++ TestMate, CLion, Visual Studio).
@@ -1186,6 +1216,7 @@ Every test then runs in its own process, so a test must not depend on another on
 | `1` | At least one test failed. This includes a `beforeEach` / `afterEach` that threw, because it fails the test it belongs to. |
 | `2` | The command line is invalid, **or** `--filter` / `--exact` matched no test (also with `--list-tests`). Tell them apart with the message on standard error / the `Filtered:` line. An empty shard is not an error: it exits with `0`. |
 | `3` | A `beforeAll` / `afterAll` threw and no test failed. |
+| `4` | A test or hook crashed (segmentation fault, `abort()`, unhandled Windows exception), without `--isolate`. See "Crashes and `--isolate`". |
 
 If a test failed *and* a hook threw, the code is `1`. A throwing hook does not abort the run: the remaining tests still execute and the error is reported next to them.
 

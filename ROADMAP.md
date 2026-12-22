@@ -37,14 +37,16 @@ A pragmatic plan for turning Cest from a working Jest-style test library into so
 >
 > Running each test in its own process exposed four self-tests whose `afterAll` expected every test of their suite to have run. They now compare against the number of tests that actually ran.
 
-### 1.6 🔴 Crash reporting and process isolation
+### 1.6 ✅ Crash reporting and process isolation
 
-A segfault or `abort()` in one test ends the run with no summary and no test name.
+> **Done** (#61). A crash is now reported instead of ending the run silently: signal handlers on POSIX (`SIGSEGV`, `SIGABRT`, `SIGFPE`, `SIGILL`, `SIGBUS`, on an alternate stack), and an unhandled-exception filter and an `abort()` handler on Windows.
+>
+> - **Report:** Cest prints the running test or hook, reports it as failed, closes the open suites so the reporters finish (JUnit writes the crashed test as `<error type="Crash">`), records it in the failure cache, and exits with the new code `4`. The reporters get a new `onTestCrash` event, which by default calls `onTestFail`.
+> - **`--isolate`:** runs each test in a child process, re-executing the binary with `--exact=<path>`. A crash fails that test only, and the child's output is shown under the failure. `beforeAll` / `afterAll` run in each child.
+>
+> See the README section "Crashes and `--isolate`".
 
-- By default, signal handlers (and `SetUnhandledExceptionFilter` on Windows) print the running test, let the reporters write what they have, and exit with a new code `4`.
-- `--isolate` runs each test in a child process (re-executing the binary with `--exact`), so a crash fails that test only.
-
-This is the base of 1.7, 1.9 and 2.5. Tracked in #61.
+This is the base of 1.7, 1.9 and 2.5.
 
 ### 1.7 🟡 Per-test timeouts
 

@@ -19,6 +19,7 @@ add_executable(cest_tests
     test_printers.cpp
     test_matcher_args.cpp
     test_sharding.cpp
+    test_isolation.cpp
 )
 target_link_libraries(cest_tests PRIVATE Cest::Cest)
 
@@ -192,6 +193,33 @@ if(CEST_WITH_TABULATE)
 endif()
 add_test(NAME cest_single_header_tests
          COMMAND cest_single_header_tests --no-cache)
+
+# Crashes: without --isolate, the crashed test is named and the run exits
+# with 4; with --isolate, the crash fails that test only. Sanitizers handle
+# fatal signals themselves (and ThreadSanitizer reports the unsafe calls a
+# crash report makes), so these scenarios are left out of sanitizer builds.
+add_executable(cest_crash_fixture test_crash_fixture.cpp)
+target_link_libraries(cest_crash_fixture PRIVATE Cest::Cest)
+if(NOT CMAKE_CXX_FLAGS MATCHES "-fsanitize")
+  cest_add_exit_code_test(crash_segfault cest_crash_fixture 4
+    "test \"crash[.]dereferences null\" crashed: (SIGSEGV|access violation)" --filter=crash.dereferences)
+  cest_add_exit_code_test(crash_abort cest_crash_fixture 4
+    "test \"crash[.]aborts\" crashed: SIGABRT" --filter=crash.aborts)
+  cest_add_exit_code_test(crash_in_hook cest_crash_fixture 4
+    "beforeAll of \"hooks\" crashed: SIGABRT" --filter=hooks)
+  cest_add_exit_code_test(crash_summary cest_crash_fixture 4
+    "Tests: +1 failed, 1 passed, 2 total" --no-random "--filter=ok.passes|crash.aborts" -e)
+  cest_add_exit_code_test(crash_isolate cest_crash_fixture 1
+    "some output of the test.*crashed: (SIGSEGV|access violation).*crashed: SIGABRT.*Tests: +4 failed, 1 passed, 5 total"
+    --isolate --no-random)
+  cest_add_exit_code_test(crash_isolate_hook cest_crash_fixture 1
+    "never runs.*crashed: SIGABRT [(]abort[)] in beforeAll" --isolate --no-random --filter=hooks)
+  add_test(NAME crash_junit
+           COMMAND ${CMAKE_COMMAND}
+                   -DEXE=$<TARGET_FILE:cest_crash_fixture>
+                   -DWORKDIR=${CMAKE_CURRENT_BINARY_DIR}/crash_scratch
+                   -P ${CMAKE_CURRENT_SOURCE_DIR}/CheckCrashJUnit.cmake)
+endif()
 
 # Sharding: disjoint shards that together run every test, --shard and the
 # environment variables, empty shards.

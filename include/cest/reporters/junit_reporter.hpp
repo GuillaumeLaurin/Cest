@@ -131,6 +131,16 @@ public:
     c.Message = err;
   }
 
+  /// A crash is an `<error>`, not a `<failure>`: the test did not get to
+  /// check anything.
+  void onTestCrash(const utils::TestCase &test, const std::string &crash,
+                   std::chrono::nanoseconds duration) override {
+    Case &c = addCase(fullName(test.Name), duration);
+    c.Kind = CaseKind::Error;
+    c.ErrorType = "Crash";
+    c.Message = "crashed: " + crash;
+  }
+
   void onTestSkip(const utils::TestCase &test) override {
     Case &c = addCase(fullName(test.Name), std::chrono::nanoseconds{0});
     c.Kind = CaseKind::Skipped;
@@ -176,6 +186,7 @@ private:
     std::chrono::nanoseconds Duration{0};
     CaseKind Kind = CaseKind::Pass;
     std::string Message;
+    std::string ErrorType = "HookError"; ///< `type` of an `<error>`.
   };
 
   struct FileRecord {
@@ -326,7 +337,7 @@ private:
           break;
         case CaseKind::Error:
           os << ">\n      <error message=\"" << escape(firstLine(k.Message))
-             << "\" type=\"HookError\">" << escape(k.Message)
+             << "\" type=\"" << k.ErrorType << "\">" << escape(k.Message)
              << "</error>\n    </testcase>\n";
           break;
         }

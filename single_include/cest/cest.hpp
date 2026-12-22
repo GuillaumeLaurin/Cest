@@ -484,6 +484,20 @@ public:
   virtual void onTestSkip(const utils::TestCase &test) = 0;
 
   /**
+   * @brief Called when a test crashed (a signal or an unhandled Windows
+   *        exception), in the crashing process or, with --isolate, in the
+   *        parent. The default reports it as a failure, "crashed: <crash>".
+   * @param crash  "SIGSEGV (segmentation fault)", "access violation
+   *               (0xC0000005)", ..., possibly followed by the output of the
+   *               isolated child.
+   */
+  virtual void onTestCrash(const utils::TestCase &test,
+                           const std::string &crash,
+                           std::chrono::nanoseconds duration) {
+    onTestFail(test, "crashed: " + crash, duration);
+  }
+
+  /**
    * @brief Called whenever a beforeAll/afterAll/beforeEach/afterEach hook
    *        throws.
    * @param suite     The suite the hook belongs to.
@@ -1151,6 +1165,16 @@ public:
     c.Message = err;
   }
 
+  /// A crash is an `<error>`, not a `<failure>`: the test did not get to
+  /// check anything.
+  void onTestCrash(const utils::TestCase &test, const std::string &crash,
+                   std::chrono::nanoseconds duration) override {
+    Case &c = addCase(fullName(test.Name), duration);
+    c.Kind = CaseKind::Error;
+    c.ErrorType = "Crash";
+    c.Message = "crashed: " + crash;
+  }
+
   void onTestSkip(const utils::TestCase &test) override {
     Case &c = addCase(fullName(test.Name), std::chrono::nanoseconds{0});
     c.Kind = CaseKind::Skipped;
@@ -1196,6 +1220,7 @@ private:
     std::chrono::nanoseconds Duration{0};
     CaseKind Kind = CaseKind::Pass;
     std::string Message;
+    std::string ErrorType = "HookError"; ///< `type` of an `<error>`.
   };
 
   struct FileRecord {
@@ -1346,7 +1371,7 @@ private:
           break;
         case CaseKind::Error:
           os << ">\n      <error message=\"" << escape(firstLine(k.Message))
-             << "\" type=\"HookError\">" << escape(k.Message)
+             << "\" type=\"" << k.ErrorType << "\">" << escape(k.Message)
              << "</error>\n    </testcase>\n";
           break;
         }
@@ -1805,6 +1830,10 @@ struct Options {
   bool FailedFirst = false;     ///< `--failed-first` / `-ff`.
   bool FailedFirstOnly = false; ///< `--failed-first-only`.
   bool NoCache = false;         ///< `--no-cache`.
+  bool Isolate = false;         ///< `--isolate`: one process per test.
+  /// `--cest-isolated-child`: this process runs one test for an
+  /// `--isolate` parent and reports to it on stdout. Internal.
+  bool IsolatedChild = false;
   std::string CachePath = ".cest-cache"; ///< `--cache-path <dir>`.
   bool Help = false;
   std::string Error; ///< Non-empty when the command line is invalid.
@@ -1849,10 +1878,13 @@ inline const char *usage() {
          "(default: .cest-cache)\n"
          "  --no-cache                  Neither read nor write the failure "
          "cache\n"
+         "  --isolate                   Run every test in its own process, "
+         "so a\n"
+         "                              crash fails that test only\n"
          "  -h, --help                  Show this help\n"
          "\n"
          "Exit codes: 0 all passed, 1 a test failed, 2 bad command line or\n"
-         "no test matched --filter, 3 a hook threw.\n";
+         "no test matched --filter, 3 a hook threw, 4 a test crashed.\n";
 }
 
 namespace detail {
@@ -2047,6 +2079,16 @@ inline Options parse(int argc, const char *const *argv) {
       continue;
     }
 
+    if (arg == "--isolate") {
+      opts.Isolate = true;
+      continue;
+    }
+
+    if (arg == "--cest-isolated-child") {
+      opts.IsolatedChild = true;
+      continue;
+    }
+
     if (arg.rfind("--", 0) != 0) {
       opts.Error = "unexpected argument '" + arg + "'";
       return opts;
@@ -2205,6 +2247,521 @@ inline Options parse(int argc, const char *const *argv) {
 
 #endif // CEST_CLI_HPP
 // ---- end include/cest/cli.hpp ----
+
+// ---- begin include/cest/utils/crash_handler.hpp ----
+#ifndef CEST_UTILS_CRASH_HANDLER_HPP
+#define CEST_UTILS_CRASH_HANDLER_HPP
+// -*- C++ -*- Header-only
+
+/**
+ * @file include/cest/utils/crash_handler.hpp
+ * Report a crash (segmentation fault, abort, ...) instead of dying
+ * silently. While a CrashHandler is installed, a fatal signal on POSIX, or
+ * an unhandled structured exception or abort() on Windows, calls the
+ * function given to it once, with the name of the crash, then ends the
+ * process with ExitCode.
+ *
+ * The callback runs in a signal handler, after the program state was
+ * corrupted: it should only print and flush what it has. That is not
+ * async-signal-safe; it is a best effort, like other test frameworks do.
+ */
+
+#include <csignal>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+
+// ---- begin include/cest/utils/process.hpp ----
+#ifndef CEST_UTILS_PROCESS_HPP
+#define CEST_UTILS_PROCESS_HPP
+// -*- C++ -*- Header-only
+
+/**
+ * @file include/cest/utils/process.hpp
+ * Run a program, capture its output and tell how it ended. Used by
+ * `--isolate` to run each test in a child process.
+ */
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#if defined(_WIN32)
+#else
+#include <cerrno>
+#include <csignal>
+#include <cstring>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#endif
+#endif
+
+namespace cest {
+namespace utils {
+
+/// How a child process ended.
+struct ProcessResult {
+  bool Started = false; ///< False when the program could not be run.
+  int ExitCode = 0;     ///< Exit code, when it exited normally.
+  bool Crashed = false; ///< Killed by a signal, or a Windows exception.
+  std::string Crash;    ///< "SIGSEGV", "access violation (0xC0000005)", ...
+  std::string Output;   ///< Standard output and standard error, merged.
+};
+
+/// The name of a POSIX signal, "SIGSEGV", or "signal N".
+inline std::string signalName(int signal) {
+#if defined(_WIN32)
+  switch (signal) {
+  case 2:
+    return "SIGINT";
+  case 4:
+    return "SIGILL";
+  case 8:
+    return "SIGFPE";
+  case 11:
+    return "SIGSEGV";
+  case 15:
+    return "SIGTERM";
+  case 22:
+    return "SIGABRT";
+  default:
+    break;
+  }
+#else
+  switch (signal) {
+  case SIGSEGV:
+    return "SIGSEGV";
+  case SIGABRT:
+    return "SIGABRT";
+  case SIGFPE:
+    return "SIGFPE";
+  case SIGILL:
+    return "SIGILL";
+  case SIGBUS:
+    return "SIGBUS";
+  case SIGKILL:
+    return "SIGKILL";
+  case SIGTERM:
+    return "SIGTERM";
+  case SIGINT:
+    return "SIGINT";
+  default:
+    break;
+  }
+#endif
+  return "signal " + std::to_string(signal);
+}
+
+#if defined(_WIN32)
+
+/// A readable name for a Windows exception code.
+inline std::string exceptionName(std::uint32_t code) {
+  const char *name = nullptr;
+  switch (code) {
+  case 0xC0000005u:
+    name = "access violation";
+    break;
+  case 0xC00000FDu:
+    name = "stack overflow";
+    break;
+  case 0xC0000094u:
+    name = "integer division by zero";
+    break;
+  case 0xC000001Du:
+    name = "illegal instruction";
+    break;
+  case 0xC0000409u:
+    name = "stack buffer overrun / fast fail";
+    break;
+  case 0xC0000374u:
+    name = "heap corruption";
+    break;
+  case 0x80000003u:
+    name = "breakpoint";
+    break;
+  default:
+    break;
+  }
+  char hex[16];
+  static const char digits[] = "0123456789ABCDEF";
+  hex[0] = '0';
+  hex[1] = 'x';
+  for (int i = 0; i < 8; ++i)
+    hex[2 + i] = digits[(code >> (28 - 4 * i)) & 0xF];
+  hex[10] = '\0';
+  return name ? std::string(name) + " (" + hex + ")" : std::string(hex);
+}
+
+/// An exit code that is really an NTSTATUS error (0xC.......) means the
+/// process died of an exception.
+inline bool isExceptionCode(std::uint32_t code) {
+  return (code & 0xF0000000u) == 0xC0000000u || code == 0x80000003u;
+}
+
+inline std::wstring widen(const std::string &text) {
+  if (text.empty())
+    return std::wstring();
+  const int size = ::MultiByteToWideChar(
+      CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
+  std::wstring out(static_cast<std::size_t>(size), L'\0');
+  ::MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()),
+                        out.data(), size);
+  return out;
+}
+
+inline std::string narrow(const std::wstring &text) {
+  if (text.empty())
+    return std::string();
+  const int size = ::WideCharToMultiByte(CP_UTF8, 0, text.data(),
+                                         static_cast<int>(text.size()), nullptr,
+                                         0, nullptr, nullptr);
+  std::string out(static_cast<std::size_t>(size), '\0');
+  ::WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()),
+                        out.data(), size, nullptr, nullptr);
+  return out;
+}
+
+/// Quote one argument so that the C runtime's argv splitting gives it back
+/// unchanged (the inverse of cli::detail::splitCommandLine).
+inline std::wstring quoteArgument(const std::wstring &arg) {
+  if (!arg.empty() && arg.find_first_of(L" \t\n\v\"") == std::wstring::npos)
+    return arg;
+  std::wstring out = L"\"";
+  std::size_t backslashes = 0;
+  for (const wchar_t c : arg) {
+    if (c == L'\\') {
+      ++backslashes;
+      continue;
+    }
+    if (c == L'"') {
+      // Double the backslashes before a quote, then escape the quote.
+      out.append(backslashes * 2 + 1, L'\\');
+      out += L'"';
+    } else {
+      out.append(backslashes, L'\\');
+      out += c;
+    }
+    backslashes = 0;
+  }
+  // Double the trailing backslashes: they precede the closing quote.
+  out.append(backslashes * 2, L'\\');
+  out += L'"';
+  return out;
+}
+
+#endif // _WIN32
+
+/// The path of the running executable, or an empty string.
+inline std::string currentExecutable() {
+#if defined(_WIN32)
+  std::wstring path(MAX_PATH, L'\0');
+  for (;;) {
+    const DWORD n = ::GetModuleFileNameW(nullptr, path.data(),
+                                         static_cast<DWORD>(path.size()));
+    if (n == 0)
+      return std::string();
+    if (n < path.size()) {
+      path.resize(n);
+      return narrow(path);
+    }
+    path.resize(path.size() * 2);
+  }
+#elif defined(__APPLE__)
+  std::uint32_t size = 0;
+  ::_NSGetExecutablePath(nullptr, &size);
+  std::string path(size, '\0');
+  if (::_NSGetExecutablePath(path.data(), &size) != 0)
+    return std::string();
+  path.resize(std::strlen(path.c_str()));
+  return path;
+#else
+  std::string path(4096, '\0');
+  const ssize_t n = ::readlink("/proc/self/exe", path.data(), path.size());
+  if (n <= 0)
+    return std::string();
+  path.resize(static_cast<std::size_t>(n));
+  return path;
+#endif
+}
+
+/// Run `program` with `args` (argv[1...]), wait for it, and return how it
+/// ended with its merged output. The child inherits the environment and
+/// the working directory.
+inline ProcessResult runProcess(const std::string &program,
+                                const std::vector<std::string> &args) {
+  ProcessResult result;
+#if defined(_WIN32)
+  SECURITY_ATTRIBUTES security{};
+  security.nLength = sizeof(security);
+  security.bInheritHandle = TRUE;
+  HANDLE readEnd = nullptr;
+  HANDLE writeEnd = nullptr;
+  if (!::CreatePipe(&readEnd, &writeEnd, &security, 0))
+    return result;
+  ::SetHandleInformation(readEnd, HANDLE_FLAG_INHERIT, 0);
+
+  std::wstring commandLine = quoteArgument(widen(program));
+  for (const auto &arg : args)
+    commandLine += L" " + quoteArgument(widen(arg));
+
+  STARTUPINFOW startup{};
+  startup.cb = sizeof(startup);
+  startup.dwFlags = STARTF_USESTDHANDLES;
+  startup.hStdInput = ::GetStdHandle(STD_INPUT_HANDLE);
+  startup.hStdOutput = writeEnd;
+  startup.hStdError = writeEnd;
+  PROCESS_INFORMATION process{};
+  const std::wstring application = widen(program);
+  const BOOL started =
+      ::CreateProcessW(application.c_str(), commandLine.data(), nullptr,
+                       nullptr, TRUE, 0, nullptr, nullptr, &startup, &process);
+  ::CloseHandle(writeEnd);
+  if (!started) {
+    ::CloseHandle(readEnd);
+    return result;
+  }
+  result.Started = true;
+
+  char buffer[4096];
+  DWORD read = 0;
+  while (::ReadFile(readEnd, buffer, sizeof(buffer), &read, nullptr) &&
+         read > 0)
+    result.Output.append(buffer, read);
+  ::CloseHandle(readEnd);
+
+  ::WaitForSingleObject(process.hProcess, INFINITE);
+  DWORD code = 0;
+  ::GetExitCodeProcess(process.hProcess, &code);
+  ::CloseHandle(process.hThread);
+  ::CloseHandle(process.hProcess);
+  if (isExceptionCode(code)) {
+    result.Crashed = true;
+    result.Crash = exceptionName(code);
+  } else {
+    result.ExitCode = static_cast<int>(code);
+  }
+  return result;
+#else
+  int pipeEnds[2];
+  if (::pipe(pipeEnds) != 0)
+    return result;
+
+  std::vector<char *> argv;
+  argv.push_back(const_cast<char *>(program.c_str()));
+  for (const auto &arg : args)
+    argv.push_back(const_cast<char *>(arg.c_str()));
+  argv.push_back(nullptr);
+
+  const pid_t pid = ::fork();
+  if (pid < 0) {
+    ::close(pipeEnds[0]);
+    ::close(pipeEnds[1]);
+    return result;
+  }
+  if (pid == 0) {
+    ::dup2(pipeEnds[1], 1);
+    ::dup2(pipeEnds[1], 2);
+    ::close(pipeEnds[0]);
+    ::close(pipeEnds[1]);
+    ::execv(program.c_str(), argv.data());
+    ::_exit(127);
+  }
+  ::close(pipeEnds[1]);
+  result.Started = true;
+
+  char buffer[4096];
+  for (;;) {
+    const ssize_t n = ::read(pipeEnds[0], buffer, sizeof(buffer));
+    if (n > 0) {
+      result.Output.append(buffer, static_cast<std::size_t>(n));
+      continue;
+    }
+    if (n < 0 && errno == EINTR)
+      continue;
+    break;
+  }
+  ::close(pipeEnds[0]);
+
+  int status = 0;
+  while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+  }
+  if (WIFSIGNALED(status)) {
+    result.Crashed = true;
+    result.Crash = signalName(WTERMSIG(status));
+  } else if (WIFEXITED(status)) {
+    result.ExitCode = WEXITSTATUS(status);
+  }
+  return result;
+#endif
+}
+
+} // namespace utils
+} // namespace cest
+
+#endif // CEST_UTILS_PROCESS_HPP
+// ---- end include/cest/utils/process.hpp ----
+
+#if defined(_WIN32)
+#else
+#include <unistd.h>
+#endif
+
+namespace cest {
+namespace utils {
+
+class CrashHandler {
+public:
+  using Callback = void (*)(const std::string &crash, void *context);
+
+  /// Exit code of a process that crashed under a CrashHandler.
+  static constexpr int ExitCode = 4;
+
+  CrashHandler(Callback callback, void *context) {
+    state().Function = callback;
+    state().Context = context;
+    state().Reported = false;
+    install();
+  }
+
+  ~CrashHandler() {
+    uninstall();
+    state().Function = nullptr;
+    state().Context = nullptr;
+  }
+
+  CrashHandler(const CrashHandler &) = delete;
+  CrashHandler &operator=(const CrashHandler &) = delete;
+
+private:
+  struct State {
+    Callback Function = nullptr;
+    void *Context = nullptr;
+    volatile std::sig_atomic_t Reported = false;
+#if defined(_WIN32)
+    LPTOP_LEVEL_EXCEPTION_FILTER PreviousFilter = nullptr;
+    void (*PreviousAbort)(int) = nullptr;
+    UINT PreviousErrorMode = 0;
+#else
+    struct sigaction Previous[5];
+    stack_t PreviousStack{};
+    bool HasStack = false;
+#endif
+  };
+
+  static State &state() {
+    static State s;
+    return s;
+  }
+
+  /// Report once, then end the process.
+  [[noreturn]] static void report(const std::string &crash) {
+    State &s = state();
+    if (!s.Reported && s.Function != nullptr) {
+      s.Reported = true;
+      s.Function(crash, s.Context);
+    }
+    std::fflush(stdout);
+    std::fflush(stderr);
+#if defined(_WIN32)
+    ::TerminateProcess(::GetCurrentProcess(), ExitCode);
+#endif
+    std::_Exit(ExitCode);
+  }
+
+#if defined(_WIN32)
+  static LONG WINAPI onException(EXCEPTION_POINTERS *info) {
+    const auto code =
+        static_cast<std::uint32_t>(info->ExceptionRecord->ExceptionCode);
+    report(exceptionName(code));
+  }
+
+  static void onAbort(int) { report("SIGABRT (abort)"); }
+
+  void install() {
+    State &s = state();
+    // No "program has stopped working" dialog, no abort() message box.
+    s.PreviousErrorMode =
+        ::SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+#if defined(_MSC_VER)
+    _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+#endif
+    s.PreviousFilter = ::SetUnhandledExceptionFilter(&onException);
+    s.PreviousAbort = std::signal(SIGABRT, &onAbort);
+  }
+
+  void uninstall() {
+    State &s = state();
+    ::SetUnhandledExceptionFilter(s.PreviousFilter);
+    std::signal(SIGABRT,
+                s.PreviousAbort == SIG_ERR ? SIG_DFL : s.PreviousAbort);
+    ::SetErrorMode(s.PreviousErrorMode);
+  }
+#else
+  static constexpr int Signals[5] = {SIGSEGV, SIGABRT, SIGFPE, SIGILL, SIGBUS};
+
+  static void onSignal(int signal) {
+    std::string name = signalName(signal);
+    switch (signal) {
+    case SIGSEGV:
+      name += " (segmentation fault)";
+      break;
+    case SIGABRT:
+      name += " (abort)";
+      break;
+    case SIGFPE:
+      name += " (arithmetic error)";
+      break;
+    case SIGILL:
+      name += " (illegal instruction)";
+      break;
+    case SIGBUS:
+      name += " (bus error)";
+      break;
+    default:
+      break;
+    }
+    report(name);
+  }
+
+  void install() {
+    State &s = state();
+    // An alternate stack, so that a stack overflow can be reported too.
+    static char altStack[64 * 1024];
+    stack_t stack{};
+    stack.ss_sp = altStack;
+    stack.ss_size = sizeof(altStack);
+    stack.ss_flags = 0;
+    s.HasStack = ::sigaltstack(&stack, &s.PreviousStack) == 0;
+
+    struct sigaction action{};
+    action.sa_handler = &onSignal;
+    sigemptyset(&action.sa_mask);
+    // SA_RESETHAND: a crash inside the report itself ends the process.
+    // glibc defines SA_RESETHAND as an unsigned constant.
+    action.sa_flags = static_cast<int>(SA_ONSTACK | SA_RESETHAND);
+    for (int i = 0; i < 5; ++i)
+      ::sigaction(Signals[i], &action, &s.Previous[i]);
+  }
+
+  void uninstall() {
+    State &s = state();
+    for (int i = 0; i < 5; ++i)
+      ::sigaction(Signals[i], &s.Previous[i], nullptr);
+    if (s.HasStack)
+      ::sigaltstack(&s.PreviousStack, nullptr);
+  }
+#endif
+};
+
+} // namespace utils
+} // namespace cest
+
+#endif // CEST_UTILS_CRASH_HANDLER_HPP
+// ---- end include/cest/utils/crash_handler.hpp ----
+
 
 #include <algorithm>
 #include <chrono>
@@ -3102,6 +3659,142 @@ expect(Void value,
   return expectation;
 }
 
+namespace detail {
+
+/// Start of a result line an --isolate child writes on stdout.
+inline constexpr std::string_view ChildMarker = "@@cest-child@@ ";
+
+/// `\`, newlines and carriage returns escaped, so a message fits on one
+/// marker line.
+inline std::string escapeChildText(const std::string &text) {
+  std::string out;
+  for (const char c : text) {
+    if (c == '\\')
+      out += "\\\\";
+    else if (c == '\n')
+      out += "\\n";
+    else if (c == '\r')
+      out += "\\r";
+    else
+      out += c;
+  }
+  return out;
+}
+
+inline std::string unescapeChildText(const std::string &text) {
+  std::string out;
+  for (std::size_t i = 0; i < text.size(); ++i) {
+    if (text[i] != '\\' || i + 1 == text.size()) {
+      out += text[i];
+      continue;
+    }
+    const char next = text[++i];
+    out += next == 'n' ? '\n' : next == 'r' ? '\r' : next;
+  }
+  return out;
+}
+
+/// One result line: `@@cest-child@@ <status> <escaped payload>`, on a line
+/// of its own.
+inline std::string childMarker(const std::string &status,
+                               const std::string &payload = std::string()) {
+  return "\n" + std::string(ChildMarker) + status + " " +
+         escapeChildText(payload) + "\n";
+}
+
+/// What an --isolate child reported, and the rest of its output.
+struct ChildReport {
+  std::string Status;  ///< passed, failed, skipped, crashed, or empty.
+  std::string Message; ///< Failure message or crash name.
+  std::vector<std::pair<std::string, std::string>> HookErrors;
+  std::string Output; ///< Everything else the child printed.
+};
+
+inline ChildReport parseChildOutput(const std::string &output) {
+  ChildReport report;
+  std::size_t start = 0;
+  while (start <= output.size()) {
+    std::size_t end = output.find('\n', start);
+    if (end == std::string::npos)
+      end = output.size();
+    std::string line = output.substr(start, end - start);
+    if (!line.empty() && line.back() == '\r')
+      line.pop_back();
+    if (line.rfind(ChildMarker, 0) == 0) {
+      const std::string rest = line.substr(ChildMarker.size());
+      const auto space = rest.find(' ');
+      const std::string status = rest.substr(0, space);
+      const std::string payload =
+          space == std::string::npos
+              ? ""
+              : unescapeChildText(rest.substr(space + 1));
+      if (status == "hook") {
+        const auto split = payload.find(' ');
+        report.HookErrors.emplace_back(
+            payload.substr(0, split),
+            split == std::string::npos ? "" : payload.substr(split + 1));
+      } else if (report.Status.empty() || status == "crashed" ||
+                 (status == "failed" && report.Status == "passed")) {
+        // A crash or a failure wins over an earlier pass (a test name
+        // defined twice runs twice).
+        report.Status = status;
+        report.Message = payload;
+      }
+    } else if (!line.empty()) {
+      report.Output += line + "\n";
+    }
+    start = end + 1;
+  }
+  return report;
+}
+
+/// The child's own output, to append to a failure message.
+inline std::string childOutputSuffix(const std::string &output) {
+  if (output.find_first_not_of(" \t\n") == std::string::npos)
+    return std::string();
+  std::string out = "\n  output of the isolated process:";
+  std::size_t start = 0;
+  while (start < output.size()) {
+    std::size_t end = output.find('\n', start);
+    if (end == std::string::npos)
+      end = output.size();
+    out += "\n    " + output.substr(start, end - start);
+    start = end + 1;
+  }
+  return out;
+}
+
+/// The only reporter of an --isolate child: one marker line per test and
+/// per hook error, for the parent to read.
+class ChildReporter : public reporters::IReporter {
+public:
+  void onFocussed() override {}
+  void onRunStart(uint64_t, bool) override {}
+  void onSuiteStart(const utils::Suite &, int) override {}
+  void onSuiteEnd(const utils::Suite &, int) override {}
+  void onTestPass(const utils::TestCase &, std::chrono::nanoseconds) override {
+    write("passed");
+  }
+  void onTestFail(const utils::TestCase &, const std::string &err,
+                  std::chrono::nanoseconds) override {
+    write("failed", err);
+  }
+  void onTestSkip(const utils::TestCase &) override { write("skipped"); }
+  void onHookError(const utils::Suite &, const std::string &hookName,
+                   const std::string &message) override {
+    write("hook", hookName + " " + message);
+  }
+  void onRunEnd(int, int, int) override {}
+
+private:
+  static void write(const std::string &status,
+                    const std::string &payload = std::string()) {
+    std::cout << childMarker(status, payload) << std::flush;
+  }
+};
+
+} // namespace detail
+
 class Runner {
 public:
   static Runner &instance() {
@@ -3355,7 +4048,12 @@ public:
     ExitTestFailed = 1, ///< At least one test failed.
     ExitNothingRan = 2, ///< Bad command line, or the filter matched nothing.
     ExitHookThrew = 3,  ///< A hook threw and no test failed.
+    ExitCrashed = 4,    ///< A test or hook crashed (signal, exception).
   };
+
+  /// Run every test in its own child process (`--isolate`): the binary is
+  /// run again with `--exact=<path>`, so a crash fails that test only.
+  void setIsolate(bool isolate) { Isolate = isolate; }
 
   /**
    * @brief Run with command-line options (see cest/cli.hpp for the flags).
@@ -3402,6 +4100,15 @@ public:
                    opts.HasSeed ? std::optional(opts.Seed) : std::nullopt);
     if (!opts.NoCache)
       setFailureCache(opts.CachePath, opts.FailedFirst, opts.FailedFirstOnly);
+
+    Isolate = opts.Isolate;
+    IsolatedChild = opts.IsolatedChild;
+    if (IsolatedChild) {
+      // Report to the --isolate parent only; see ChildReporter.
+      clearReporters();
+      addReporter(std::make_shared<detail::ChildReporter>());
+      return run();
+    }
 
     clearReporters();
     std::vector<cli::ReporterSpec> specs = opts.Reporters;
@@ -3494,7 +4201,13 @@ public:
         r->onFocussed();
     }
 
-    runSuite(Root, 0, {}, {});
+    PreviousFailures = previousFailures;
+    if (Isolate && Executable.empty())
+      Executable = utils::currentExecutable();
+    {
+      utils::CrashHandler crashHandler(&Runner::onCrash, this);
+      runSuite(Root, 0, {}, {});
+    }
 
     if (filtering) {
       for (const auto &r : Reporters)
@@ -3564,6 +4277,19 @@ private:
 
   int Passed = 0, Failed = 0, Skipped = 0;
   int HookErrorCount = 0;
+
+  bool Isolate = false;       ///< --isolate: run each test in a child.
+  bool IsolatedChild = false; ///< This process is such a child.
+  std::string Executable;     ///< This binary, run again by --isolate.
+
+  // What is running, for the crash report.
+  const utils::TestCase *CurrentTest = nullptr;
+  std::string CurrentTestPath;
+  std::chrono::steady_clock::time_point CurrentStart;
+  const utils::Suite *CurrentHookSuite = nullptr;
+  std::string CurrentHook;
+  std::vector<std::pair<const utils::Suite *, int>> OpenSuites;
+  std::vector<std::string> PreviousFailures;
   bool HasFocus = false;
 
   Runner() {
@@ -3665,6 +4391,7 @@ private:
     if (isReportable) {
       for (const auto &r : Reporters)
         r->onSuiteStart(s, depth);
+      OpenSuites.emplace_back(&s, depth);
     }
 
     PathStack.push_back(s.Name);
@@ -3675,10 +4402,14 @@ private:
     if (s.IsTestSuiteRoot)
       childDepth = depth;
 
-    // beforeAll
+    // beforeAll. With --isolate, hooks run in each child instead.
     std::string hookErr;
-    if (!s.Skipped) {
+    if (!s.Skipped && !Isolate) {
+      CurrentHookSuite = &s;
+      CurrentHook = "beforeAll";
       runHooks(s.BeforeAll, s, "beforeAll", hookErr);
+      CurrentHookSuite = nullptr;
+      CurrentHook.clear();
     }
 
     // Build the per-test hook chains.
@@ -3706,11 +4437,19 @@ private:
         continue;
       }
 
+      if (Isolate) {
+        runIsolated(s, t, utils::joinTestPath(currentPath(), t.Name));
+        continue;
+      }
+
       bool ok = true;
       std::string errMsg;
       std::string beforeEachErr;
 
       const auto start = std::chrono::steady_clock::now();
+      CurrentTest = &t;
+      CurrentTestPath = utils::joinTestPath(currentPath(), t.Name);
+      CurrentStart = start;
 
       if (!runHooks(effectiveBefore, s, "beforeEach", beforeEachErr)) {
         ok = false;
@@ -3745,6 +4484,7 @@ private:
       const auto end = std::chrono::steady_clock::now();
       const auto duration =
           std::chrono::duration_cast<std::chrono::nanoseconds>(end - start);
+      CurrentTest = nullptr;
 
       const std::string testPath = utils::joinTestPath(currentPath(), t.Name);
       RanPaths.insert(testPath);
@@ -3778,16 +4518,132 @@ private:
     }
 
     // afterAll
-    if (!s.Skipped) {
+    if (!s.Skipped && !Isolate) {
       std::string afterAllErr;
+      CurrentHookSuite = &s;
+      CurrentHook = "afterAll";
       runHooks(s.AfterAll, s, "afterAll", afterAllErr);
+      CurrentHookSuite = nullptr;
+      CurrentHook.clear();
     }
 
     PathStack.pop_back();
 
     if (isReportable) {
+      OpenSuites.pop_back();
       for (const auto &r : Reporters)
         r->onSuiteEnd(s, depth);
+    }
+  }
+
+  /// CrashHandler callback: see reportCrash.
+  static void onCrash(const std::string &crash, void *context) {
+    static_cast<Runner *>(context)->reportCrash(crash);
+  }
+
+  /// Report a crash with what is known: the running test (or hook) fails,
+  /// the open suites are closed, and the reporters finish, so a JUnit file
+  /// is still written. The process then exits with ExitCrashed.
+  void reportCrash(const std::string &crash) {
+    if (IsolatedChild) {
+      const std::string where = CurrentTest == nullptr && !CurrentHook.empty()
+                                    ? " in " + CurrentHook
+                                    : std::string();
+      std::cout << detail::childMarker("crashed", crash + where) << std::flush;
+      return;
+    }
+
+    std::string where = "the run";
+    if (CurrentTest != nullptr)
+      where = "test \"" + CurrentTestPath + "\"";
+    else if (CurrentHookSuite != nullptr)
+      where = CurrentHook + " of \"" + currentPath() + "\"";
+    std::cerr << "\ncest: " << where << " crashed: " << crash << std::endl;
+
+    if (CurrentTest != nullptr) {
+      const auto duration =
+          std::chrono::duration_cast<std::chrono::nanoseconds>(
+              std::chrono::steady_clock::now() - CurrentStart);
+      for (const auto &r : Reporters)
+        r->onTestCrash(*CurrentTest, crash, duration);
+      ++Failed;
+      RanPaths.insert(CurrentTestPath);
+      FailedPaths.push_back(CurrentTestPath);
+    } else if (CurrentHookSuite != nullptr) {
+      for (const auto &r : Reporters)
+        r->onHookError(*CurrentHookSuite, CurrentHook, "crashed: " + crash);
+      ++HookErrorCount;
+    }
+
+    for (auto it = OpenSuites.rbegin(); it != OpenSuites.rend(); ++it) {
+      for (const auto &r : Reporters)
+        r->onSuiteEnd(*it->first, it->second);
+    }
+    for (const auto &r : Reporters)
+      r->onRunEnd(Passed, Failed, Skipped);
+
+    if (UseCache) {
+      std::string error;
+      const auto next =
+          utils::FailureCache::merge(PreviousFailures, RanPaths, FailedPaths);
+      utils::FailureCache(CacheDirectory).save(next, error);
+    }
+    std::cout.flush();
+    std::cerr.flush();
+  }
+
+  /// --isolate: run one test in a child process and report its result as
+  /// if it had run here.
+  void runIsolated(const utils::Suite &s, const utils::TestCase &t,
+                   const std::string &path) {
+    const auto start = std::chrono::steady_clock::now();
+    const utils::ProcessResult child =
+        utils::runProcess(Executable, {"--exact=" + path, "--no-random",
+                                       "--no-cache", "--cest-isolated-child"});
+    const auto duration = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now() - start);
+    const detail::ChildReport report = detail::parseChildOutput(child.Output);
+
+    RanPaths.insert(path);
+    const auto fail = [&](const std::string &message, bool crashed) {
+      FailedPaths.push_back(path);
+      for (const auto &r : Reporters) {
+        if (crashed)
+          r->onTestCrash(t, message, duration);
+        else
+          r->onTestFail(t, message, duration);
+      }
+      ++Failed;
+    };
+
+    for (const auto &[hook, message] : report.HookErrors) {
+      for (const auto &r : Reporters)
+        r->onHookError(s, hook, message);
+      ++HookErrorCount;
+    }
+
+    const std::string output = detail::childOutputSuffix(report.Output);
+    if (!child.Started) {
+      fail("--isolate could not run '" + Executable + "'", false);
+    } else if (report.Status == "crashed") {
+      fail(report.Message + output, true);
+    } else if (child.Crashed) {
+      fail(child.Crash + output, true);
+    } else if (report.Status == "failed") {
+      fail(report.Message + output, false);
+    } else if (report.Status == "passed") {
+      for (const auto &r : Reporters)
+        r->onTestPass(t, duration);
+      ++Passed;
+    } else if (report.Status == "skipped") {
+      RanPaths.erase(path);
+      for (const auto &r : Reporters)
+        r->onTestSkip(t);
+      ++Skipped;
+    } else {
+      fail("the isolated test reported no result (exit code " +
+               std::to_string(child.ExitCode) + ")" + output,
+           false);
     }
   }
 

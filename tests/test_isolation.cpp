@@ -1,0 +1,118 @@
+// The pieces behind crash reporting and --isolate: the result lines an
+// isolated child writes, Windows argument quoting, and the new options. The
+// end-to-end checks are the crash_* CTest tests.
+#include "cest/core.hpp"
+
+#include <algorithm>
+#include <initializer_list>
+#include <string>
+#include <vector>
+
+namespace {
+
+cest::cli::Options parseArgs(std::initializer_list<const char *> args) {
+  std::vector<const char *> argv(args.size() + 1);
+  argv[0] = "cest";
+  std::copy(args.begin(), args.end(), argv.begin() + 1);
+  return cest::cli::parse(static_cast<int>(argv.size()), argv.data());
+}
+
+} // namespace
+
+TEST_SUITE("isolation") {
+  cest::describe("options", []() {
+    cest::it("reads --isolate", []() {
+      cest::expect(parseArgs({"--isolate"}).Isolate).toBe(true);
+      cest::expect(parseArgs({}).Isolate).toBe(false);
+    });
+
+    cest::it("documents exit code 4", []() {
+      cest::expect(std::string(cest::cli::usage()).find("4 a test crashed") !=
+                   std::string::npos)
+          .toBe(true);
+      cest::expect(int(cest::Runner::ExitCrashed)).toBe(4);
+    });
+  });
+
+  cest::describe("child result lines", []() {
+    cest::it("round-trip messages with newlines and backslashes", []() {
+      const std::string message = "expect(1).toBe(2)\n  at a\\b.cpp:3\r";
+      const auto report = cest::detail::parseChildOutput(
+          cest::detail::childMarker("failed", message));
+      cest::expect(report.Status).toBe(std::string("failed"));
+      cest::expect(report.Message).toBe(message);
+      cest::expect(report.Output).toBe(std::string());
+    });
+
+    cest::it("keep the other output apart", []() {
+      const auto report = cest::detail::parseChildOutput(
+          "hello\r\n" + cest::detail::childMarker("passed") + "bye\n");
+      cest::expect(report.Status).toBe(std::string("passed"));
+      cest::expect(report.Output).toBe(std::string("hello\nbye\n"));
+    });
+
+    cest::it("collect hook errors", []() {
+      const auto report = cest::detail::parseChildOutput(
+          cest::detail::childMarker("hook", "afterAll boom") +
+          cest::detail::childMarker("passed"));
+      cest::expect(report.HookErrors.size()).toBe(std::size_t(1));
+      cest::expect(report.HookErrors[0].first).toBe(std::string("afterAll"));
+      cest::expect(report.HookErrors[0].second).toBe(std::string("boom"));
+    });
+
+    cest::it("let a crash win over an earlier pass", []() {
+      const auto report = cest::detail::parseChildOutput(
+          cest::detail::childMarker("passed") +
+          cest::detail::childMarker("crashed", "SIGSEGV"));
+      cest::expect(report.Status).toBe(std::string("crashed"));
+      cest::expect(report.Message).toBe(std::string("SIGSEGV"));
+    });
+
+    cest::it("report nothing for a child that printed no result", []() {
+      cest::expect(cest::detail::parseChildOutput("just text\n").Status)
+          .toBe(std::string());
+    });
+
+    cest::it("indent the child's output under a failure", []() {
+      cest::expect(cest::detail::childOutputSuffix("a\nb\n"))
+          .toBe(
+              std::string("\n  output of the isolated process:\n    a\n    b"));
+      cest::expect(cest::detail::childOutputSuffix(" \n")).toBe(std::string());
+    });
+  });
+
+  cest::describe("process names", []() {
+    cest::it("name signals", []() {
+      cest::expect(cest::utils::signalName(11)).toBe(std::string("SIGSEGV"));
+    });
+
+    cest::it("find the running executable", []() {
+      cest::expect(cest::utils::currentExecutable().empty()).toBe(false);
+    });
+  });
+
+#if defined(_WIN32)
+  cest::describe("Windows argument quoting", []() {
+    cest::it("gives back every argument through argv splitting", []() {
+      const std::vector<std::wstring> args{
+          L"plain",      L"with space",          L"quote\"inside",
+          L"trailing\\", L"back\\\\slashes\\",   L"\\\"mixed\\\" \\",
+          L"",           L"--exact=a.b (1) [x]", L"tab\there"};
+      std::wstring line = L"prog.exe";
+      for (const auto &a : args)
+        line += L" " + cest::utils::quoteArgument(a);
+      const auto split = cest::cli::detail::splitCommandLine(line.c_str());
+      cest::expect(split.size()).toBe(args.size() + 1);
+      for (std::size_t i = 0; i < args.size(); ++i)
+        cest::expect(split[i + 1] == args[i]).toBe(true);
+    });
+
+    cest::it("names exceptions", []() {
+      cest::expect(cest::utils::exceptionName(0xC0000005u))
+          .toBe(std::string("access violation (0xC0000005)"));
+      cest::expect(cest::utils::isExceptionCode(0xC0000005u)).toBe(true);
+      cest::expect(cest::utils::isExceptionCode(1u)).toBe(false);
+    });
+  });
+#endif
+}

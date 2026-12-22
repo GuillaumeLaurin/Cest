@@ -34,6 +34,10 @@
 
 #include "cest/cli.hpp"
 
+#include "cest/utils/crash_handler.hpp"
+
+#include "cest/utils/process.hpp"
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -884,6 +888,142 @@ expect(Void value,
   return expectation;
 }
 
+namespace detail {
+
+/// Start of a result line an --isolate child writes on stdout.
+inline constexpr std::string_view ChildMarker = "@@cest-child@@ ";
+
+/// `\`, newlines and carriage returns escaped, so a message fits on one
+/// marker line.
+inline std::string escapeChildText(const std::string &text) {
+  std::string out;
+  for (const char c : text) {
+    if (c == '\\')
+      out += "\\\\";
+    else if (c == '\n')
+      out += "\\n";
+    else if (c == '\r')
+      out += "\\r";
+    else
+      out += c;
+  }
+  return out;
+}
+
+inline std::string unescapeChildText(const std::string &text) {
+  std::string out;
+  for (std::size_t i = 0; i < text.size(); ++i) {
+    if (text[i] != '\\' || i + 1 == text.size()) {
+      out += text[i];
+      continue;
+    }
+    const char next = text[++i];
+    out += next == 'n' ? '\n' : next == 'r' ? '\r' : next;
+  }
+  return out;
+}
+
+/// One result line: `@@cest-child@@ <status> <escaped payload>`, on a line
+/// of its own.
+inline std::string childMarker(const std::string &status,
+                               const std::string &payload = std::string()) {
+  return "\n" + std::string(ChildMarker) + status + " " +
+         escapeChildText(payload) + "\n";
+}
+
+/// What an --isolate child reported, and the rest of its output.
+struct ChildReport {
+  std::string Status;  ///< passed, failed, skipped, crashed, or empty.
+  std::string Message; ///< Failure message or crash name.
+  std::vector<std::pair<std::string, std::string>> HookErrors;
+  std::string Output; ///< Everything else the child printed.
+};
+
+inline ChildReport parseChildOutput(const std::string &output) {
+  ChildReport report;
+  std::size_t start = 0;
+  while (start <= output.size()) {
+    std::size_t end = output.find('\n', start);
+    if (end == std::string::npos)
+      end = output.size();
+    std::string line = output.substr(start, end - start);
+    if (!line.empty() && line.back() == '\r')
+      line.pop_back();
+    if (line.rfind(ChildMarker, 0) == 0) {
+      const std::string rest = line.substr(ChildMarker.size());
+      const auto space = rest.find(' ');
+      const std::string status = rest.substr(0, space);
+      const std::string payload =
+          space == std::string::npos
+              ? ""
+              : unescapeChildText(rest.substr(space + 1));
+      if (status == "hook") {
+        const auto split = payload.find(' ');
+        report.HookErrors.emplace_back(
+            payload.substr(0, split),
+            split == std::string::npos ? "" : payload.substr(split + 1));
+      } else if (report.Status.empty() || status == "crashed" ||
+                 (status == "failed" && report.Status == "passed")) {
+        // A crash or a failure wins over an earlier pass (a test name
+        // defined twice runs twice).
+        report.Status = status;
+        report.Message = payload;
+      }
+    } else if (!line.empty()) {
+      report.Output += line + "\n";
+    }
+    start = end + 1;
+  }
+  return report;
+}
+
+/// The child's own output, to append to a failure message.
+inline std::string childOutputSuffix(const std::string &output) {
+  if (output.find_first_not_of(" \t\n") == std::string::npos)
+    return std::string();
+  std::string out = "\n  output of the isolated process:";
+  std::size_t start = 0;
+  while (start < output.size()) {
+    std::size_t end = output.find('\n', start);
+    if (end == std::string::npos)
+      end = output.size();
+    out += "\n    " + output.substr(start, end - start);
+    start = end + 1;
+  }
+  return out;
+}
+
+/// The only reporter of an --isolate child: one marker line per test and
+/// per hook error, for the parent to read.
+class ChildReporter : public reporters::IReporter {
+public:
+  void onFocussed() override {}
+  void onRunStart(uint64_t, bool) override {}
+  void onSuiteStart(const utils::Suite &, int) override {}
+  void onSuiteEnd(const utils::Suite &, int) override {}
+  void onTestPass(const utils::TestCase &, std::chrono::nanoseconds) override {
+    write("passed");
+  }
+  void onTestFail(const utils::TestCase &, const std::string &err,
+                  std::chrono::nanoseconds) override {
+    write("failed", err);
+  }
+  void onTestSkip(const utils::TestCase &) override { write("skipped"); }
+  void onHookError(const utils::Suite &, const std::string &hookName,
+                   const std::string &message) override {
+    write("hook", hookName + " " + message);
+  }
+  void onRunEnd(int, int, int) override {}
+
+private:
+  static void write(const std::string &status,
+                    const std::string &payload = std::string()) {
+    std::cout << childMarker(status, payload) << std::flush;
+  }
+};
+
+} // namespace detail
+
 class Runner {
 public:
   static Runner &instance() {
@@ -1137,7 +1277,12 @@ public:
     ExitTestFailed = 1, ///< At least one test failed.
     ExitNothingRan = 2, ///< Bad command line, or the filter matched nothing.
     ExitHookThrew = 3,  ///< A hook threw and no test failed.
+    ExitCrashed = 4,    ///< A test or hook crashed (signal, exception).
   };
+
+  /// Run every test in its own child process (`--isolate`): the binary is
+  /// run again with `--exact=<path>`, so a crash fails that test only.
+  void setIsolate(bool isolate) { Isolate = isolate; }
 
   /**
    * @brief Run with command-line options (see cest/cli.hpp for the flags).
@@ -1184,6 +1329,15 @@ public:
                    opts.HasSeed ? std::optional(opts.Seed) : std::nullopt);
     if (!opts.NoCache)
       setFailureCache(opts.CachePath, opts.FailedFirst, opts.FailedFirstOnly);
+
+    Isolate = opts.Isolate;
+    IsolatedChild = opts.IsolatedChild;
+    if (IsolatedChild) {
+      // Report to the --isolate parent only; see ChildReporter.
+      clearReporters();
+      addReporter(std::make_shared<detail::ChildReporter>());
+      return run();
+    }
 
     clearReporters();
     std::vector<cli::ReporterSpec> specs = opts.Reporters;
@@ -1276,7 +1430,13 @@ public:
         r->onFocussed();
     }
 
-    runSuite(Root, 0, {}, {});
+    PreviousFailures = previousFailures;
+    if (Isolate && Executable.empty())
+      Executable = utils::currentExecutable();
+    {
+      utils::CrashHandler crashHandler(&Runner::onCrash, this);
+      runSuite(Root, 0, {}, {});
+    }
 
     if (filtering) {
       for (const auto &r : Reporters)
@@ -1346,6 +1506,19 @@ private:
 
   int Passed = 0, Failed = 0, Skipped = 0;
   int HookErrorCount = 0;
+
+  bool Isolate = false;       ///< --isolate: run each test in a child.
+  bool IsolatedChild = false; ///< This process is such a child.
+  std::string Executable;     ///< This binary, run again by --isolate.
+
+  // What is running, for the crash report.
+  const utils::TestCase *CurrentTest = nullptr;
+  std::string CurrentTestPath;
+  std::chrono::steady_clock::time_point CurrentStart;
+  const utils::Suite *CurrentHookSuite = nullptr;
+  std::string CurrentHook;
+  std::vector<std::pair<const utils::Suite *, int>> OpenSuites;
+  std::vector<std::string> PreviousFailures;
   bool HasFocus = false;
 
   Runner() {
@@ -1447,6 +1620,7 @@ private:
     if (isReportable) {
       for (const auto &r : Reporters)
         r->onSuiteStart(s, depth);
+      OpenSuites.emplace_back(&s, depth);
     }
 
     PathStack.push_back(s.Name);
@@ -1457,10 +1631,14 @@ private:
     if (s.IsTestSuiteRoot)
       childDepth = depth;
 
-    // beforeAll
+    // beforeAll. With --isolate, hooks run in each child instead.
     std::string hookErr;
-    if (!s.Skipped) {
+    if (!s.Skipped && !Isolate) {
+      CurrentHookSuite = &s;
+      CurrentHook = "beforeAll";
       runHooks(s.BeforeAll, s, "beforeAll", hookErr);
+      CurrentHookSuite = nullptr;
+      CurrentHook.clear();
     }
 
     // Build the per-test hook chains.
@@ -1488,11 +1666,19 @@ private:
         continue;
       }
 
+      if (Isolate) {
+        runIsolated(s, t, utils::joinTestPath(currentPath(), t.Name));
+        continue;
+      }
+
       bool ok = true;
       std::string errMsg;
       std::string beforeEachErr;
 
       const auto start = std::chrono::steady_clock::now();
+      CurrentTest = &t;
+      CurrentTestPath = utils::joinTestPath(currentPath(), t.Name);
+      CurrentStart = start;
 
       if (!runHooks(effectiveBefore, s, "beforeEach", beforeEachErr)) {
         ok = false;
@@ -1527,6 +1713,7 @@ private:
       const auto end = std::chrono::steady_clock::now();
       const auto duration =
           std::chrono::duration_cast<std::chrono::nanoseconds>(end - start);
+      CurrentTest = nullptr;
 
       const std::string testPath = utils::joinTestPath(currentPath(), t.Name);
       RanPaths.insert(testPath);
@@ -1560,16 +1747,132 @@ private:
     }
 
     // afterAll
-    if (!s.Skipped) {
+    if (!s.Skipped && !Isolate) {
       std::string afterAllErr;
+      CurrentHookSuite = &s;
+      CurrentHook = "afterAll";
       runHooks(s.AfterAll, s, "afterAll", afterAllErr);
+      CurrentHookSuite = nullptr;
+      CurrentHook.clear();
     }
 
     PathStack.pop_back();
 
     if (isReportable) {
+      OpenSuites.pop_back();
       for (const auto &r : Reporters)
         r->onSuiteEnd(s, depth);
+    }
+  }
+
+  /// CrashHandler callback: see reportCrash.
+  static void onCrash(const std::string &crash, void *context) {
+    static_cast<Runner *>(context)->reportCrash(crash);
+  }
+
+  /// Report a crash with what is known: the running test (or hook) fails,
+  /// the open suites are closed, and the reporters finish, so a JUnit file
+  /// is still written. The process then exits with ExitCrashed.
+  void reportCrash(const std::string &crash) {
+    if (IsolatedChild) {
+      const std::string where = CurrentTest == nullptr && !CurrentHook.empty()
+                                    ? " in " + CurrentHook
+                                    : std::string();
+      std::cout << detail::childMarker("crashed", crash + where) << std::flush;
+      return;
+    }
+
+    std::string where = "the run";
+    if (CurrentTest != nullptr)
+      where = "test \"" + CurrentTestPath + "\"";
+    else if (CurrentHookSuite != nullptr)
+      where = CurrentHook + " of \"" + currentPath() + "\"";
+    std::cerr << "\ncest: " << where << " crashed: " << crash << std::endl;
+
+    if (CurrentTest != nullptr) {
+      const auto duration =
+          std::chrono::duration_cast<std::chrono::nanoseconds>(
+              std::chrono::steady_clock::now() - CurrentStart);
+      for (const auto &r : Reporters)
+        r->onTestCrash(*CurrentTest, crash, duration);
+      ++Failed;
+      RanPaths.insert(CurrentTestPath);
+      FailedPaths.push_back(CurrentTestPath);
+    } else if (CurrentHookSuite != nullptr) {
+      for (const auto &r : Reporters)
+        r->onHookError(*CurrentHookSuite, CurrentHook, "crashed: " + crash);
+      ++HookErrorCount;
+    }
+
+    for (auto it = OpenSuites.rbegin(); it != OpenSuites.rend(); ++it) {
+      for (const auto &r : Reporters)
+        r->onSuiteEnd(*it->first, it->second);
+    }
+    for (const auto &r : Reporters)
+      r->onRunEnd(Passed, Failed, Skipped);
+
+    if (UseCache) {
+      std::string error;
+      const auto next =
+          utils::FailureCache::merge(PreviousFailures, RanPaths, FailedPaths);
+      utils::FailureCache(CacheDirectory).save(next, error);
+    }
+    std::cout.flush();
+    std::cerr.flush();
+  }
+
+  /// --isolate: run one test in a child process and report its result as
+  /// if it had run here.
+  void runIsolated(const utils::Suite &s, const utils::TestCase &t,
+                   const std::string &path) {
+    const auto start = std::chrono::steady_clock::now();
+    const utils::ProcessResult child =
+        utils::runProcess(Executable, {"--exact=" + path, "--no-random",
+                                       "--no-cache", "--cest-isolated-child"});
+    const auto duration = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now() - start);
+    const detail::ChildReport report = detail::parseChildOutput(child.Output);
+
+    RanPaths.insert(path);
+    const auto fail = [&](const std::string &message, bool crashed) {
+      FailedPaths.push_back(path);
+      for (const auto &r : Reporters) {
+        if (crashed)
+          r->onTestCrash(t, message, duration);
+        else
+          r->onTestFail(t, message, duration);
+      }
+      ++Failed;
+    };
+
+    for (const auto &[hook, message] : report.HookErrors) {
+      for (const auto &r : Reporters)
+        r->onHookError(s, hook, message);
+      ++HookErrorCount;
+    }
+
+    const std::string output = detail::childOutputSuffix(report.Output);
+    if (!child.Started) {
+      fail("--isolate could not run '" + Executable + "'", false);
+    } else if (report.Status == "crashed") {
+      fail(report.Message + output, true);
+    } else if (child.Crashed) {
+      fail(child.Crash + output, true);
+    } else if (report.Status == "failed") {
+      fail(report.Message + output, false);
+    } else if (report.Status == "passed") {
+      for (const auto &r : Reporters)
+        r->onTestPass(t, duration);
+      ++Passed;
+    } else if (report.Status == "skipped") {
+      RanPaths.erase(path);
+      for (const auto &r : Reporters)
+        r->onTestSkip(t);
+      ++Skipped;
+    } else {
+      fail("the isolated test reported no result (exit code " +
+               std::to_string(child.ExitCode) + ")" + output,
+           false);
     }
   }
 

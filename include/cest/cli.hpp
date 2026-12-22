@@ -46,6 +46,10 @@ struct Options {
   bool FailedFirst = false;     ///< `--failed-first` / `-ff`.
   bool FailedFirstOnly = false; ///< `--failed-first-only`.
   bool NoCache = false;         ///< `--no-cache`.
+  bool Isolate = false;         ///< `--isolate`: one process per test.
+  /// `--cest-isolated-child`: this process runs one test for an
+  /// `--isolate` parent and reports to it on stdout. Internal.
+  bool IsolatedChild = false;
   std::string CachePath = ".cest-cache"; ///< `--cache-path <dir>`.
   bool Help = false;
   std::string Error; ///< Non-empty when the command line is invalid.
@@ -90,10 +94,13 @@ inline const char *usage() {
          "(default: .cest-cache)\n"
          "  --no-cache                  Neither read nor write the failure "
          "cache\n"
+         "  --isolate                   Run every test in its own process, "
+         "so a\n"
+         "                              crash fails that test only\n"
          "  -h, --help                  Show this help\n"
          "\n"
          "Exit codes: 0 all passed, 1 a test failed, 2 bad command line or\n"
-         "no test matched --filter, 3 a hook threw.\n";
+         "no test matched --filter, 3 a hook threw, 4 a test crashed.\n";
 }
 
 namespace detail {
@@ -285,6 +292,16 @@ inline Options parse(int argc, const char *const *argv) {
 
     if (arg == "--no-cache") {
       opts.NoCache = true;
+      continue;
+    }
+
+    if (arg == "--isolate") {
+      opts.Isolate = true;
+      continue;
+    }
+
+    if (arg == "--cest-isolated-child") {
+      opts.IsolatedChild = true;
       continue;
     }
 
