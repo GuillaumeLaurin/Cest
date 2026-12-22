@@ -88,9 +88,9 @@ This is the base of 1.7, 1.9 and 2.5.
 
 > **Done** (#69). `CEST_MATCHER_ARGS(toBeWithin, int, (int low, int high), predicate, description)` gives `expect(5).toBeWithin(1, 10)`. The arguments are converted to the parameter types, stored, and passed to the predicate after the value. Matchers with and without arguments stack on the same type. A failure prints the arguments like values, followed by the description: `expect(42).toBeWithin(1, 10)` then `value within range`. See the README section "Matchers with arguments".
 
-### 2.5 🟡 Death tests
+### 2.5 ✅ Death tests
 
-`expect(Void(...)).toAbort()`, `.toExit(code)` and `.toExitWithOutput(code, text)` run the callable in a child process (`fork()` on POSIX, re-execution on Windows), so code that calls `exit`, `abort` or `assert` can be tested. Builds on 1.6. Tracked in #63.
+> **Done** (#63). `toAbort()`, `toExit(code)` and `toExitWithOutput(code, text)` on `expect(Void(...))`, with `.Not()`. The callable runs in a child process: `fork()` on POSIX, and on Windows the test binary again, running that test up to that expectation. The failure message says how the callable ended and what it printed. See the README section "Death tests".
 
 ### 2.6 🔴 Snapshot testing
 

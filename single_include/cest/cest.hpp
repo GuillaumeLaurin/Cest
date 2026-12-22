@@ -1841,6 +1841,9 @@ struct Options {
   /// `--cest-isolated-child`: this process runs one test for an
   /// `--isolate` parent and reports to it on stdout. Internal.
   bool IsolatedChild = false;
+  /// `--cest-death-child=<n>`: on Windows, this process runs the n-th death
+  /// expectation of the --exact test for its parent. Internal.
+  long long DeathChild = 0;
   std::string CachePath = ".cest-cache"; ///< `--cache-path <dir>`.
   bool Help = false;
   std::string Error; ///< Non-empty when the command line is invalid.
@@ -2174,6 +2177,12 @@ inline Options parse(int argc, const char *const *argv) {
       } else {
         opts.Error =
             "'--list-tests' expects 'text' or 'json', got '" + value + "'";
+        return opts;
+      }
+    } else if (name == "cest-death-child") {
+      if (!detail::parseMilliseconds(value, opts.DeathChild) ||
+          opts.DeathChild == 0) {
+        opts.Error = "'--cest-death-child' expects a positive index";
         return opts;
       }
     } else if (name == "timeout") {
@@ -3573,8 +3582,63 @@ private:
   }
 };
 
+namespace detail {
+
+/// How the callable of a death expectation (toAbort, toExit, ...) ended in
+/// its child process.
+struct DeathResult {
+  bool Skipped = false;  ///< Windows child: another expectation's turn.
+  bool Returned = false; ///< It returned without exiting.
+  bool Threw = false;    ///< It threw (the message is in Detail).
+  bool Aborted = false;  ///< abort(): SIGABRT, or the Windows CRT's abort.
+  bool Crashed = false;  ///< Another signal, or a Windows exception.
+  bool Exited = false;   ///< exit(ExitCode) or equivalent.
+  int ExitCode = 0;
+  std::string Detail; ///< The exception, the crash, or why it did not run.
+  std::string Output; ///< What the child printed, stdout and stderr.
+};
+
+/// Run `callable` in a child process (fork on POSIX; on Windows, the test
+/// binary again, running only this expectation). Defined after Runner.
+DeathResult runDeathTest(const Void &callable);
+
+/// "aborted", "exited with code 2", ..., and the child's output.
+std::string describeDeath(const DeathResult &result);
+
+} // namespace detail
+
 class ThrowingExpectation : public AbsExpectation<Void, ThrowingExpectation> {
 public:
+  /// Passes when the callable aborts (`std::abort`, a failed `assert`,
+  /// `std::terminate`). It runs in a child process; see README, "Death
+  /// tests".
+  void toAbort() const {
+    const auto result = detail::runDeathTest(this->Value);
+    if (!result.Skipped)
+      checkDeath(result.Aborted, "toAbort()", result);
+  }
+
+  /// Passes when the callable ends the process with exit code `code`
+  /// (`std::exit`, `std::quick_exit`, `_exit`). It runs in a child process.
+  void toExit(int code) const {
+    const auto result = detail::runDeathTest(this->Value);
+    if (!result.Skipped)
+      checkDeath(result.Exited && result.ExitCode == code,
+                 "toExit(" + std::to_string(code) + ")", result);
+  }
+
+  /// toExit(code), and the child's output (stderr and stdout) contains
+  /// `text`.
+  void toExitWithOutput(int code, const std::string &text) const {
+    const auto result = detail::runDeathTest(this->Value);
+    if (!result.Skipped)
+      checkDeath(result.Exited && result.ExitCode == code &&
+                     result.Output.find(text) != std::string::npos,
+                 "toExitWithOutput(" + std::to_string(code) + ", " +
+                     detail::toStringSafe(text) + ")",
+                 result);
+  }
+
   ThrowingExpectation(Void value, bool negated = false)
       : AbsExpectation<Void, ThrowingExpectation>(std::move(value), negated) {}
 
@@ -3624,6 +3688,16 @@ public:
          << expected << " but received " << message;
       throw AssertionError(os.str(), this->Where);
     }
+  }
+
+private:
+  void checkDeath(bool ok, const std::string &matcher,
+                  const detail::DeathResult &result) const {
+    if (ok == this->Negated)
+      throw AssertionError("expect(Value)" +
+                               std::string(this->Negated ? ".not." : ".") +
+                               matcher + "\n  " + detail::describeDeath(result),
+                           this->Where);
   }
 };
 
@@ -4077,6 +4151,19 @@ public:
   /// run again with `--exact=<path>`, so a crash fails that test only.
   void setIsolate(bool isolate) { Isolate = isolate; }
 
+  /// Death tests (detail::runDeathTest): the running test, and how many
+  /// death expectations it ran so far.
+  const std::string &currentTestPath() const { return CurrentTestPath; }
+  bool inTest() const { return CurrentTest != nullptr; }
+  long long nextDeathIndex() { return ++DeathCounter; }
+  /// Non-zero in a `--cest-death-child=<n>` process (Windows).
+  long long deathChildIndex() const { return DeathChild; }
+  const std::string &executable() {
+    if (Executable.empty())
+      Executable = utils::currentExecutable();
+    return Executable;
+  }
+
   /// Timeout of the tests that set none, and whose describes set none
   /// (`--timeout=<ms>`). 0 = no timeout.
   void setDefaultTimeout(std::chrono::milliseconds timeout) {
@@ -4141,6 +4228,13 @@ public:
 
     Isolate = opts.Isolate;
     IsolatedChild = opts.IsolatedChild;
+    DeathChild = opts.DeathChild;
+    if (DeathChild > 0) {
+      // Run only up to the requested expectation; report nothing else.
+      clearReporters();
+      addReporter(std::make_shared<detail::ChildReporter>());
+      return run();
+    }
     DefaultTimeout = std::chrono::milliseconds(opts.TimeoutMs);
     if (IsolatedChild) {
       // Report to the --isolate parent only; see ChildReporter.
@@ -4244,7 +4338,10 @@ public:
     if (Isolate && Executable.empty())
       Executable = utils::currentExecutable();
     {
-      utils::CrashHandler crashHandler(&Runner::onCrash, this);
+      // A death child lets a crash end it, for the parent to see.
+      std::optional<utils::CrashHandler> crashHandler;
+      if (DeathChild == 0)
+        crashHandler.emplace(&Runner::onCrash, this);
       // In the --isolate parent, the children time their own tests.
       const bool watch = !Isolate && hasTimeouts(Root);
       if (watch)
@@ -4326,6 +4423,8 @@ private:
   bool Isolate = false;       ///< --isolate: run each test in a child.
   bool IsolatedChild = false; ///< This process is such a child.
   std::string Executable;     ///< This binary, run again by --isolate.
+  long long DeathChild = 0;   ///< --cest-death-child=<n>, 0 = no.
+  long long DeathCounter = 0; ///< Death expectations of the running test.
 
   // What is running, for the crash report.
   const utils::TestCase *CurrentTest = nullptr;
@@ -4509,6 +4608,7 @@ private:
       CurrentTest = &t;
       CurrentTestPath = utils::joinTestPath(currentPath(), t.Name);
       CurrentStart = start;
+      DeathCounter = 0;
       const auto timeout =
           t.Timeout.count() > 0 ? t.Timeout : SuiteTimeouts.back();
       if (timeout.count() > 0)
@@ -5234,6 +5334,175 @@ public:
 };
 
 } // namespace methods
+
+namespace detail {
+
+inline std::string describeDeath(const DeathResult &result) {
+  std::string out;
+  if (result.Returned)
+    out = "the callable returned without ending the process";
+  else if (result.Threw)
+    out = "the callable threw: " + result.Detail;
+  else if (result.Aborted)
+    out = "the callable aborted";
+  else if (result.Crashed)
+    out = "the callable crashed: " + result.Detail;
+  else if (result.Exited)
+    out = "the callable exited with code " + std::to_string(result.ExitCode);
+  else
+    out = result.Detail;
+  return out + childOutputSuffix(result.Output);
+}
+
+/// Fill `result` from what the child printed: its result lines, if any, and
+/// the rest of its output.
+inline void readDeathOutput(const std::string &output, DeathResult &result) {
+  const ChildReport report = parseChildOutput(output);
+  result.Output = report.Output;
+  if (report.Status == "returned") {
+    result.Returned = true;
+  } else if (report.Status == "threw") {
+    result.Threw = true;
+    result.Detail = report.Message;
+  } else if (report.Status == "aborted") {
+    result.Aborted = true;
+  }
+}
+
+/// In the child: run the callable, and report how it ended if it did not
+/// end the process itself.
+[[noreturn]] inline void runDeathCallable(const Void &callable) {
+  try {
+    callable();
+  } catch (const std::exception &e) {
+    std::cout << childMarker("threw", e.what()) << std::flush;
+    std::_Exit(0);
+  } catch (...) {
+    std::cout << childMarker("threw", "unknown exception") << std::flush;
+    std::_Exit(0);
+  }
+  std::cout << childMarker("returned") << std::flush;
+  std::_Exit(0);
+}
+
+#if defined(_WIN32)
+inline void onDeathChildAbort(int) {
+  const std::string line = childMarker("aborted");
+  std::fwrite(line.data(), 1, line.size(), stdout);
+  std::fflush(stdout);
+  std::_Exit(3);
+}
+#endif
+
+inline DeathResult runDeathTest(const Void &callable) {
+  DeathResult result;
+  Runner &runner = Runner::instance();
+#if defined(_WIN32)
+  // Windows has no fork: the parent runs the test binary again with
+  // --exact=<test> --cest-death-child=<n>, and that child runs the test up
+  // to its n-th death expectation, which it runs for real.
+  if (runner.deathChildIndex() > 0) {
+    if (runner.nextDeathIndex() != runner.deathChildIndex()) {
+      result.Skipped = true;
+      return result;
+    }
+    std::cout.flush();
+    std::signal(SIGABRT, &onDeathChildAbort);
+#if defined(_MSC_VER)
+    _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+#endif
+    ::SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+    runDeathCallable(callable);
+  }
+  if (!runner.inTest()) {
+    result.Detail = "death expectations only run inside a test";
+    return result;
+  }
+  const long long index = runner.nextDeathIndex();
+  const utils::ProcessResult child = utils::runProcess(
+      runner.executable(),
+      {"--exact=" + runner.currentTestPath(), "--no-random", "--no-cache",
+       "--cest-death-child=" + std::to_string(index)});
+  if (!child.Started) {
+    result.Detail = "could not run '" + runner.executable() + "'";
+    return result;
+  }
+  readDeathOutput(child.Output, result);
+  if (result.Returned || result.Threw || result.Aborted)
+    return result;
+  if (child.Crashed) {
+    result.Crashed = true;
+    result.Detail = child.Crash;
+  } else if (parseChildOutput(child.Output).Status.empty()) {
+    result.Exited = true;
+    result.ExitCode = child.ExitCode;
+  } else {
+    result.Detail = "the child process did not reach the expectation";
+  }
+  return result;
+#else
+  (void)runner;
+  std::cout.flush();
+  std::cerr.flush();
+  std::fflush(nullptr);
+  int pipeEnds[2];
+  if (::pipe(pipeEnds) != 0) {
+    result.Detail = "pipe() failed";
+    return result;
+  }
+  const pid_t pid = ::fork();
+  if (pid < 0) {
+    ::close(pipeEnds[0]);
+    ::close(pipeEnds[1]);
+    result.Detail = "fork() failed";
+    return result;
+  }
+  if (pid == 0) {
+    ::dup2(pipeEnds[1], 1);
+    ::dup2(pipeEnds[1], 2);
+    ::close(pipeEnds[0]);
+    ::close(pipeEnds[1]);
+    // The crash report belongs to the parent: let signals end the child.
+    for (const int fatal : {SIGSEGV, SIGABRT, SIGFPE, SIGILL, SIGBUS})
+      std::signal(fatal, SIG_DFL);
+    runDeathCallable(callable);
+  }
+  ::close(pipeEnds[1]);
+  char buffer[4096];
+  std::string output;
+  for (;;) {
+    const ssize_t n = ::read(pipeEnds[0], buffer, sizeof(buffer));
+    if (n > 0) {
+      output.append(buffer, static_cast<std::size_t>(n));
+      continue;
+    }
+    if (n < 0 && errno == EINTR)
+      continue;
+    break;
+  }
+  ::close(pipeEnds[0]);
+  int status = 0;
+  while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+  }
+  readDeathOutput(output, result);
+  if (result.Returned || result.Threw)
+    return result;
+  if (WIFSIGNALED(status)) {
+    if (WTERMSIG(status) == SIGABRT) {
+      result.Aborted = true;
+    } else {
+      result.Crashed = true;
+      result.Detail = utils::signalName(WTERMSIG(status));
+    }
+  } else if (WIFEXITED(status)) {
+    result.Exited = true;
+    result.ExitCode = WEXITSTATUS(status);
+  }
+  return result;
+#endif
+}
+
+} // namespace detail
 
 inline cest::methods::Describe describe;
 inline cest::methods::It it;

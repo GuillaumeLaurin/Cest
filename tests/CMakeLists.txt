@@ -20,6 +20,7 @@ add_executable(cest_tests
     test_matcher_args.cpp
     test_sharding.cpp
     test_isolation.cpp
+    test_death.cpp
 )
 target_link_libraries(cest_tests PRIVATE Cest::Cest)
 

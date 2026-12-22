@@ -1176,6 +1176,40 @@ The tests after the crash do not run. To keep going, use `--isolate`:
 
 If you write your own `main` and call `Runner::run(argc, argv)`, `--isolate` works as long as the binary accepts the same arguments when it is run again.
 
+### Death tests
+
+Code that calls `std::exit`, `std::abort`, a failing `assert` or `std::terminate` ends the process, so it cannot run inside a test as is. A death expectation runs the callable in a child process and checks how that process ended.
+
+```cpp
+expect(Void([] { parseConfig("broken"); })).toAbort();
+expect(Void([] { runCli({"--bad"}); })).toExit(2);
+expect(Void([] { runCli({"--bad"}); })).toExitWithOutput(2, "unknown option");
+expect(Void([] { runCli({"--help"}); })).Not().toExit(2);
+```
+
+| Matcher | Passes when the callable |
+|---|---|
+| `toAbort()` | aborts: `std::abort()`, a failed `assert`, `std::terminate()` (`SIGABRT`; on Windows, the CRT's abort). |
+| `toExit(code)` | ends the process with exit code `code`: `std::exit`, `std::quick_exit`, `_exit`. |
+| `toExitWithOutput(code, text)` | does the same, and what it printed (stdout and stderr) contains `text`. |
+
+On failure, the message says how the callable really ended (it returned, threw, crashed, aborted, or exited with another code), followed by what the child printed:
+
+```
+expect(Value).toExit(2)
+  the callable exited with code 1
+  output of the isolated process:
+    about to exit
+```
+
+How it runs:
+
+- **Linux and macOS:** the test `fork()`s, and the child runs the callable. Like any `fork()` in a multi-threaded program, only the calling thread exists in the child. So the callable must not wait on another thread, or on a lock that one held when the test forked. GoogleTest's "fast" death tests share this caveat.
+- **Windows:** there is no `fork()`, so the test binary is run again with `--exact=<this test>`. That child runs the test up to this death expectation, which it runs for real, and skips the others. So the code before a death expectation in the same test runs again in the child: keep it free of external side effects (files, network).
+- **The parent is unaffected:** what the callable changes (globals, files it opened) stays in the child.
+- Several death expectations can share one test.
+- **AddressSanitizer** turns a segmentation fault into exit code `1`, so a callable that crashes does not report a crash there.
+
 ### Timeouts
 
 A test that deadlocks or loops forever used to hang the run until CI killed it, with no clue about which test hung. A timeout fails it instead.
