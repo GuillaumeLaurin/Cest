@@ -665,10 +665,37 @@ expect(sender).toHaveBeenCalledTimes(1);
 expect(sender).toHaveBeenCalledWith(std::string("alice"), std::string("hi"));
 ```
  
-Jest-style API available: `mockReturnValue`, `mockReturnValueOnce` (queue), `mockImplementation`, `mockClear`, `mockReset`, `calls()`, `callCount()`. Matchers: `toHaveBeenCalled`, `toHaveBeenCalledTimes`, `toHaveBeenCalledWith`. Mock copies share the call history (internal `shared_ptr`), so passing the mock by value to your system-under-test works as expected.
+Jest-style API available: `mockReturnValue`, `mockReturnValueOnce` (queue), `mockImplementation`, `mockClear`, `mockReset`, `calls()`, `callCount()`. Matchers: `toHaveBeenCalled`, `toHaveBeenCalledTimes`, `toHaveBeenCalledWith` (with [argument matchers](#argument-matchers)). Mock copies share the call history (internal `shared_ptr`), so passing the mock by value to your system-under-test works as expected.
  
 This tier ships in the `Cest::Cest` (core) target — no extra link required.
  
+#### Argument matchers
+
+When only some arguments matter, or only a property of one, use an argument matcher in that position of `toHaveBeenCalledWith`. The other arguments are still compared with `==`.
+
+```cpp
+expect(sendEmail).toHaveBeenCalledWith(
+    cest::any<std::string>(),                       // any recipient
+    cest::that<std::string>([](const std::string &body) {
+      return body.find("invoice") != std::string::npos;
+    }, "mentions an invoice"));
+
+expect(log).toHaveBeenCalledWith(cest::anything(), 42);
+```
+
+| Matcher | Matches |
+|---|---|
+| `cest::anything()` | any argument |
+| `cest::any<T>()` | any argument of type `T`. The type is checked at compile time: the mock's argument must convert to `T`. |
+| `cest::that<T>(predicate[, description])` | the arguments for which `predicate(const T &)` returns true |
+
+They work with `.Not()` and with spies. A failure names them by their description, followed by the calls the mock received:
+
+```
+expect(mock).toHaveBeenCalledWith(any<std::string>, that(mentions an invoice))
+  received: [1 call(s)]
+```
+
 #### Spying on an existing callable
 
 `spy(callable)` wraps a lambda, a `std::function` or a function pointer in a

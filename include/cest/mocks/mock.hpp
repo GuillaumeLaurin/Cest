@@ -13,6 +13,7 @@
  *    mockReturnValueOnce, and exposes Jest-style matchers via expect().
  */
 #include "cest/core.hpp"
+#include "cest/mocks/arg_matchers.hpp"
 #include "cest/mocks/call_order.hpp"
 
 #include <deque>
@@ -145,6 +146,22 @@ public:
     return false;
   }
 
+  /// Same, with argument matchers (cest::any, cest::anything, cest::that)
+  /// in some positions. The other arguments are compared with ==.
+  template <typename... Expected>
+    requires(detail::IsArgMatcher<Expected> || ...)
+  bool wasCalledWith(const Expected &...expected) const {
+    static_assert(sizeof...(Expected) == sizeof...(Args),
+                  "toHaveBeenCalledWith: one expected value per argument");
+    const std::tuple<const Expected &...> want(expected...);
+    std::lock_guard<std::mutex> g(Value->Mutex);
+    for (const auto &c : Value->Calls) {
+      if (detail::callMatches(c, want, std::index_sequence_for<Expected...>{}))
+        return true;
+    }
+    return false;
+  }
+
   std::string describeCalls() const {
     std::lock_guard<std::mutex> g(Value->Mutex);
     std::ostringstream os;
@@ -237,6 +254,22 @@ public:
     return false;
   }
 
+  /// Same, with argument matchers (cest::any, cest::anything, cest::that)
+  /// in some positions. The other arguments are compared with ==.
+  template <typename... Expected>
+    requires(detail::IsArgMatcher<Expected> || ...)
+  bool wasCalledWith(const Expected &...expected) const {
+    static_assert(sizeof...(Expected) == sizeof...(Args),
+                  "toHaveBeenCalledWith: one expected value per argument");
+    const std::tuple<const Expected &...> want(expected...);
+    std::lock_guard<std::mutex> g(Value->Mutex);
+    for (const auto &c : Value->Calls) {
+      if (detail::callMatches(c, want, std::index_sequence_for<Expected...>{}))
+        return true;
+    }
+    return false;
+  }
+
   std::string describeCalls() const {
     std::lock_guard<std::mutex> g(Value->Mutex);
     std::ostringstream os;
@@ -278,19 +311,39 @@ public:
     }
   }
 
+  /// Passes when one recorded call has these arguments. Each expected
+  /// argument is a value, compared with ==, or an argument matcher:
+  /// cest::any<T>(), cest::anything(), cest::that<T>(predicate).
   template <typename... Expected>
   void toHaveBeenCalledWith(const Expected &...expected) const {
     bool r = this->Value.wasCalledWith(expected...);
     if (r == this->Negated)
-      fail("toHaveBeenCalledWith", this->Value.describeCalls());
+      fail("toHaveBeenCalledWith", describeExpected(expected...),
+           this->Value.describeCalls());
   }
 
 private:
-  void fail(const char *matcher, const std::string &extra) const {
+  /// `received` is printed on the next line, when given.
+  void fail(const char *matcher, const std::string &extra,
+            const std::string &received = std::string()) const {
     std::ostringstream os;
     os << "expect(mock)" << (this->Negated ? ".not." : ".") << matcher << "("
        << extra << ")";
+    if (!received.empty())
+      os << "\n  received: " << received;
     throw AssertionError(os.str(), this->Where);
+  }
+
+  /// `any<std::string>, 42`: the expected arguments, matchers by their
+  /// description.
+  template <typename... Expected>
+  static std::string describeExpected(const Expected &...expected) {
+    std::string out;
+    bool first = true;
+    ((out += (first ? "" : ", ") + detail::toStringSafe(expected),
+      first = false),
+     ...);
+    return out;
   }
 };
 
