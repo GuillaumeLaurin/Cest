@@ -4437,7 +4437,7 @@ private:
       }
 
       if (Isolate) {
-        runIsolated(t, utils::joinTestPath(currentPath(), t.Name));
+        runIsolated(s, t, utils::joinTestPath(currentPath(), t.Name));
         continue;
       }
 
@@ -4593,7 +4593,8 @@ private:
 
   /// --isolate: run one test in a child process and report its result as
   /// if it had run here.
-  void runIsolated(const utils::TestCase &t, const std::string &path) {
+  void runIsolated(const utils::Suite &s, const utils::TestCase &t,
+                   const std::string &path) {
     const auto start = std::chrono::steady_clock::now();
     const utils::ProcessResult child =
         utils::runProcess(Executable, {"--exact=" + path, "--no-random",
@@ -4616,7 +4617,7 @@ private:
 
     for (const auto &[hook, message] : report.HookErrors) {
       for (const auto &r : Reporters)
-        r->onHookError(*OpenSuites.back().first, hook, message);
+        r->onHookError(s, hook, message);
       ++HookErrorCount;
     }
 
