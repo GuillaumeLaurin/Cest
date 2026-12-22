@@ -23,6 +23,7 @@ add_executable(cest_tests
     test_death.cpp
     test_snapshot.cpp
     test_soft.cpp
+    test_info.cpp
 )
 target_link_libraries(cest_tests PRIVATE Cest::Cest)
 
@@ -269,6 +270,15 @@ cest_add_exit_code_test(soft_report cest_soft_fixture 1 "${CEST_SOFT_EXPECTED}" 
 cest_add_exit_code_test(soft_isolate cest_soft_fixture 1 "${CEST_SOFT_EXPECTED}" --no-random --isolate)
 cest_add_exit_code_test(soft_parallel cest_soft_fixture 1 "${CEST_SOFT_EXPECTED}" --no-random -j 2)
 cest_add_exit_code_test(soft_not_reached cest_soft_fixture 1 "Tests: +1 failed, 1 total" --filter=hard)
+
+# Context messages: shown under the failure of their scope, also for an
+# exception, in process and with --isolate.
+add_executable(cest_info_fixture test_info_fixture.cpp)
+target_link_libraries(cest_info_fixture PRIVATE Cest::Cest)
+set(CEST_INFO_EXPECTED
+  "expect[(]false[)].toBe[(]true[)][^\n]*\n[^\n]*info: index 2[^\n]*\n[^\n]*info: values[[]i[]] := -3.*threw: file not found[^\n]*\n[^\n]*info: loading config.json.*Tests: +2 failed, 2 total")
+cest_add_exit_code_test(info_report cest_info_fixture 1 "${CEST_INFO_EXPECTED}" --no-random)
+cest_add_exit_code_test(info_isolate cest_info_fixture 1 "${CEST_INFO_EXPECTED}" --no-random --isolate)
 
 # Snapshots: written, matched, updated, obsolete, --ci and -j, in a scratch
 # directory (see CheckSnapshots.cmake).
