@@ -56,6 +56,20 @@ public:
   virtual void onTestSkip(const utils::TestCase &test) = 0;
 
   /**
+   * @brief Called when a test crashed (a signal or an unhandled Windows
+   *        exception), in the crashing process or, with --isolate, in the
+   *        parent. The default reports it as a failure, "crashed: <crash>".
+   * @param crash  "SIGSEGV (segmentation fault)", "access violation
+   *               (0xC0000005)", ..., possibly followed by the output of the
+   *               isolated child.
+   */
+  virtual void onTestCrash(const utils::TestCase &test,
+                           const std::string &crash,
+                           std::chrono::nanoseconds duration) {
+    onTestFail(test, "crashed: " + crash, duration);
+  }
+
+  /**
    * @brief Called whenever a beforeAll/afterAll/beforeEach/afterEach hook
    *        throws.
    * @param suite     The suite the hook belongs to.
