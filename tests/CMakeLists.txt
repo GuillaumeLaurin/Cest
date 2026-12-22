@@ -12,6 +12,7 @@ add_executable(cest_tests
     test_reporters.cpp
     test_ordering.cpp
     test_location.cpp
+    test_arg_matchers.cpp
     test_each.cpp
     test_discovery.cpp
     test_printers.cpp

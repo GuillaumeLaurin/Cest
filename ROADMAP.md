@@ -157,9 +157,9 @@ MockFn<void(std::string)> logAudit{order};
 expect(order).toHaveCalledInOrder(sendEmail, logAudit);
 ```
 
-### 3.5 🟡 Argument matchers
+### 3.5 ✅ Argument matchers
 
-`cest::any<T>()`, `cest::anything()` and `cest::that<T>(predicate)` in `toHaveBeenCalledWith`, for calls where only some arguments, or a property of one, matter. Tracked in #66.
+> **Done** (#66). `cest::anything()`, `cest::any<T>()` and `cest::that<T>(predicate[, description])` stand for one argument of `toHaveBeenCalledWith`, next to literal arguments that are still compared with `==`. They work with `MockFn` and `spy()`, positive and negated. A failure now prints the expected arguments, matchers by their description (`any<std::string>`, `that(<description>)`), followed by the calls received. See the README section "Argument matchers".
 
 ### 3.6 🟢 Last and Nth call assertions
 

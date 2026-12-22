@@ -46,6 +46,7 @@ function(cest_sources_mock out_headers)
   list(APPEND headers
     cest/macros/attributes.hpp
     cest/mocks/call_order.hpp
+    cest/mocks/arg_matchers.hpp
     cest/mocks/mock.hpp
     cest/mocks/spy.hpp
     cest/mocks/hot_patch.hpp
