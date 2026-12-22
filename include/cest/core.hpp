@@ -89,10 +89,13 @@ template <typename T> inline constexpr bool is_pair_v = is_pair<T>::value;
 template <typename T>
 concept StringLike = std::is_convertible_v<const T &, std::string_view>;
 
+/// Whether `v` is a null `char *` / `const char *`. A char array (a string
+/// literal) is never null, and is not compared with nullptr: GCC rejects that
+/// comparison (-Wnonnull-compare).
 template <typename T> bool isNullCString(const T &v) {
-  if constexpr (std::is_same_v<std::decay_t<T>, const char *> ||
-                std::is_same_v<std::decay_t<T>, char *>) {
-    return static_cast<const char *>(v) == nullptr;
+  if constexpr (std::is_same_v<std::remove_cv_t<T>, const char *> ||
+                std::is_same_v<std::remove_cv_t<T>, char *>) {
+    return v == nullptr;
   } else {
     return false;
   }
@@ -226,11 +229,11 @@ concept CString = std::is_same_v<std::decay_t<T>, const char *> ||
 /// null pointers are equal, a null pointer equals no string).
 template <typename A, typename B> bool valueEquals(const A &a, const B &b) {
   if constexpr (CString<A> && CString<B>) {
-    const char *x = a;
-    const char *y = b;
-    if (x == nullptr || y == nullptr)
-      return x == y;
-    return std::strcmp(x, y) == 0;
+    const bool nullA = isNullCString(a);
+    const bool nullB = isNullCString(b);
+    if (nullA || nullB)
+      return nullA && nullB;
+    return std::strcmp(a, b) == 0;
   } else {
     return a == b;
   }
