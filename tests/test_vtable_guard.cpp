@@ -34,7 +34,7 @@ struct Clock {
 // one with the MSVC ABI.
 constexpr std::size_t FetchSlot = CEST_VTABLE_MSVC_ABI ? 1 : 2;
 constexpr std::size_t VersionSlot = FetchSlot + 1;
-constexpr std::size_t NowSlot = FetchSlot;
+[[maybe_unused]] constexpr std::size_t NowSlot = FetchSlot;
 
 } // namespace vtable_guard_test
 
