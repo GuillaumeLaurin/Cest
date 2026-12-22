@@ -1,0 +1,32 @@
+name: Release assets
+
+# Attach the single header to every published GitHub release, so it can be
+# downloaded without cloning the repository.
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  single-header:
+    name: Attach single_include/cest/cest.hpp
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Regenerate the single header
+        run: python3 tools/amalgamate.py
+
+      - name: Check that it compiles
+        run: >
+          g++ -std=c++20 -Wall -Wextra -pedantic -Werror -I single_include
+          tests/single_header/main.cpp tests/single_header/other.cpp
+          -o single_header_tests && NO_COLOR=1 ./single_header_tests --no-cache
+
+      - name: Upload it to the release
+        run: gh release upload "$TAG" single_include/cest/cest.hpp --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
