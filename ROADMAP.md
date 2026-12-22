@@ -50,9 +50,9 @@ This is the base of 1.7, 1.9 and 2.5. Tracked in #61.
 
 `it(name, fn, {.timeout = 500ms})`, a per-`describe` default and `--timeout=<ms>`. A watchdog reports the hung test by name; since a C++ thread cannot be cancelled, it ends the process (or, with `--isolate`, only the child). Tracked in #62.
 
-### 1.8 🟢 Sharding
+### 1.8 ✅ Sharding
 
-`--shard=<index>/<count>` (or `CEST_SHARD_INDEX` / `CEST_TOTAL_SHARDS`) splits a run across CI machines. Tests are assigned by a stable hash of their path, so shards are disjoint and together cover the whole suite. Tracked in #64.
+> **Done** (#64). `--shard=<index>/<total>`, or `CEST_SHARD_INDEX` / `CEST_TOTAL_SHARDS`, runs the tests whose path hashes (FNV-1a, 64 bits) to that shard. A test stays on its shard when others are added. Sharding is applied after the filter and before ordering and focus. The other shards' tests are counted as filtered. An empty shard exits with `0` and says so, and invalid values exit with `2`. A CTest scenario checks that shards are disjoint, that their union is the full run, and that the flag and the variables agree. See the README section "Sharding".
 
 ### 1.9 🔴 Parallel execution
 

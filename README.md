@@ -1073,6 +1073,30 @@ lifecycle hooks.nested suite.wraps outer hooks
 
 `focused` is `true` when focus mode (`.only`) selected the test. `--exact="math.adds two numbers"` then runs just that test, whatever characters its name contains. Tools use this to run one test at a time. On Windows, binaries built with `CEST_MAIN` read their arguments in UTF-8, so `--exact` and `--filter` also match non-ASCII names. If you write your own `main`, pass it `cest::cli::utf8Arguments(argc, argv)` to get the same behaviour.
 
+### Sharding
+
+`--shard=<index>/<total>` runs only part of the tests, so a large suite can be split across CI machines. Each machine runs a different `index` from `1` to `total`. The shards are disjoint, and together they run every test.
+
+```bash
+./cest_tests --shard=1/4                            # machine 1 of 4
+CEST_SHARD_INDEX=1 CEST_TOTAL_SHARDS=4 ./cest_tests # the same
+```
+
+```yaml
+# GitHub Actions
+strategy:
+  matrix:
+    shard: [1, 2, 3, 4]
+steps:
+  - run: ./build/cest_tests --shard=${{ matrix.shard }}/4
+```
+
+- A test goes to shard `fnv1a(path) % total + 1`, computed from its full path. It stays on the same shard when other tests are added or removed, and it is on the same shard on every platform.
+- Sharding is applied after `--filter`, `--exact` and `--failed-first-only`, and before ordering and focus. The tests of the other shards are counted on the `Filtered:` line, and `--list-tests` lists the shard's tests only.
+- Focus (`.only`) is resolved inside each shard. A shard that does not contain the focused test runs its own tests normally, so do not leave `.only` in code that runs sharded.
+- A shard with no tests exits with `0` and says so on standard error. A filter that matches nothing still exits with `2`.
+- The flag wins over the environment variables. `index` starts at `1`, and invalid values exit with `2`. The two variables must be set together.
+
 ### CTest and IDE integration
 
 `cest_discover_tests()` registers one CTest test per `it`, like CMake's `gtest_discover_tests()`. `ctest -R` can then run a single test, CTest's `-j` runs them in parallel, and IDE test explorers built on CTest list each test (VS Code with CMake Tools or C++ TestMate, CLion, Visual Studio).
@@ -1112,7 +1136,7 @@ Every test then runs in its own process, so a test must not depend on another on
 |---|---|
 | `0` | Every test that ran passed (skipped tests do not count as failures). |
 | `1` | At least one test failed. This includes a `beforeEach` / `afterEach` that threw, because it fails the test it belongs to. |
-| `2` | The command line is invalid, **or** `--filter` / `--exact` matched no test (also with `--list-tests`). Tell them apart with the message on standard error / the `Filtered:` line. |
+| `2` | The command line is invalid, **or** `--filter` / `--exact` matched no test (also with `--list-tests`). Tell them apart with the message on standard error / the `Filtered:` line. An empty shard is not an error: it exits with `0`. |
 | `3` | A `beforeAll` / `afterAll` threw and no test failed. |
 
 If a test failed *and* a hook threw, the code is `1`. A throwing hook does not abort the run: the remaining tests still execute and the error is reported next to them.

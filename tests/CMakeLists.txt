@@ -18,6 +18,7 @@ add_executable(cest_tests
     test_discovery.cpp
     test_printers.cpp
     test_matcher_args.cpp
+    test_sharding.cpp
 )
 target_link_libraries(cest_tests PRIVATE Cest::Cest)
 
@@ -184,6 +185,14 @@ if(CEST_WITH_TABULATE)
 endif()
 add_test(NAME cest_single_header_tests
          COMMAND cest_single_header_tests --no-cache)
+
+# Sharding: disjoint shards that together run every test, --shard and the
+# environment variables, empty shards.
+add_test(NAME sharding_scenarios
+         COMMAND ${CMAKE_COMMAND}
+                 -DEXE=$<TARGET_FILE:cest_tests>
+                 -DTOTAL=4
+                 -P ${CMAKE_CURRENT_SOURCE_DIR}/CheckShards.cmake)
 
 # Ordering: --seed / --no-random and the failure cache. The scenarios live in
 # CheckOrdering.cmake; each one runs in its own scratch directory.
