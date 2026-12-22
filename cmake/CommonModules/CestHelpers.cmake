@@ -447,8 +447,8 @@ macro(set_packages_properties)
     PROPERTIES
       URL "https://github.com/p-ranav/tabulate"
       DESCRIPTION "Table Maker for Modern C++"
-      TYPE REQUIRED
-      PURPOSE "Used by Console reporter"
+      TYPE OPTIONAL
+      PURPOSE "Bordered summary of ConsoleReporter(true) (CEST_WITH_TABULATE)"
   )
 
 endmacro()

@@ -95,7 +95,16 @@ cest_check_unsupported_build()
 
 # ---
 
-cest_find_package(tabulate CONFIG REQUIRED)
+# tabulate is optional: it only draws the bordered summary of
+# ConsoleReporter(/*useTable=*/true). Without it that summary falls back to the
+# default Jest-style one.
+find_package(tabulate CONFIG QUIET)
+option(CEST_WITH_TABULATE
+  "Use tabulate for the bordered console summary (ON when tabulate is found)"
+  ${tabulate_FOUND})
+if(CEST_WITH_TABULATE)
+  cest_find_package(tabulate CONFIG REQUIRED)
+endif()
 
 # ---
 
@@ -110,10 +119,10 @@ add_library(${Cest_ns}::${MockStrict_target} ALIAS ${MockStrict_target})
 
 # ---
 
-target_link_libraries(${Cest_target} 
-  INTERFACE 
-    tabulate::tabulate
-)
+if(CEST_WITH_TABULATE)
+  target_link_libraries(${Cest_target} INTERFACE tabulate::tabulate)
+  target_compile_definitions(${Cest_target} INTERFACE CEST_WITH_TABULATE)
+endif()
 
 target_link_libraries(${Mock_target} 
   INTERFACE 

@@ -142,6 +142,18 @@ cest_add_exit_code_test(location_in_test_body cest_location_fixture 1
 cest_add_exit_code_test(location_in_hook cest_location_fixture 1
   "beforeEach threw: expect[(]1[)][.]toBe[(]3[)][^a]+at [^ ]*test_location_fixture[.]cpp:13")
 
+# ConsoleReporter(true): a tabulate table with tabulate, the Jest-style
+# summary without it.
+add_executable(cest_table_fixture test_table_fixture.cpp)
+target_link_libraries(cest_table_fixture PRIVATE Cest::Cest)
+if(CEST_WITH_TABULATE)
+  cest_add_exit_code_test(console_summary_table cest_table_fixture 0
+    "CEST_HAS_TABULATE=1.*Metric[^\n]*Value.*Tests[^\n]*1 passed, 1 total")
+else()
+  cest_add_exit_code_test(console_summary_table cest_table_fixture 0
+    "CEST_HAS_TABULATE=0.*Tests: +1 passed, 1 total")
+endif()
+
 # Ordering: --seed / --no-random and the failure cache. The scenarios live in
 # CheckOrdering.cmake; each one runs in its own scratch directory.
 add_test(NAME ordering_scenarios
