@@ -1718,6 +1718,7 @@ private:
 
 #include <cstdint>
 #include <cstdlib>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -1793,13 +1794,17 @@ struct Options {
   bool Regex = false;            ///< `-e` / `--regex`: Filter is a regex.
   std::string Exact;             ///< `--exact=<path>`, empty = not given.
   ListFormat List = ListFormat::None; ///< `--list-tests[=text|json]`.
-  bool SummaryOnly = false;           ///< `--summary-only`: one summary line.
-  bool Randomize = true;              ///< Cleared by `--no-random`.
-  bool HasSeed = false;               ///< `--seed=<N>` was given.
-  std::uint64_t Seed = 0;             ///< Value of `--seed`.
-  bool FailedFirst = false;           ///< `--failed-first` / `-ff`.
-  bool FailedFirstOnly = false;       ///< `--failed-first-only`.
-  bool NoCache = false;               ///< `--no-cache`.
+  /// `--shard=<index>/<total>`, or CEST_SHARD_INDEX and CEST_TOTAL_SHARDS.
+  /// 0 / 0 = no sharding; otherwise 1 <= ShardIndex <= ShardTotal.
+  std::uint64_t ShardIndex = 0;
+  std::uint64_t ShardTotal = 0;
+  bool SummaryOnly = false;     ///< `--summary-only`: one summary line.
+  bool Randomize = true;        ///< Cleared by `--no-random`.
+  bool HasSeed = false;         ///< `--seed=<N>` was given.
+  std::uint64_t Seed = 0;       ///< Value of `--seed`.
+  bool FailedFirst = false;     ///< `--failed-first` / `-ff`.
+  bool FailedFirstOnly = false; ///< `--failed-first-only`.
+  bool NoCache = false;         ///< `--no-cache`.
   std::string CachePath = ".cest-cache"; ///< `--cache-path <dir>`.
   bool Help = false;
   std::string Error; ///< Non-empty when the command line is invalid.
@@ -1828,6 +1833,9 @@ inline const char *usage() {
          "                              exactly <path> (no pattern, no regex)\n"
          "  --list-tests[=text|json]    Print the tests that would run, one\n"
          "                              path per line (or JSON), and exit\n"
+         "  --shard=<index>/<total>     Run only the tests of shard <index>\n"
+         "                              (1-based) out of <total>. Same as\n"
+         "                              CEST_SHARD_INDEX / CEST_TOTAL_SHARDS\n"
          "  --summary-only              Print one line: PASS n FAIL n SKIP n "
          "DURATION s\n"
          "  --seed=<N>                  Seed for the random order "
@@ -1857,6 +1865,38 @@ inline bool parseMilliseconds(const std::string &text, long long &out) {
       return false;
   }
   out = std::strtoll(text.c_str(), nullptr, 10);
+  return true;
+}
+
+/// The value of an environment variable, or nothing when it is not set.
+inline std::optional<std::string> environment(const char *name) {
+#if defined(_WIN32)
+  char *value = nullptr;
+  std::size_t length = 0;
+  if (_dupenv_s(&value, &length, name) != 0 || value == nullptr)
+    return std::nullopt;
+  std::string out(value);
+  std::free(value);
+  return out;
+#else
+  const char *value = std::getenv(name);
+  if (value == nullptr)
+    return std::nullopt;
+  return std::string(value);
+#endif
+}
+
+/// Read a shard `<index>` and `<total>` into `opts`. Both are decimal
+/// numbers with 1 <= index <= total.
+inline bool parseShard(const std::string &index, const std::string &total,
+                       Options &opts) {
+  long long i = 0;
+  long long n = 0;
+  if (!parseMilliseconds(index, i) || !parseMilliseconds(total, n) || i < 1 ||
+      i > n)
+    return false;
+  opts.ShardIndex = static_cast<std::uint64_t>(i);
+  opts.ShardTotal = static_cast<std::uint64_t>(n);
   return true;
 }
 
@@ -2083,6 +2123,16 @@ inline Options parse(int argc, const char *const *argv) {
             "'--list-tests' expects 'text' or 'json', got '" + value + "'";
         return opts;
       }
+    } else if (name == "shard") {
+      const auto slash = value.find('/');
+      if (slash == std::string::npos ||
+          !detail::parseShard(value.substr(0, slash), value.substr(slash + 1),
+                              opts)) {
+        opts.Error = "'--shard' expects <index>/<total> with 1 <= index <= "
+                     "total, got '" +
+                     value + "'";
+        return opts;
+      }
     } else if (name == "seed") {
       long long seed = 0;
       if (!detail::parseMilliseconds(value, seed)) {
@@ -2101,6 +2151,19 @@ inline Options parse(int argc, const char *const *argv) {
     } else {
       opts.Error = "unknown option '--" + name + "'";
       return opts;
+    }
+  }
+
+  if (opts.ShardTotal == 0) {
+    const auto index = detail::environment("CEST_SHARD_INDEX");
+    const auto total = detail::environment("CEST_TOTAL_SHARDS");
+    if (index || total) {
+      if (!index || !total || !detail::parseShard(*index, *total, opts)) {
+        opts.Error = "CEST_SHARD_INDEX and CEST_TOTAL_SHARDS must both be "
+                     "set, with 1 <= index <= total (got '" +
+                     index.value_or("") + "' and '" + total.value_or("") + "')";
+        return opts;
+      }
     }
   }
 
@@ -3185,6 +3248,25 @@ public:
    * `(`, `[` or spaces. Every test with that path runs (two tests can share
    * one). Tests it excludes are counted like filtered ones.
    */
+  /// Run only the tests of shard `index` (1-based) out of `total`. A test
+  /// belongs to the shard `fnv1a(path) % total + 1`, so it stays on its
+  /// shard when other tests are added. Applied after the filter, before
+  /// ordering and focus. `total` = 0 turns sharding off.
+  void setShard(std::uint64_t index, std::uint64_t total) {
+    ShardIndex = index;
+    ShardTotal = total;
+  }
+
+  /// The shard (1-based) of a test path out of `total`.
+  static std::uint64_t shardOf(const std::string &path, std::uint64_t total) {
+    std::uint64_t hash = 14695981039346656037ULL; // FNV-1a, 64 bits
+    for (const char c : path) {
+      hash ^= static_cast<unsigned char>(c);
+      hash *= 1099511628211ULL;
+    }
+    return hash % total + 1;
+  }
+
   void setExactTest(const std::string &path) { ExactPath = path; }
 
   /// One test that would run, as listTests() reports it.
@@ -3293,6 +3375,7 @@ public:
 
     if (!opts.Exact.empty())
       setExactTest(opts.Exact);
+    setShard(opts.ShardIndex, opts.ShardTotal);
 
     if (!opts.Filter.empty()) {
       try {
@@ -3308,7 +3391,11 @@ public:
       const bool narrowed = !opts.Filter.empty() || !opts.Exact.empty();
       const auto tests = listTests();
       printTests(std::cout, tests, opts.List);
-      return narrowed && tests.empty() ? ExitNothingRan : ExitOk;
+      if (EmptyShard)
+        std::cerr << "cest: shard " << ShardIndex << "/" << ShardTotal
+                  << " has no tests; the other shards run them\n";
+      // An empty shard is not an error: the other shards have the tests.
+      return narrowed && tests.empty() && !EmptyShard ? ExitNothingRan : ExitOk;
     }
 
     setRandomOrder(opts.Randomize,
@@ -3429,6 +3516,11 @@ public:
       return ExitTestFailed;
     if (HookErrorCount > 0)
       return ExitHookThrew;
+    if (EmptyShard) {
+      std::cerr << "cest: shard " << ShardIndex << "/" << ShardTotal
+                << " has no tests; the other shards run them\n";
+      return ExitOk;
+    }
     if (filtering && Passed + Skipped == 0)
       return ExitNothingRan;
     return ExitOk;
@@ -3449,6 +3541,11 @@ private:
 
   std::string FilterPattern;
   std::string ExactPath;
+  std::uint64_t ShardIndex = 0;
+  std::uint64_t ShardTotal = 0;
+  /// Set by narrowTree: tests were left after the filter, and none of them
+  /// is in this shard.
+  bool EmptyShard = false;
   bool FilterIsRegex = false;
   std::regex FilterRegex;
 
@@ -3719,6 +3816,16 @@ private:
       excluded += applyFilter(Root, "", [&failedBefore](const std::string &p) {
         return failedBefore.count(p) > 0;
       });
+    }
+
+    EmptyShard = false;
+    if (ShardTotal > 0) {
+      filtering = true;
+      const bool hadTests = !Root.Tests.empty() || !Root.Children.empty();
+      excluded += applyFilter(Root, "", [this](const std::string &path) {
+        return shardOf(path, ShardTotal) == ShardIndex;
+      });
+      EmptyShard = hadTests && Root.Tests.empty() && Root.Children.empty();
     }
   }
 

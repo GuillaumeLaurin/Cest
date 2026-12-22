@@ -1030,6 +1030,25 @@ public:
    * `(`, `[` or spaces. Every test with that path runs (two tests can share
    * one). Tests it excludes are counted like filtered ones.
    */
+  /// Run only the tests of shard `index` (1-based) out of `total`. A test
+  /// belongs to the shard `fnv1a(path) % total + 1`, so it stays on its
+  /// shard when other tests are added. Applied after the filter, before
+  /// ordering and focus. `total` = 0 turns sharding off.
+  void setShard(std::uint64_t index, std::uint64_t total) {
+    ShardIndex = index;
+    ShardTotal = total;
+  }
+
+  /// The shard (1-based) of a test path out of `total`.
+  static std::uint64_t shardOf(const std::string &path, std::uint64_t total) {
+    std::uint64_t hash = 14695981039346656037ULL; // FNV-1a, 64 bits
+    for (const char c : path) {
+      hash ^= static_cast<unsigned char>(c);
+      hash *= 1099511628211ULL;
+    }
+    return hash % total + 1;
+  }
+
   void setExactTest(const std::string &path) { ExactPath = path; }
 
   /// One test that would run, as listTests() reports it.
@@ -1138,6 +1157,7 @@ public:
 
     if (!opts.Exact.empty())
       setExactTest(opts.Exact);
+    setShard(opts.ShardIndex, opts.ShardTotal);
 
     if (!opts.Filter.empty()) {
       try {
@@ -1153,7 +1173,11 @@ public:
       const bool narrowed = !opts.Filter.empty() || !opts.Exact.empty();
       const auto tests = listTests();
       printTests(std::cout, tests, opts.List);
-      return narrowed && tests.empty() ? ExitNothingRan : ExitOk;
+      if (EmptyShard)
+        std::cerr << "cest: shard " << ShardIndex << "/" << ShardTotal
+                  << " has no tests; the other shards run them\n";
+      // An empty shard is not an error: the other shards have the tests.
+      return narrowed && tests.empty() && !EmptyShard ? ExitNothingRan : ExitOk;
     }
 
     setRandomOrder(opts.Randomize,
@@ -1274,6 +1298,11 @@ public:
       return ExitTestFailed;
     if (HookErrorCount > 0)
       return ExitHookThrew;
+    if (EmptyShard) {
+      std::cerr << "cest: shard " << ShardIndex << "/" << ShardTotal
+                << " has no tests; the other shards run them\n";
+      return ExitOk;
+    }
     if (filtering && Passed + Skipped == 0)
       return ExitNothingRan;
     return ExitOk;
@@ -1294,6 +1323,11 @@ private:
 
   std::string FilterPattern;
   std::string ExactPath;
+  std::uint64_t ShardIndex = 0;
+  std::uint64_t ShardTotal = 0;
+  /// Set by narrowTree: tests were left after the filter, and none of them
+  /// is in this shard.
+  bool EmptyShard = false;
   bool FilterIsRegex = false;
   std::regex FilterRegex;
 
@@ -1564,6 +1598,16 @@ private:
       excluded += applyFilter(Root, "", [&failedBefore](const std::string &p) {
         return failedBefore.count(p) > 0;
       });
+    }
+
+    EmptyShard = false;
+    if (ShardTotal > 0) {
+      filtering = true;
+      const bool hadTests = !Root.Tests.empty() || !Root.Children.empty();
+      excluded += applyFilter(Root, "", [this](const std::string &path) {
+        return shardOf(path, ShardTotal) == ShardIndex;
+      });
+      EmptyShard = hadTests && Root.Tests.empty() && Root.Children.empty();
     }
   }
 
