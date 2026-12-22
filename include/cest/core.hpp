@@ -632,8 +632,13 @@ public:
    */
   void beginTestSuiteFile(const std::string &file,
                           const std::string &name = std::string()) {
-    TestSuiteFileStack.push_back(file);
-    TestSuiteRootMarkers.push_back(Root.Children.size());
+    // The file's wrapper is the current suite for the whole TEST_SUITE body,
+    // so an `it` or a hook written directly in it (outside any `describe`)
+    // belongs to this file instead of the global Root.
+    utils::Suite wrapper;
+    wrapper.File = file;
+    wrapper.IsTestSuiteRoot = true;
+    Stack.push_back(std::move(wrapper));
 
     if (name.empty())
       return;
@@ -647,43 +652,33 @@ public:
   }
 
   void endTestSuiteFile() {
-    std::size_t startIdx = TestSuiteRootMarkers.back();
-    TestSuiteRootMarkers.pop_back();
-    std::string file = TestSuiteFileStack.back();
-    TestSuiteFileStack.pop_back();
+    utils::Suite wrapper = std::move(Stack.back());
+    Stack.pop_back();
 
     utils::Suite *existing = nullptr;
-    for (std::size_t i = 0; i < startIdx; ++i) {
-      if (Root.Children[i].IsTestSuiteRoot && Root.Children[i].File == file) {
-        existing = &Root.Children[i];
+    for (auto &child : Root.Children) {
+      if (child.IsTestSuiteRoot && child.File == wrapper.File) {
+        existing = &child;
         break;
       }
     }
 
-    if (existing != nullptr) {
-      for (std::size_t i = startIdx; i < Root.Children.size(); ++i) {
-        existing->Children.push_back(std::move(Root.Children[i]));
-        if (existing->Children.back().Focussed ||
-            existing->Children.back().HasFocussedDescendant) {
-          existing->HasFocussedDescendant = true;
-        }
-      }
-      Root.Children.resize(startIdx);
+    if (existing == nullptr) {
+      Root.Children.push_back(std::move(wrapper));
       return;
     }
 
-    utils::Suite wrapper;
-    wrapper.File = std::move(file);
-    wrapper.IsTestSuiteRoot = true;
-    for (std::size_t i = startIdx; i < Root.Children.size(); ++i) {
-      wrapper.Children.push_back(std::move(Root.Children[i]));
-      if (wrapper.Children.back().Focussed ||
-          wrapper.Children.back().HasFocussedDescendant) {
-        wrapper.HasFocussedDescendant = true;
-      }
-    }
-    Root.Children.resize(startIdx);
-    Root.Children.push_back(std::move(wrapper));
+    // Several TEST_SUITEs in one file share one wrapper.
+    auto append = [](auto &into, auto &from) {
+      for (auto &item : from)
+        into.push_back(std::move(item));
+    };
+    append(existing->Tests, wrapper.Tests);
+    append(existing->Children, wrapper.Children);
+    append(existing->BeforeAll, wrapper.BeforeAll);
+    append(existing->AfterAll, wrapper.AfterAll);
+    append(existing->BeforeEach, wrapper.BeforeEach);
+    append(existing->AfterEach, wrapper.AfterEach);
   }
 
   void addTest(const std::string &name, Void function) {
@@ -959,8 +954,6 @@ private:
   utils::Suite Root;
   std::vector<utils::Suite> Stack;
   std::vector<std::shared_ptr<reporters::IReporter>> Reporters;
-  std::vector<std::string> TestSuiteFileStack;
-  std::vector<std::size_t> TestSuiteRootMarkers;
   std::set<std::string> SeenSuiteNames;
   std::vector<std::string> DuplicateSuiteWarnings;
 
