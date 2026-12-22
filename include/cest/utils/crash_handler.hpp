@@ -159,7 +159,8 @@ private:
     action.sa_handler = &onSignal;
     sigemptyset(&action.sa_mask);
     // SA_RESETHAND: a crash inside the report itself ends the process.
-    action.sa_flags = SA_ONSTACK | SA_RESETHAND;
+    // glibc defines SA_RESETHAND as an unsigned constant.
+    action.sa_flags = static_cast<int>(SA_ONSTACK | SA_RESETHAND);
     for (int i = 0; i < 5; ++i)
       ::sigaction(Signals[i], &action, &s.Previous[i]);
   }
