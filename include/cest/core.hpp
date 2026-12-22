@@ -1361,7 +1361,22 @@ inline void afterEach(Void function) {
   static CEST_CAT(CestSuiteReg_, Id) CEST_CAT(cest_suite_reg_, Id);            \
   }                                                                            \
   static void CEST_CAT(cest_suite_fn_, Id)()
-#define TEST_SUITE(Name) CEST_TEST_SUITE_IMPL(Name, __COUNTER__)
+/// Clang 21+ reports `__COUNTER__` as a C2y extension under -pedantic, which
+/// -pedantic-errors turns into an error in the user's test file.
+#if defined(__clang__) && defined(__has_warning)
+#if __has_warning("-Wc2y-extensions")
+#define CEST_COUNTER_PUSH_                                                     \
+  _Pragma("clang diagnostic push")                                             \
+      _Pragma("clang diagnostic ignored \"-Wc2y-extensions\"")
+#define CEST_COUNTER_POP_ _Pragma("clang diagnostic pop")
+#endif
+#endif
+#ifndef CEST_COUNTER_PUSH_
+#define CEST_COUNTER_PUSH_
+#define CEST_COUNTER_POP_
+#endif
+#define TEST_SUITE(Name)                                                       \
+  CEST_COUNTER_PUSH_ CEST_TEST_SUITE_IMPL(Name, __COUNTER__) CEST_COUNTER_POP_
 } // namespace cest
 
 #define CEST_MATCHER(Name, Type, Predicate, Description)                       \
