@@ -34,6 +34,13 @@ target_link_libraries(cest_focus_tests PRIVATE Cest::Cest)
 add_executable(cest_mock_tests test_mock.cpp)
 target_link_libraries(cest_mock_tests PRIVATE Cest::Mock)
 
+# VTableGuard edits virtual tables, not code, so it runs everywhere and in
+# every configuration.
+add_executable(cest_vtable_guard_tests test_vtable_guard.cpp)
+target_link_libraries(cest_vtable_guard_tests PRIVATE Cest::Mock)
+add_test(NAME cest_vtable_guard_tests
+         COMMAND cest_vtable_guard_tests --no-cache)
+
 # Hot-patch tests are only built and run where hot-patching actually works.
 # - macOS: blocked by W^X enforcement on the __TEXT segment.
 # - Release builds: optimizer can bypass patches (constant propagation,

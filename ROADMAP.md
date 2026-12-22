@@ -114,19 +114,9 @@ This is the base of 1.7, 1.9 and 2.5. Tracked in #61.
 >
 > A `hotpatchMethod()` overload was also added for non-virtual member functions. See the README "Tier B: `hotpatch()`" section for the full user-facing docs.
 
-### 3.2 🟢 Per-instance mocking of virtual methods (`VTableGuard`)
+### 3.2 ✅ Per-instance mocking of virtual methods (`VTableGuard`)
 
-Hot-patching today rewrites function code, which is shared across all instances of a class. For virtual methods, that's the wrong granularity — most tests want to swap behavior on a single instance without affecting siblings.
-
-- `VTableGuard::forInstance(instance, &Class::method, &replacement)` — copies the original vtable into a heap buffer, modifies one slot in the copy, and points the instance's vptr at the copy. Other instances are unaffected. Restores the vptr on guard destruction.
-- `VTableGuard::forClass(any_instance, &Class::method, &replacement)` — modifies the actual class vtable in place. Affects all instances. Use sparingly; useful for global stubs.
-- Slot index extraction works automatically on Itanium ABI (Linux, macOS — GCC and Clang). On MSVC, the slot index must be passed explicitly via `forInstanceSlot(instance, slot, replacement)` because MSVC's pointer-to-virtual-member is a generated thunk, not an encoded index.
-
-**Caveats to document:** the guard must not outlive the instance (its destructor restores the vptr, which would write into freed memory); single-vptr layout is assumed (multiple inheritance with multiple sub-objects requires adjusting the instance pointer to the right sub-object); the swapped vtable is a copy, so RTTI on the patched instance still returns the original `type_info`.
-
-**Implementation notes.** This is a separate tool from `hotpatch` — it doesn't touch executable memory at all, just data. No `VirtualProtect` / `mprotect` needed for the per-instance variant; the class-wide variant does need write access to the vtable section.
-
-Tracked in #71.
+> **Done** (#71). `VTableGuard::forInstance(instance, &Class::method, &replacement)` copies the instance's virtual table to the heap, replaces one slot in the copy, and points the instance's vptr at it. Other instances are unaffected, and the vptr is restored when the guard is destroyed. `VTableGuard::forClass` replaces the slot in the class's own table. Slots are read from the member pointer on the Itanium ABI. With the MSVC ABI, `forInstanceSlot` / `forClassSlot` take the slot explicitly. No code is modified, so it works in every build configuration and on macOS. See the README section "Virtual methods: VTableGuard".
 
 ### 3.3 ✅ Spy on existing callables
 
