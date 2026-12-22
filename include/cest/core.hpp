@@ -89,7 +89,18 @@ template <typename T> inline constexpr bool is_pair_v = is_pair<T>::value;
 template <typename T>
 concept StringLike = std::is_convertible_v<const T &, std::string_view>;
 
+template <typename T> bool isNullCString(const T &v) {
+  if constexpr (std::is_same_v<std::decay_t<T>, const char *> ||
+                std::is_same_v<std::decay_t<T>, char *>) {
+    return static_cast<const char *>(v) == nullptr;
+  } else {
+    return false;
+  }
+}
+
 template <typename T> std::string toStringSafe(const T &v) {
+  if (isNullCString(v))
+    return "nullptr";
   if constexpr (is_container_v<T> && !std::is_same_v<T, std::string>) {
     std::string result = "[";
     auto iter = v.begin();
@@ -158,6 +169,29 @@ private:
   std::vector<FieldCheck> Checks;
 };
 
+namespace detail {
+
+/// `char *` / `const char *`: compared by content, not by address.
+template <typename T>
+concept CString = std::is_same_v<std::decay_t<T>, const char *> ||
+                  std::is_same_v<std::decay_t<T>, char *>;
+
+/// `a == b`, except for two C strings, which are compared by content (two
+/// null pointers are equal, a null pointer equals no string).
+template <typename A, typename B> bool valueEquals(const A &a, const B &b) {
+  if constexpr (CString<A> && CString<B>) {
+    const char *x = a;
+    const char *y = b;
+    if (x == nullptr || y == nullptr)
+      return x == y;
+    return std::strcmp(x, y) == 0;
+  } else {
+    return a == b;
+  }
+}
+
+} // namespace detail
+
 template <typename Actual, typename Derived> class AbsExpectation {
 public:
   AbsExpectation(Actual value, bool negated = false)
@@ -197,7 +231,7 @@ public:
                   std::is_floating_point_v<Expected>) {
       eq = (std::memcmp(&this->Value, &expected, sizeof(Actual)) == 0);
     } else {
-      eq = (this->Value == expected);
+      eq = detail::valueEquals(this->Value, expected);
     }
     if (eq == this->Negated)
       this->fail("toBe", detail::toStringSafe(expected), diffFor(expected));
@@ -209,7 +243,7 @@ public:
                   std::is_floating_point_v<Expected>) {
       eq = (std::memcmp(&this->Value, &expected, sizeof(Actual)) == 0);
     } else {
-      eq = (this->Value == expected);
+      eq = detail::valueEquals(this->Value, expected);
     }
     if (eq == this->Negated)
       this->fail("toEqual", detail::toStringSafe(expected), diffFor(expected));
@@ -220,7 +254,8 @@ public:
     using A = std::remove_cv_t<std::remove_reference_t<Actual>>;
     using E = std::remove_cv_t<std::remove_reference_t<Expected>>;
 
-    if constexpr (!std::is_same_v<A, E>) {
+    constexpr bool bothCStrings = detail::CString<A> && detail::CString<E>;
+    if constexpr (!std::is_same_v<A, E> && !bothCStrings) {
       if (!this->Negated)
         this->fail("toStrictEqual", detail::toStringSafe(expected));
       return;
@@ -409,7 +444,7 @@ public:
   void toContain(const Needle &needle) const {
     bool found = false;
     for (const auto &actual : this->Value) {
-      if (actual == needle) {
+      if (detail::valueEquals(actual, needle)) {
         found = true;
         break;
       }
@@ -475,7 +510,7 @@ private:
           return false;
       return true;
     } else {
-      return a == b;
+      return detail::valueEquals(a, b);
     }
   }
 
@@ -487,6 +522,11 @@ private:
     using A = std::remove_cv_t<std::remove_reference_t<Actual>>;
     using E = std::remove_cv_t<std::remove_reference_t<Expected>>;
     if constexpr (detail::StringLike<A> && detail::StringLike<E>) {
+      if constexpr (detail::CString<A> || detail::CString<E>) {
+        if (detail::isNullCString(this->Value) ||
+            detail::isNullCString(expected))
+          return std::string();
+      }
       return detail::stringDiff(std::string(std::string_view(this->Value)),
                                 std::string(std::string_view(expected)));
     } else if constexpr (is_container_v<A> && is_container_v<E>) {

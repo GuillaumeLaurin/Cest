@@ -150,7 +150,7 @@ the same translation unit.
 
 ### Equality
 
-`toBe(expected)` — passes if `value == expected` (using `operator==`).
+`toBe(expected)` — passes if `value == expected` (using `operator==`). Two C strings (`char *` / `const char *`, string literals included) are compared by content, not by address: `expect(s.c_str()).toBe("abc")` passes when `s` holds `"abc"`. A null pointer equals only another null pointer, and prints as `nullptr`. The same applies to `toEqual`, `toStrictEqual` (a string literal and a `const char *` count as the same type) and `toContain`.
 
 `toEqual(expected)` — alias for `toBe`; use when the intent is deep-value equality rather than identity.
 
