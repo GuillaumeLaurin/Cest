@@ -48,9 +48,9 @@ A pragmatic plan for turning Cest from a working Jest-style test library into so
 
 This is the base of 1.7, 1.9 and 2.5.
 
-### 1.7 🟡 Per-test timeouts
+### 1.7 ✅ Per-test timeouts
 
-`it(name, fn, {.timeout = 500ms})`, a per-`describe` default and `--timeout=<ms>`. A watchdog reports the hung test by name; since a C++ thread cannot be cancelled, it ends the process (or, with `--isolate`, only the child). Tracked in #62.
+> **Done** (#62). `it(name, fn, {.Timeout = 500ms})`, `cest::setTimeout(2s)` in a `describe`, and `--timeout=<ms>`. The most specific one wins. A watchdog thread reports a test that runs past its limit by name (`timed out after 500 ms`), lets the reporters finish, and ends the process with exit code `4`. With `--isolate`, only the child ends and the run goes on. The limit covers the test and its `beforeEach` / `afterEach`. See the README section "Timeouts".
 
 ### 1.8 ✅ Sharding
 

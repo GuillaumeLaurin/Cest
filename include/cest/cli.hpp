@@ -47,6 +47,7 @@ struct Options {
   bool FailedFirstOnly = false; ///< `--failed-first-only`.
   bool NoCache = false;         ///< `--no-cache`.
   bool Isolate = false;         ///< `--isolate`: one process per test.
+  long long TimeoutMs = 0;      ///< `--timeout=<ms>`, 0 = none.
   /// `--cest-isolated-child`: this process runs one test for an
   /// `--isolate` parent and reports to it on stdout. Internal.
   bool IsolatedChild = false;
@@ -94,6 +95,10 @@ inline const char *usage() {
          "(default: .cest-cache)\n"
          "  --no-cache                  Neither read nor write the failure "
          "cache\n"
+         "  --timeout=<ms>              Fail a test that runs longer than "
+         "<ms>\n"
+         "                              (default for tests without their "
+         "own)\n"
          "  --isolate                   Run every test in its own process, "
          "so a\n"
          "                              crash fails that test only\n"
@@ -379,6 +384,14 @@ inline Options parse(int argc, const char *const *argv) {
       } else {
         opts.Error =
             "'--list-tests' expects 'text' or 'json', got '" + value + "'";
+        return opts;
+      }
+    } else if (name == "timeout") {
+      if (!detail::parseMilliseconds(value, opts.TimeoutMs) ||
+          opts.TimeoutMs == 0) {
+        opts.Error = "'--timeout' expects a positive number of milliseconds, "
+                     "got '" +
+                     value + "'";
         return opts;
       }
     } else if (name == "shard") {

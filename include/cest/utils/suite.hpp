@@ -5,6 +5,7 @@
 
 #include "cest/types.hpp"
 
+#include <chrono>
 #include <string>
 #include <vector>
 
@@ -25,6 +26,8 @@ struct Suite {
   bool Focussed = false;
   bool HasFocussedDescendant = false;
   bool IsTestSuiteRoot = false;
+  /// Default timeout of its tests and nested describes; 0 = inherited.
+  std::chrono::milliseconds Timeout{0};
 };
 
 } // namespace utils

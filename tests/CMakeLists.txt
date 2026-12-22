@@ -221,6 +221,27 @@ if(NOT CMAKE_CXX_FLAGS MATCHES "-fsanitize")
                    -P ${CMAKE_CURRENT_SOURCE_DIR}/CheckCrashJUnit.cmake)
 endif()
 
+# Timeouts: the most specific timeout applies (it options, then
+# cest::setTimeout, then --timeout); a test past it is reported by name and
+# ends the run with 4, or with --isolate fails alone.
+add_executable(cest_timeout_fixture test_timeout_fixture.cpp)
+target_link_libraries(cest_timeout_fixture PRIVATE Cest::Cest)
+cest_add_exit_code_test(timeout_own cest_timeout_fixture 4
+  "test \"own[.]hangs\" timed out after 200 ms" --filter=own)
+cest_add_exit_code_test(timeout_describe cest_timeout_fixture 4
+  "test \"suite default[.]hangs\" timed out after 100 ms" "--filter=suite default")
+cest_add_exit_code_test(timeout_command_line cest_timeout_fixture 4
+  "test \"plain[.]sleeps\" timed out after 100 ms" --filter=plain --timeout=100)
+cest_add_exit_code_test(timeout_no_limit cest_timeout_fixture 0
+  "Tests: +1 passed" --filter=plain)
+cest_add_exit_code_test(timeout_most_specific cest_timeout_fixture 0
+  "Tests: +2 passed" "--filter=fast|specific" -e --timeout=10)
+cest_add_exit_code_test(timeout_junit cest_timeout_fixture 4
+  "timed out after 200 ms" --filter=own --reporter=junit:timeout_junit.xml)
+cest_add_exit_code_test(timeout_isolate cest_timeout_fixture 1
+  "timed out after 200 ms.*timed out after 100 ms.*timed out after 100 ms.*Tests: +3 failed, 2 passed, 5 total"
+  --isolate --no-random --timeout=100)
+
 # Sharding: disjoint shards that together run every test, --shard and the
 # environment variables, empty shards.
 add_test(NAME sharding_scenarios
