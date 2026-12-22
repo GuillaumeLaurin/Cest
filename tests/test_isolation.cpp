@@ -34,6 +34,26 @@ TEST_SUITE("isolation") {
     });
   });
 
+  cest::describe("--timeout", []() {
+    cest::it("reads a number of milliseconds", []() {
+      cest::expect(parseArgs({"--timeout=250"}).TimeoutMs).toBe(250LL);
+      cest::expect(parseArgs({}).TimeoutMs).toBe(0LL);
+    });
+
+    cest::it("rejects zero and non-numbers", []() {
+      for (const char *bad :
+           {"--timeout=0", "--timeout=abc", "--timeout=", "--timeout=-5"}) {
+        cest::expect(parseArgs({bad}).Error.find("'--timeout' expects") !=
+                     std::string::npos)
+            .toBe(true);
+      }
+    });
+
+    cest::it("is off in TestOptions by default", []() {
+      cest::expect(cest::TestOptions{}.Timeout.count()).toBe(0LL);
+    });
+  });
+
   cest::describe("child result lines", []() {
     cest::it("round-trip messages with newlines and backslashes", []() {
       const std::string message = "expect(1).toBe(2)\n  at a\\b.cpp:3\r";

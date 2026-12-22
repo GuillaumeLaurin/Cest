@@ -1012,6 +1012,7 @@ Every binary that defines `CEST_MAIN` accepts these options:
 | `--no-cache` | Neither read nor write the failure cache. |
 | `--shard=<index>/<total>` | Run only the tests of one shard (see "Sharding"). |
 | `--isolate` | Run every test in its own process, so a crash fails that test only (see "Crashes and `--isolate`"). |
+| `--timeout=<ms>` | Fail a test that runs longer than `<ms>` milliseconds, when neither the test nor its `describe` sets a timeout (see "Timeouts"). |
 | `-h`, `--help` | Print the usage. |
 
 ```bash
@@ -1175,6 +1176,31 @@ The tests after the crash do not run. To keep going, use `--isolate`:
 
 If you write your own `main` and call `Runner::run(argc, argv)`, `--isolate` works as long as the binary accepts the same arguments when it is run again.
 
+### Timeouts
+
+A test that deadlocks or loops forever used to hang the run until CI killed it, with no clue about which test hung. A timeout fails it instead.
+
+```cpp
+using namespace std::chrono_literals;
+
+it("answers quickly", [] { /* ... */ }, {.Timeout = 500ms});
+
+describe("network", [] {
+  cest::setTimeout(2s);   // default for the tests of this describe, and of nested ones
+  it("downloads", [] { /* ... */ });
+});
+```
+
+```bash
+./cest_tests --timeout=5000   # default for every other test, in milliseconds
+```
+
+- **Which timeout applies:** the most specific one. First the test's own (`{.Timeout = ...}`, also on `it.skip` / `it.only`), then the nearest `cest::setTimeout` of an enclosing `describe` or `TEST_SUITE`, then `--timeout`. `0` means "inherit".
+- **What it covers:** the test body and its `beforeEach` / `afterEach` hooks, like the duration shown by the console reporter.
+- **When a test times out:** a C++ thread cannot be stopped safely, so a watchdog thread reports `cest: test "network.downloads" timed out after 2000 ms`. It fails the test, lets the reporters finish (the JUnit file is written), and ends the process with exit code `4`, like a crash. The tests after it do not run.
+- **With `--isolate`:** only the child running that test ends, and the run goes on (exit code `1`). `--timeout` is passed on to the children.
+- **Cost:** the watchdog thread only exists when some timeout is set.
+
 ### CTest and IDE integration
 
 `cest_discover_tests()` registers one CTest test per `it`, like CMake's `gtest_discover_tests()`. `ctest -R` can then run a single test, CTest's `-j` runs them in parallel, and IDE test explorers built on CTest list each test (VS Code with CMake Tools or C++ TestMate, CLion, Visual Studio).
@@ -1216,7 +1242,7 @@ Every test then runs in its own process, so a test must not depend on another on
 | `1` | At least one test failed. This includes a `beforeEach` / `afterEach` that threw, because it fails the test it belongs to. |
 | `2` | The command line is invalid, **or** `--filter` / `--exact` matched no test (also with `--list-tests`). Tell them apart with the message on standard error / the `Filtered:` line. An empty shard is not an error: it exits with `0`. |
 | `3` | A `beforeAll` / `afterAll` threw and no test failed. |
-| `4` | A test or hook crashed (segmentation fault, `abort()`, unhandled Windows exception), without `--isolate`. See "Crashes and `--isolate`". |
+| `4` | A test or hook crashed (segmentation fault, `abort()`, unhandled Windows exception), or a test timed out, without `--isolate`. See "Crashes and `--isolate`" and "Timeouts". |
 
 If a test failed *and* a hook threw, the code is `1`. A throwing hook does not abort the run: the remaining tests still execute and the error is reported next to them.
 

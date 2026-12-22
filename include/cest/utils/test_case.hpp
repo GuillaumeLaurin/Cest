@@ -3,6 +3,7 @@
 
 #include "cest/types.hpp"
 
+#include <chrono>
 #include <string>
 
 namespace cest {
@@ -14,6 +15,8 @@ struct TestCase {
   Void Function;
   bool Skipped = false;
   bool Focussed = false;
+  /// 0 = use the describe's or the command line's (see cest::setTimeout).
+  std::chrono::milliseconds Timeout{0};
 };
 
 } // namespace utils

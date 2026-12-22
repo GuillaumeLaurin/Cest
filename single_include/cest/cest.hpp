@@ -157,6 +157,7 @@ typedef struct Regex {
 #define CEST_UTILS_TEST_CASE_HPP
 
 
+#include <chrono>
 #include <string>
 
 namespace cest {
@@ -168,6 +169,8 @@ struct TestCase {
   Void Function;
   bool Skipped = false;
   bool Focussed = false;
+  /// 0 = use the describe's or the command line's (see cest::setTimeout).
+  std::chrono::milliseconds Timeout{0};
 };
 
 } // namespace utils
@@ -178,6 +181,7 @@ struct TestCase {
 // ---- end include/cest/utils/test_case.hpp ----
 
 
+#include <chrono>
 #include <string>
 #include <vector>
 
@@ -198,6 +202,8 @@ struct Suite {
   bool Focussed = false;
   bool HasFocussedDescendant = false;
   bool IsTestSuiteRoot = false;
+  /// Default timeout of its tests and nested describes; 0 = inherited.
+  std::chrono::milliseconds Timeout{0};
 };
 
 } // namespace utils
@@ -1831,6 +1837,7 @@ struct Options {
   bool FailedFirstOnly = false; ///< `--failed-first-only`.
   bool NoCache = false;         ///< `--no-cache`.
   bool Isolate = false;         ///< `--isolate`: one process per test.
+  long long TimeoutMs = 0;      ///< `--timeout=<ms>`, 0 = none.
   /// `--cest-isolated-child`: this process runs one test for an
   /// `--isolate` parent and reports to it on stdout. Internal.
   bool IsolatedChild = false;
@@ -1878,6 +1885,10 @@ inline const char *usage() {
          "(default: .cest-cache)\n"
          "  --no-cache                  Neither read nor write the failure "
          "cache\n"
+         "  --timeout=<ms>              Fail a test that runs longer than "
+         "<ms>\n"
+         "                              (default for tests without their "
+         "own)\n"
          "  --isolate                   Run every test in its own process, "
          "so a\n"
          "                              crash fails that test only\n"
@@ -2163,6 +2174,14 @@ inline Options parse(int argc, const char *const *argv) {
       } else {
         opts.Error =
             "'--list-tests' expects 'text' or 'json', got '" + value + "'";
+        return opts;
+      }
+    } else if (name == "timeout") {
+      if (!detail::parseMilliseconds(value, opts.TimeoutMs) ||
+          opts.TimeoutMs == 0) {
+        opts.Error = "'--timeout' expects a positive number of milliseconds, "
+                     "got '" +
+                     value + "'";
         return opts;
       }
     } else if (name == "shard") {
@@ -2766,6 +2785,7 @@ private:
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -2775,12 +2795,14 @@ private:
 #include <iostream>
 #include <iterator>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <regex>
 #include <set>
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -4055,6 +4077,22 @@ public:
   /// run again with `--exact=<path>`, so a crash fails that test only.
   void setIsolate(bool isolate) { Isolate = isolate; }
 
+  /// Timeout of the tests that set none, and whose describes set none
+  /// (`--timeout=<ms>`). 0 = no timeout.
+  void setDefaultTimeout(std::chrono::milliseconds timeout) {
+    DefaultTimeout = timeout;
+  }
+
+  /// cest::setTimeout: the default timeout of the describe being registered.
+  void setSuiteTimeout(std::chrono::milliseconds timeout) {
+    currentSuite().Timeout = timeout;
+  }
+
+  /// The options of the test registered last (it(name, fn, options)).
+  void setLastTestTimeout(std::chrono::milliseconds timeout) {
+    currentSuite().Tests.back().Timeout = timeout;
+  }
+
   /**
    * @brief Run with command-line options (see cest/cli.hpp for the flags).
    * @return See ExitCode.
@@ -4103,6 +4141,7 @@ public:
 
     Isolate = opts.Isolate;
     IsolatedChild = opts.IsolatedChild;
+    DefaultTimeout = std::chrono::milliseconds(opts.TimeoutMs);
     if (IsolatedChild) {
       // Report to the --isolate parent only; see ChildReporter.
       clearReporters();
@@ -4206,7 +4245,13 @@ public:
       Executable = utils::currentExecutable();
     {
       utils::CrashHandler crashHandler(&Runner::onCrash, this);
+      // In the --isolate parent, the children time their own tests.
+      const bool watch = !Isolate && hasTimeouts(Root);
+      if (watch)
+        startWatchdog();
       runSuite(Root, 0, {}, {});
+      if (watch)
+        stopWatchdog();
     }
 
     if (filtering) {
@@ -4289,6 +4334,17 @@ private:
   const utils::Suite *CurrentHookSuite = nullptr;
   std::string CurrentHook;
   std::vector<std::pair<const utils::Suite *, int>> OpenSuites;
+
+  // Timeouts: the effective timeout of each open suite, and the watchdog.
+  std::chrono::milliseconds DefaultTimeout{0};
+  std::vector<std::chrono::milliseconds> SuiteTimeouts;
+  std::thread Watchdog;
+  std::mutex WatchMutex;
+  std::condition_variable WatchChanged;
+  bool WatchArmed = false;
+  bool WatchStop = false;
+  std::chrono::steady_clock::time_point WatchDeadline;
+  std::chrono::milliseconds WatchLimit{0};
   std::vector<std::string> PreviousFailures;
   bool HasFocus = false;
 
@@ -4395,6 +4451,9 @@ private:
     }
 
     PathStack.push_back(s.Name);
+    SuiteTimeouts.push_back(s.Timeout.count() > 0   ? s.Timeout
+                            : SuiteTimeouts.empty() ? DefaultTimeout
+                                                    : SuiteTimeouts.back());
 
     int childDepth = isReportable ? depth + 1 : depth;
     // The IsTestSuiteRoot wrapper is transparent to indentation: its children
@@ -4450,6 +4509,10 @@ private:
       CurrentTest = &t;
       CurrentTestPath = utils::joinTestPath(currentPath(), t.Name);
       CurrentStart = start;
+      const auto timeout =
+          t.Timeout.count() > 0 ? t.Timeout : SuiteTimeouts.back();
+      if (timeout.count() > 0)
+        armWatchdog(start, timeout);
 
       if (!runHooks(effectiveBefore, s, "beforeEach", beforeEachErr)) {
         ok = false;
@@ -4481,6 +4544,8 @@ private:
 
       // The measured time covers the test body and its beforeEach /
       // afterEach hooks.
+      if (timeout.count() > 0)
+        disarmWatchdog();
       const auto end = std::chrono::steady_clock::now();
       const auto duration =
           std::chrono::duration_cast<std::chrono::nanoseconds>(end - start);
@@ -4528,6 +4593,7 @@ private:
     }
 
     PathStack.pop_back();
+    SuiteTimeouts.pop_back();
 
     if (isReportable) {
       OpenSuites.pop_back();
@@ -4539,6 +4605,89 @@ private:
   /// CrashHandler callback: see reportCrash.
   static void onCrash(const std::string &crash, void *context) {
     static_cast<Runner *>(context)->reportCrash(crash);
+  }
+
+  /// Whether any test or describe sets a timeout, or --timeout was given.
+  bool hasTimeouts(const utils::Suite &s) const {
+    if (DefaultTimeout.count() > 0 || s.Timeout.count() > 0)
+      return true;
+    for (const auto &t : s.Tests) {
+      if (t.Timeout.count() > 0)
+        return true;
+    }
+    for (const auto &c : s.Children) {
+      if (hasTimeouts(c))
+        return true;
+    }
+    return false;
+  }
+
+  /// The watchdog thread waits for the deadline of the running test. A C++
+  /// thread cannot be stopped from outside, so a test that runs past its
+  /// deadline is reported, and the process ends (see reportTimeout).
+  void startWatchdog() {
+    WatchStop = false;
+    WatchArmed = false;
+    Watchdog = std::thread([this]() {
+      std::unique_lock<std::mutex> lock(WatchMutex);
+      while (!WatchStop) {
+        if (!WatchArmed) {
+          WatchChanged.wait(lock);
+          continue;
+        }
+        if (WatchChanged.wait_until(lock, WatchDeadline) ==
+                std::cv_status::timeout &&
+            WatchArmed && std::chrono::steady_clock::now() >= WatchDeadline)
+          reportTimeout(); // Ends the process, with the lock held.
+      }
+    });
+  }
+
+  void stopWatchdog() {
+    {
+      std::lock_guard<std::mutex> lock(WatchMutex);
+      WatchStop = true;
+    }
+    WatchChanged.notify_all();
+    Watchdog.join();
+  }
+
+  void armWatchdog(std::chrono::steady_clock::time_point start,
+                   std::chrono::milliseconds limit) {
+    {
+      std::lock_guard<std::mutex> lock(WatchMutex);
+      WatchArmed = true;
+      WatchDeadline = start + limit;
+      WatchLimit = limit;
+    }
+    WatchChanged.notify_all();
+  }
+
+  /// Once this returns, the watchdog can no longer report this test.
+  void disarmWatchdog() {
+    {
+      std::lock_guard<std::mutex> lock(WatchMutex);
+      WatchArmed = false;
+    }
+    WatchChanged.notify_all();
+  }
+
+  /// On the watchdog thread, with WatchMutex held: the running test failed
+  /// by timing out. The main thread is still inside the test, and only
+  /// takes WatchMutex after it, so it cannot report anything meanwhile.
+  [[noreturn]] void reportTimeout() {
+    const std::string message =
+        "timed out after " + std::to_string(WatchLimit.count()) + " ms";
+    if (IsolatedChild) {
+      std::cout << detail::childMarker("timedout", message) << std::flush;
+    } else {
+      std::cerr << "\ncest: test \"" << CurrentTestPath << "\" " << message
+                << std::endl;
+      endRunAbruptly(message, false);
+    }
+    std::fflush(stdout);
+    std::fflush(stderr);
+    std::_Exit(ExitCrashed);
   }
 
   /// Report a crash with what is known: the running test (or hook) fails,
@@ -4559,19 +4708,29 @@ private:
     else if (CurrentHookSuite != nullptr)
       where = CurrentHook + " of \"" + currentPath() + "\"";
     std::cerr << "\ncest: " << where << " crashed: " << crash << std::endl;
+    endRunAbruptly(crash, true);
+  }
 
+  /// The end of reportCrash and reportTimeout: fail the running test with
+  /// `message` (as a crash, or as a failure), close the open suites, let
+  /// the reporters finish and save the failure cache.
+  void endRunAbruptly(const std::string &message, bool crash) {
     if (CurrentTest != nullptr) {
       const auto duration =
           std::chrono::duration_cast<std::chrono::nanoseconds>(
               std::chrono::steady_clock::now() - CurrentStart);
-      for (const auto &r : Reporters)
-        r->onTestCrash(*CurrentTest, crash, duration);
+      for (const auto &r : Reporters) {
+        if (crash)
+          r->onTestCrash(*CurrentTest, message, duration);
+        else
+          r->onTestFail(*CurrentTest, message, duration);
+      }
       ++Failed;
       RanPaths.insert(CurrentTestPath);
       FailedPaths.push_back(CurrentTestPath);
     } else if (CurrentHookSuite != nullptr) {
       for (const auto &r : Reporters)
-        r->onHookError(*CurrentHookSuite, CurrentHook, "crashed: " + crash);
+        r->onHookError(*CurrentHookSuite, CurrentHook, "crashed: " + message);
       ++HookErrorCount;
     }
 
@@ -4597,9 +4756,11 @@ private:
   void runIsolated(const utils::Suite &s, const utils::TestCase &t,
                    const std::string &path) {
     const auto start = std::chrono::steady_clock::now();
-    const utils::ProcessResult child =
-        utils::runProcess(Executable, {"--exact=" + path, "--no-random",
-                                       "--no-cache", "--cest-isolated-child"});
+    std::vector<std::string> args{"--exact=" + path, "--no-random",
+                                  "--no-cache", "--cest-isolated-child"};
+    if (DefaultTimeout.count() > 0)
+      args.push_back("--timeout=" + std::to_string(DefaultTimeout.count()));
+    const utils::ProcessResult child = utils::runProcess(Executable, args);
     const auto duration = std::chrono::duration_cast<std::chrono::nanoseconds>(
         std::chrono::steady_clock::now() - start);
     const detail::ChildReport report = detail::parseChildOutput(child.Output);
@@ -4629,7 +4790,7 @@ private:
       fail(report.Message + output, true);
     } else if (child.Crashed) {
       fail(child.Crash + output, true);
-    } else if (report.Status == "failed") {
+    } else if (report.Status == "failed" || report.Status == "timedout") {
       fail(report.Message + output, false);
     } else if (report.Status == "passed") {
       for (const auto &r : Reporters)
@@ -4958,6 +5119,13 @@ void invokeRow(const Fn &fn, const Row &row) {
 
 } // namespace detail
 
+/// The options of one test: `it(name, fn, {.Timeout = 500ms})`.
+struct TestOptions {
+  /// Fail the test when it (with its beforeEach / afterEach) runs longer.
+  /// 0 = the describe's or the command line's timeout.
+  std::chrono::milliseconds Timeout{0};
+};
+
 namespace methods {
 
 /**
@@ -4991,6 +5159,29 @@ private:
 
 class It : public cest::methods::Block {
 public:
+  using cest::methods::Block::operator();
+  using cest::methods::Block::only;
+  using cest::methods::Block::skip;
+
+  /// `it(name, fn, {.Timeout = 500ms})`.
+  void operator()(const std::string &name, const Void &body,
+                  const TestOptions &options) {
+    (*this)(name, body);
+    Runner::instance().setLastTestTimeout(options.Timeout);
+  }
+
+  void skip(const std::string &name, const Void &body,
+            const TestOptions &options) {
+    skip(name, body);
+    Runner::instance().setLastTestTimeout(options.Timeout);
+  }
+
+  void only(const std::string &name, const Void &body,
+            const TestOptions &options) {
+    only(name, body);
+    Runner::instance().setLastTestTimeout(options.Timeout);
+  }
+
   /// One test per row: `it.each<Row>({...})("name {0}", fn)`. See README,
   /// "Parameterized tests".
   template <typename Row> Each<Row, false> each(std::vector<Row> rows) const {
@@ -5061,6 +5252,13 @@ inline void beforeEach(Void function) {
 
 inline void afterEach(Void function) {
   Runner::instance().addAfterEach(std::move(function));
+}
+
+/// Default timeout of the tests of the describe (or TEST_SUITE) being
+/// defined, and of its nested describes. A test's own timeout wins, and
+/// this wins over `--timeout`.
+inline void setTimeout(std::chrono::milliseconds timeout) {
+  Runner::instance().setSuiteTimeout(timeout);
 }
 
 #define CEST_CAT_(a, b) a##b
