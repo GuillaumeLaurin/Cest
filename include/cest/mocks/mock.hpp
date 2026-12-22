@@ -343,9 +343,10 @@ public:
   void toHaveBeenNthCalledWith(std::size_t n,
                                const Expected &...expected) const {
     if (n == 0)
-      throw AssertionError("expect(mock).toHaveBeenNthCalledWith: n counts "
-                           "from 1, got 0",
-                           this->Where);
+      return this->raise(
+          AssertionError("expect(mock).toHaveBeenNthCalledWith: n counts "
+                         "from 1, got 0",
+                         this->Where));
     const auto calls = this->Value.calls();
     const bool r = n <= calls.size() && callMatches(calls[n - 1], expected...);
     if (r == this->Negated) {
@@ -382,7 +383,7 @@ private:
        << extra << ")";
     if (!received.empty())
       os << "\n  received: " << received;
-    throw AssertionError(os.str(), this->Where);
+    this->raise(AssertionError(os.str(), this->Where));
   }
 
   /// `any<std::string>, 42`: the expected arguments, matchers by their
@@ -415,11 +416,15 @@ public:
   CallOrderExpectation Not() const {
     CallOrderExpectation negated(Order, !Negated);
     negated.Where = Where;
+    negated.Soft = Soft;
     return negated;
   }
 
   /// See AbsExpectation::setLocation.
   void setLocation(const detail::SourceLocation &where) { Where = where; }
+
+  /// See AbsExpectation::setSoft.
+  void setSoft(bool soft) { Soft = soft; }
 
   /// Passes when the given mocks were called in this order. Other calls may
   /// happen in between: only the relative order of the listed mocks matters
@@ -451,13 +456,14 @@ public:
          << ")\n  recorded calls: " << Order.describe();
       if (!Negated && next < wanted.size())
         os << "\n  stopped matching at: " << Order.label(wanted[next]);
-      throw AssertionError(os.str(), Where);
+      return detail::raiseFailure(AssertionError(os.str(), Where), Soft);
     }
   }
 
 private:
   CallOrder Order;
   bool Negated;
+  bool Soft = false;
   detail::SourceLocation Where{};
 };
 

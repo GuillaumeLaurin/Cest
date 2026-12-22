@@ -22,6 +22,7 @@ add_executable(cest_tests
     test_isolation.cpp
     test_death.cpp
     test_snapshot.cpp
+    test_soft.cpp
 )
 target_link_libraries(cest_tests PRIVATE Cest::Cest)
 
@@ -257,6 +258,17 @@ add_test(NAME sharding_scenarios
                  -DEXE=$<TARGET_FILE:cest_tests>
                  -DTOTAL=4
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/CheckShards.cmake)
+
+# Soft expectations: every soft failure of a test is reported, with its
+# location, then a hard failure; in process, with --isolate and with -j.
+add_executable(cest_soft_fixture test_soft_fixture.cpp)
+target_link_libraries(cest_soft_fixture PRIVATE Cest::Cest)
+set(CEST_SOFT_EXPECTED
+  "fails three times.*3 assertions failed.*1[)] expect[(]1[)].toBe[(]2[)].*2[)] expect[(]3[)].toBe[(]4[)].*3[)] expect[(]5[)].toBe[(]6[)].*fails once.*expect[(]7[)].toBe[(]8[)].*ends with a hard failure.*2 assertions failed.*1[)] expect[(]9[)].*2[)] expect[(]11[)].toBe[(]12[)].*Tests: +3 failed, 1 passed, 4 total")
+cest_add_exit_code_test(soft_report cest_soft_fixture 1 "${CEST_SOFT_EXPECTED}" --no-random)
+cest_add_exit_code_test(soft_isolate cest_soft_fixture 1 "${CEST_SOFT_EXPECTED}" --no-random --isolate)
+cest_add_exit_code_test(soft_parallel cest_soft_fixture 1 "${CEST_SOFT_EXPECTED}" --no-random -j 2)
+cest_add_exit_code_test(soft_not_reached cest_soft_fixture 1 "Tests: +1 failed, 1 total" --filter=hard)
 
 # Snapshots: written, matched, updated, obsolete, --ci and -j, in a scratch
 # directory (see CheckSnapshots.cmake).
