@@ -8,6 +8,7 @@ add_executable(cest_tests
     test_diff.cpp
     test_reporters.cpp
     test_ordering.cpp
+    test_deliberate_failure.cpp
 )
 target_link_libraries(cest_tests PRIVATE Cest::Cest)
 
