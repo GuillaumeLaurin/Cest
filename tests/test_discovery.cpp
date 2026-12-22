@@ -73,11 +73,13 @@ TEST_SUITE("test discovery") {
     const std::vector<cest::Runner::ListedTest> tests{
         {"a.first", "a.cpp", false, false},
         {"a.\"quoted\"\\path", "dir\\b.cpp", true, false},
+        {"a.later", "a.cpp", false, false, true, false},
+        {"a.bug", "a.cpp", false, false, false, true},
     };
 
     cest::it("prints one path per line as text", [tests]() {
       cest::expect(printed(tests, cest::cli::ListFormat::Text))
-          .toBe(std::string("a.first\na.\"quoted\"\\path\n"));
+          .toBe(std::string("a.first\na.\"quoted\"\\path\na.later\na.bug\n"));
     });
 
     cest::it("prints escaped JSON", [tests]() {
@@ -85,9 +87,17 @@ TEST_SUITE("test discovery") {
           .toBe(std::string(
               "{\"tests\": [\n"
               "  {\"path\": \"a.first\", \"file\": \"a.cpp\", \"skipped\": "
-              "false, \"focused\": false},\n"
+              "false, \"focused\": false, \"todo\": false, \"failing\": "
+              "false},\n"
               "  {\"path\": \"a.\\\"quoted\\\"\\\\path\", \"file\": "
-              "\"dir\\\\b.cpp\", \"skipped\": true, \"focused\": false}\n"
+              "\"dir\\\\b.cpp\", \"skipped\": true, \"focused\": false, "
+              "\"todo\": false, \"failing\": false},\n"
+              "  {\"path\": \"a.later\", \"file\": \"a.cpp\", \"skipped\": "
+              "false, \"focused\": false, \"todo\": true, \"failing\": "
+              "false},\n"
+              "  {\"path\": \"a.bug\", \"file\": \"a.cpp\", \"skipped\": "
+              "false, \"focused\": false, \"todo\": false, \"failing\": "
+              "true}\n"
               "]}\n"));
     });
 

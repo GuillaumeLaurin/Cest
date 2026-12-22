@@ -1533,6 +1533,15 @@ public:
     currentSuite().Tests.push_back({name, function, isSkipped, true});
   }
 
+  /// it.todo: a planned test, without a body.
+  void todoTest(const std::string &name) {
+    addTest(name, [] {});
+    currentSuite().Tests.back().Todo = true;
+  }
+
+  /// it.failing: the last test registered is expected to fail.
+  void expectLastTestToFail() { currentSuite().Tests.back().ExpectFail = true; }
+
   void addBeforeAll(Void function) {
     currentSuite().BeforeAll.push_back(function);
   }
@@ -1600,6 +1609,8 @@ public:
     std::string File;     ///< Source file of its TEST_SUITE.
     bool Skipped = false; ///< `.skip`, or inside a skipped describe.
     bool Focused = false; ///< Selected by focus mode (`.only`).
+    bool Todo = false;    ///< `it.todo`.
+    bool Failing = false; ///< `it.failing`.
   };
 
   /**
@@ -1633,7 +1644,9 @@ public:
          << detail::jsonEscape(t.Path) << "\", \"file\": \""
          << detail::jsonEscape(t.File)
          << "\", \"skipped\": " << (t.Skipped ? "true" : "false")
-         << ", \"focused\": " << (t.Focused ? "true" : "false") << "}";
+         << ", \"focused\": " << (t.Focused ? "true" : "false")
+         << ", \"todo\": " << (t.Todo ? "true" : "false")
+         << ", \"failing\": " << (t.Failing ? "true" : "false") << "}";
     }
     os << (tests.empty() ? "" : "\n") << "]}\n";
   }
@@ -1953,7 +1966,7 @@ public:
       Reporters.push_back(std::make_shared<reporters::ConsoleReporter>());
     }
 
-    Passed = Failed = Skipped = 0;
+    Passed = Failed = Skipped = Todo = 0;
     HookErrorCount = 0;
     HasFocus = false;
 
@@ -2076,7 +2089,7 @@ public:
                 << " has no tests; the other shards run them\n";
       return ExitOk;
     }
-    if (filtering && Passed + Skipped == 0)
+    if (filtering && Passed + Skipped + Todo == 0)
       return ExitNothingRan;
     return ExitOk;
   }
@@ -2118,6 +2131,7 @@ private:
   }
 
   int Passed = 0, Failed = 0, Skipped = 0;
+  int Todo = 0; ///< it.todo tests: reported, not counted as skipped.
   int HookErrorCount = 0;
 
   bool Isolate = false;    ///< --isolate: run each test in a child.
@@ -2363,6 +2377,13 @@ private:
         continue;
       }
 
+      if (t.Todo) {
+        for (const auto &r : Reporters)
+          r->onTestTodo(t);
+        ++Todo;
+        continue;
+      }
+
       if (t.Skipped) {
         for (const auto &r : Reporters)
           r->onTestSkip(t);
@@ -2443,6 +2464,16 @@ private:
               softFailureMessage(softFailures, ok ? std::string() : errMsg);
           ok = false;
           softFailures.clear();
+        }
+
+        // it.failing: a failure is what was expected.
+        if (t.ExpectFail) {
+          if (ok)
+            errMsg = "this test was expected to fail, but it passed; remove "
+                     "`.failing`";
+          else
+            errMsg.clear();
+          ok = !ok;
         }
 
         // The measured time covers the test body and its beforeEach /
@@ -2877,7 +2908,7 @@ private:
     for (const auto &t : s.Tests) {
       if (HasFocus && !s.Skipped && !s.Focussed && !t.Focussed)
         continue;
-      if (!t.Skipped)
+      if (!t.Skipped && !t.Todo)
         out.push_back(utils::joinTestPath(path, t.Name));
     }
     for (const auto &c : s.Children)
@@ -3064,8 +3095,8 @@ private:
     for (const auto &t : s.Tests) {
       if (HasFocus && !s.Skipped && !s.Focussed && !t.Focussed)
         continue;
-      out.push_back(
-          {utils::joinTestPath(path, t.Name), suiteFile, t.Skipped, HasFocus});
+      out.push_back({utils::joinTestPath(path, t.Name), suiteFile, t.Skipped,
+                     HasFocus, t.Todo, t.ExpectFail});
     }
     for (const auto &c : s.Children)
       collectTests(c, path, suiteFile, out);
@@ -3393,6 +3424,17 @@ public:
     only(name, body);
     Runner::instance().setLastTestTimeout(options.Timeout);
     Runner::instance().setLastTestRetries(options.Retries);
+  }
+
+  /// A planned test, without a body: reported as todo, never run.
+  void todo(const std::string &name) { Runner::instance().todoTest(name); }
+
+  /// A test that is expected to fail, e.g. for a known bug: it passes when
+  /// `body` fails, and fails when `body` passes.
+  void failing(const std::string &name, const Void &body,
+               const TestOptions &options = {}) {
+    (*this)(name, body, options);
+    Runner::instance().expectLastTestToFail();
   }
 
   /// One test per row: `it.each<Row>({...})("name {0}", fn)`. See README,

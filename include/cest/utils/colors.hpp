@@ -26,6 +26,7 @@ inline bool colorEnabled() {
 inline const char *red() { return colorEnabled() ? "\033[31m" : ""; }
 inline const char *green() { return colorEnabled() ? "\033[32m" : ""; }
 inline const char *yellow() { return colorEnabled() ? "\033[33m" : ""; }
+inline const char *magenta() { return colorEnabled() ? "\033[35m" : ""; }
 inline const char *gray() { return colorEnabled() ? "\033[90m" : ""; }
 inline const char *black() { return colorEnabled() ? "\033[30m" : ""; }
 inline const char *white() { return colorEnabled() ? "\033[37m" : ""; }

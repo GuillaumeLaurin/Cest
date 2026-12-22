@@ -438,6 +438,75 @@ TEST_SUITE("Flaky tests in reports") {
   });
 }
 
+namespace {
+
+/// Counts what IReporter's defaults forward to.
+struct SkipCounter : cest::reporters::IReporter {
+  int Skips = 0;
+  void onFocussed() override {}
+  void onRunStart(uint64_t, bool) override {}
+  void onSuiteStart(const cest::utils::Suite &, int) override {}
+  void onSuiteEnd(const cest::utils::Suite &, int) override {}
+  void onTestPass(const cest::utils::TestCase &, nanoseconds) override {}
+  void onTestFail(const cest::utils::TestCase &, const std::string &,
+                  nanoseconds) override {}
+  void onTestSkip(const cest::utils::TestCase &) override { ++Skips; }
+  void onHookError(const cest::utils::Suite &, const std::string &,
+                   const std::string &) override {}
+  void onRunEnd(int, int, int) override {}
+};
+
+} // namespace
+
+TEST_SUITE("Todo tests in reports") {
+  cest::describe("an it.todo test", []() {
+    cest::it("is a skipped test for reporters that do not know todo", []() {
+      SkipCounter r;
+      r.onTestTodo(makeTest("later"));
+      cest::expect(r.Skips).toBe(1);
+    });
+
+    cest::it("is a <skipped message=\"todo\"/> in JUnit", []() {
+      std::ostringstream out;
+      cest::reporters::JUnitReporter r(out);
+      const auto root = makeSuite("", true, "d.cpp");
+      r.onRunStart(0, true);
+      r.onSuiteStart(root, 0);
+      r.onTestTodo(makeTest("later"));
+      r.onTestSkip(makeTest("off"));
+      r.onSuiteEnd(root, 0);
+      r.onRunEnd(0, 0, 1);
+      expectContains(out.str(), "<skipped message=\"todo\"/>");
+      expectContains(out.str(), "skipped=\"2\"");
+    });
+
+    cest::it("adds TODO to the summary line only when there are some", []() {
+      cest::expect(cest::reporters::SummaryReporter::format(
+                       1, 0, 0, 2, std::chrono::milliseconds(1500)))
+          .toBe(std::string("PASS 1 FAIL 0 SKIP 0 TODO 2 DURATION 1.500s"));
+      cest::expect(cest::reporters::SummaryReporter::format(
+                       1, 0, 0, std::chrono::milliseconds(1500)))
+          .toBe(std::string("PASS 1 FAIL 0 SKIP 0 DURATION 1.500s"));
+    });
+
+    cest::it("is counted apart in the console summary", []() {
+      cest::reporters::ConsoleReporter r;
+      const auto root = makeSuite("", true, "d.cpp");
+      const std::string out = captureCout([&]() {
+        r.onRunStart(0, true);
+        r.onSuiteStart(root, 0);
+        r.onTestTodo(makeTest("later"));
+        r.onTestPass(makeTest("now"), milliseconds(1));
+        r.onSuiteEnd(root, 0);
+        r.onRunEnd(1, 0, 0);
+      });
+      expectContains(out, "todo later");
+      expectContains(out, "1 todo");
+      expectContains(out, "2 total");
+    });
+  });
+}
+
 TEST_SUITE("ConsoleReporter durations") {
   cest::describe("duration display", []() {
     cest::it("shows the duration of every test", []() {

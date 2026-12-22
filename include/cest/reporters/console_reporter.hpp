@@ -166,6 +166,17 @@ public:
     ++Files.back().SkippedCount;
   }
 
+  void onTestTodo(const utils::TestCase &test) override {
+    ++TodoCount;
+    if (!InTestSuiteFile)
+      return;
+    auto leaf = std::make_unique<Node>();
+    leaf->Kind = NodeKind::TestTodo;
+    leaf->Name = test.Name;
+    NodeStack.back()->Children.push_back(std::move(leaf));
+    ++Files.back().SkippedCount; // Shown even in compact mode.
+  }
+
   void onHookError(const utils::Suite &suite, const std::string &hookName,
                    const std::string &message) override {
     if (!InTestSuiteFile)
@@ -259,7 +270,14 @@ public:
   }
 
 private:
-  enum class NodeKind { Describe, TestPass, TestFail, TestSkip, HookError };
+  enum class NodeKind {
+    Describe,
+    TestPass,
+    TestFail,
+    TestSkip,
+    TestTodo,
+    HookError
+  };
 
   struct Node {
     NodeKind Kind = NodeKind::Describe;
@@ -308,6 +326,7 @@ private:
   int Excluded = 0;
   utils::SnapshotSummary Snapshots;
   int PendingAttempts = 1; ///< From onTestRetried, for the next pass.
+  int TodoCount = 0;       ///< it.todo tests, apart from the skipped ones.
   std::chrono::steady_clock::time_point StartTime;
 
   std::vector<FailureRecord> Failures;
@@ -401,6 +420,12 @@ private:
                 << "\n";
       break;
     }
+    case NodeKind::TestTodo: {
+      indent(std::cout, depth + 1);
+      std::cout << utils::magenta() << "\xE2\x9C\x8E " << utils::reset()
+                << utils::gray() << "todo " << n.Name << utils::reset() << "\n";
+      break;
+    }
     case NodeKind::HookError: {
       indent(std::cout, depth + 1);
       std::cout << utils::red() << n.Name << " threw"
@@ -458,10 +483,13 @@ private:
     if (skipped)
       std::cout << utils::yellow() << utils::bold() << skipped << " skipped"
                 << utils::reset() << ", ";
+    if (TodoCount)
+      std::cout << utils::magenta() << utils::bold() << TodoCount << " todo"
+                << utils::reset() << ", ";
     if (passed)
       std::cout << utils::green() << utils::bold() << passed << " passed"
                 << utils::reset() << ", ";
-    std::cout << (passed + failed + skipped) << " total\n";
+    std::cout << (passed + failed + skipped + TodoCount) << " total\n";
 
     if (FilterActive) {
       std::cout << utils::bold() << "Filtered:    " << utils::reset()
@@ -501,9 +529,11 @@ private:
         os << failed << " failed, ";
       if (skipped)
         os << skipped << " skipped, ";
+      if (TodoCount)
+        os << TodoCount << " todo, ";
       if (passed)
         os << passed << " passed, ";
-      os << (passed + failed + skipped) << " total";
+      os << (passed + failed + skipped + TodoCount) << " total";
       t.add_row({"Tests", os.str()});
     }
     if (FilterActive)

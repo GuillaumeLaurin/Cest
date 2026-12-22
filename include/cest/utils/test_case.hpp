@@ -19,6 +19,10 @@ struct TestCase {
   std::chrono::milliseconds Timeout{0};
   /// Times a failing run is retried; -1 = the command line's (--retries).
   int Retries = -1;
+  /// `it.todo`: planned, without a body. Reported as todo, never run.
+  bool Todo = false;
+  /// `it.failing`: expected to fail. A failure passes it, a pass fails it.
+  bool ExpectFail = false;
 };
 
 } // namespace utils

@@ -173,6 +173,10 @@ struct TestCase {
   std::chrono::milliseconds Timeout{0};
   /// Times a failing run is retried; -1 = the command line's (--retries).
   int Retries = -1;
+  /// `it.todo`: planned, without a body. Reported as todo, never run.
+  bool Todo = false;
+  /// `it.failing`: expected to fail. A failure passes it, a pass fails it.
+  bool ExpectFail = false;
 };
 
 } // namespace utils
@@ -245,6 +249,7 @@ inline bool colorEnabled() {
 inline const char *red() { return colorEnabled() ? "\033[31m" : ""; }
 inline const char *green() { return colorEnabled() ? "\033[32m" : ""; }
 inline const char *yellow() { return colorEnabled() ? "\033[33m" : ""; }
+inline const char *magenta() { return colorEnabled() ? "\033[35m" : ""; }
 inline const char *gray() { return colorEnabled() ? "\033[90m" : ""; }
 inline const char *black() { return colorEnabled() ? "\033[30m" : ""; }
 inline const char *white() { return colorEnabled() ? "\033[37m" : ""; }
@@ -753,6 +758,12 @@ public:
    *        run did (toMatchSnapshot).
    */
   /**
+   * @brief Called instead of onTestSkip for an `it.todo` test. Reporters
+   *        that do not override it see a skipped test.
+   */
+  virtual void onTestTodo(const utils::TestCase &test) { onTestSkip(test); }
+
+  /**
    * @brief Called just before onTestPass for a test that passed only when
    *        retried (--retries): it is flaky.
    *
@@ -945,6 +956,17 @@ public:
     ++Files.back().SkippedCount;
   }
 
+  void onTestTodo(const utils::TestCase &test) override {
+    ++TodoCount;
+    if (!InTestSuiteFile)
+      return;
+    auto leaf = std::make_unique<Node>();
+    leaf->Kind = NodeKind::TestTodo;
+    leaf->Name = test.Name;
+    NodeStack.back()->Children.push_back(std::move(leaf));
+    ++Files.back().SkippedCount; // Shown even in compact mode.
+  }
+
   void onHookError(const utils::Suite &suite, const std::string &hookName,
                    const std::string &message) override {
     if (!InTestSuiteFile)
@@ -1038,7 +1060,14 @@ public:
   }
 
 private:
-  enum class NodeKind { Describe, TestPass, TestFail, TestSkip, HookError };
+  enum class NodeKind {
+    Describe,
+    TestPass,
+    TestFail,
+    TestSkip,
+    TestTodo,
+    HookError
+  };
 
   struct Node {
     NodeKind Kind = NodeKind::Describe;
@@ -1087,6 +1116,7 @@ private:
   int Excluded = 0;
   utils::SnapshotSummary Snapshots;
   int PendingAttempts = 1; ///< From onTestRetried, for the next pass.
+  int TodoCount = 0;       ///< it.todo tests, apart from the skipped ones.
   std::chrono::steady_clock::time_point StartTime;
 
   std::vector<FailureRecord> Failures;
@@ -1180,6 +1210,12 @@ private:
                 << "\n";
       break;
     }
+    case NodeKind::TestTodo: {
+      indent(std::cout, depth + 1);
+      std::cout << utils::magenta() << "\xE2\x9C\x8E " << utils::reset()
+                << utils::gray() << "todo " << n.Name << utils::reset() << "\n";
+      break;
+    }
     case NodeKind::HookError: {
       indent(std::cout, depth + 1);
       std::cout << utils::red() << n.Name << " threw"
@@ -1237,10 +1273,13 @@ private:
     if (skipped)
       std::cout << utils::yellow() << utils::bold() << skipped << " skipped"
                 << utils::reset() << ", ";
+    if (TodoCount)
+      std::cout << utils::magenta() << utils::bold() << TodoCount << " todo"
+                << utils::reset() << ", ";
     if (passed)
       std::cout << utils::green() << utils::bold() << passed << " passed"
                 << utils::reset() << ", ";
-    std::cout << (passed + failed + skipped) << " total\n";
+    std::cout << (passed + failed + skipped + TodoCount) << " total\n";
 
     if (FilterActive) {
       std::cout << utils::bold() << "Filtered:    " << utils::reset()
@@ -1280,9 +1319,11 @@ private:
         os << failed << " failed, ";
       if (skipped)
         os << skipped << " skipped, ";
+      if (TodoCount)
+        os << TodoCount << " todo, ";
       if (passed)
         os << passed << " passed, ";
-      os << (passed + failed + skipped) << " total";
+      os << (passed + failed + skipped + TodoCount) << " total";
       t.add_row({"Tests", os.str()});
     }
     if (FilterActive)
@@ -1466,6 +1507,12 @@ public:
   void onTestSkip(const utils::TestCase &test) override {
     Case &c = addCase(fullName(test.Name), std::chrono::nanoseconds{0});
     c.Kind = CaseKind::Skipped;
+  }
+
+  void onTestTodo(const utils::TestCase &test) override {
+    Case &c = addCase(fullName(test.Name), std::chrono::nanoseconds{0});
+    c.Kind = CaseKind::Skipped;
+    c.Message = "todo";
   }
 
   void onHookError(const utils::Suite & /*suite*/, const std::string &hookName,
@@ -1656,7 +1703,11 @@ private:
                << "</system-out>\n    </testcase>\n";
           break;
         case CaseKind::Skipped:
-          os << ">\n      <skipped/>\n    </testcase>\n";
+          if (k.Message.empty())
+            os << ">\n      <skipped/>\n    </testcase>\n";
+          else
+            os << ">\n      <skipped message=\"" << escape(k.Message)
+               << "\"/>\n    </testcase>\n";
           break;
         case CaseKind::Failure:
           os << ">\n      <failure message=\"" << escape(firstLine(k.Message))
@@ -1723,10 +1774,18 @@ public:
   /// Format the summary line (without the trailing newline).
   static std::string format(int passed, int failed, int skipped,
                             std::chrono::nanoseconds elapsed) {
+    return format(passed, failed, skipped, 0, elapsed);
+  }
+
+  /// With `TODO n` after `SKIP` when there are it.todo tests.
+  static std::string format(int passed, int failed, int skipped, int todo,
+                            std::chrono::nanoseconds elapsed) {
     std::ostringstream os;
     os.imbue(std::locale::classic());
-    os << "PASS " << passed << " FAIL " << failed << " SKIP " << skipped
-       << " DURATION " << std::fixed << std::setprecision(3)
+    os << "PASS " << passed << " FAIL " << failed << " SKIP " << skipped;
+    if (todo > 0)
+      os << " TODO " << todo;
+    os << " DURATION " << std::fixed << std::setprecision(3)
        << std::chrono::duration<double>(elapsed).count() << "s";
     return os.str();
   }
@@ -1749,6 +1808,8 @@ public:
 
   void onTestSkip(const utils::TestCase & /*test*/) override {}
 
+  void onTestTodo(const utils::TestCase & /*test*/) override { ++Todo; }
+
   void onHookError(const utils::Suite & /*suite*/,
                    const std::string & /*hookName*/,
                    const std::string & /*message*/) override {}
@@ -1756,7 +1817,7 @@ public:
   void onRunEnd(int passed, int failed, int skipped) override {
     const auto elapsed = std::chrono::steady_clock::now() - StartTime;
     *Out << format(
-                passed, failed, skipped,
+                passed, failed, skipped, Todo,
                 std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed))
          << std::endl;
   }
@@ -1764,6 +1825,7 @@ public:
 private:
   std::ostream *Out;
   std::chrono::steady_clock::time_point StartTime;
+  int Todo = 0;
 };
 
 } // namespace reporters
@@ -4820,6 +4882,15 @@ public:
     currentSuite().Tests.push_back({name, function, isSkipped, true});
   }
 
+  /// it.todo: a planned test, without a body.
+  void todoTest(const std::string &name) {
+    addTest(name, [] {});
+    currentSuite().Tests.back().Todo = true;
+  }
+
+  /// it.failing: the last test registered is expected to fail.
+  void expectLastTestToFail() { currentSuite().Tests.back().ExpectFail = true; }
+
   void addBeforeAll(Void function) {
     currentSuite().BeforeAll.push_back(function);
   }
@@ -4887,6 +4958,8 @@ public:
     std::string File;     ///< Source file of its TEST_SUITE.
     bool Skipped = false; ///< `.skip`, or inside a skipped describe.
     bool Focused = false; ///< Selected by focus mode (`.only`).
+    bool Todo = false;    ///< `it.todo`.
+    bool Failing = false; ///< `it.failing`.
   };
 
   /**
@@ -4920,7 +4993,9 @@ public:
          << detail::jsonEscape(t.Path) << "\", \"file\": \""
          << detail::jsonEscape(t.File)
          << "\", \"skipped\": " << (t.Skipped ? "true" : "false")
-         << ", \"focused\": " << (t.Focused ? "true" : "false") << "}";
+         << ", \"focused\": " << (t.Focused ? "true" : "false")
+         << ", \"todo\": " << (t.Todo ? "true" : "false")
+         << ", \"failing\": " << (t.Failing ? "true" : "false") << "}";
     }
     os << (tests.empty() ? "" : "\n") << "]}\n";
   }
@@ -5240,7 +5315,7 @@ public:
       Reporters.push_back(std::make_shared<reporters::ConsoleReporter>());
     }
 
-    Passed = Failed = Skipped = 0;
+    Passed = Failed = Skipped = Todo = 0;
     HookErrorCount = 0;
     HasFocus = false;
 
@@ -5363,7 +5438,7 @@ public:
                 << " has no tests; the other shards run them\n";
       return ExitOk;
     }
-    if (filtering && Passed + Skipped == 0)
+    if (filtering && Passed + Skipped + Todo == 0)
       return ExitNothingRan;
     return ExitOk;
   }
@@ -5405,6 +5480,7 @@ private:
   }
 
   int Passed = 0, Failed = 0, Skipped = 0;
+  int Todo = 0; ///< it.todo tests: reported, not counted as skipped.
   int HookErrorCount = 0;
 
   bool Isolate = false;    ///< --isolate: run each test in a child.
@@ -5650,6 +5726,13 @@ private:
         continue;
       }
 
+      if (t.Todo) {
+        for (const auto &r : Reporters)
+          r->onTestTodo(t);
+        ++Todo;
+        continue;
+      }
+
       if (t.Skipped) {
         for (const auto &r : Reporters)
           r->onTestSkip(t);
@@ -5730,6 +5813,16 @@ private:
               softFailureMessage(softFailures, ok ? std::string() : errMsg);
           ok = false;
           softFailures.clear();
+        }
+
+        // it.failing: a failure is what was expected.
+        if (t.ExpectFail) {
+          if (ok)
+            errMsg = "this test was expected to fail, but it passed; remove "
+                     "`.failing`";
+          else
+            errMsg.clear();
+          ok = !ok;
         }
 
         // The measured time covers the test body and its beforeEach /
@@ -6164,7 +6257,7 @@ private:
     for (const auto &t : s.Tests) {
       if (HasFocus && !s.Skipped && !s.Focussed && !t.Focussed)
         continue;
-      if (!t.Skipped)
+      if (!t.Skipped && !t.Todo)
         out.push_back(utils::joinTestPath(path, t.Name));
     }
     for (const auto &c : s.Children)
@@ -6351,8 +6444,8 @@ private:
     for (const auto &t : s.Tests) {
       if (HasFocus && !s.Skipped && !s.Focussed && !t.Focussed)
         continue;
-      out.push_back(
-          {utils::joinTestPath(path, t.Name), suiteFile, t.Skipped, HasFocus});
+      out.push_back({utils::joinTestPath(path, t.Name), suiteFile, t.Skipped,
+                     HasFocus, t.Todo, t.ExpectFail});
     }
     for (const auto &c : s.Children)
       collectTests(c, path, suiteFile, out);
@@ -6680,6 +6773,17 @@ public:
     only(name, body);
     Runner::instance().setLastTestTimeout(options.Timeout);
     Runner::instance().setLastTestRetries(options.Retries);
+  }
+
+  /// A planned test, without a body: reported as todo, never run.
+  void todo(const std::string &name) { Runner::instance().todoTest(name); }
+
+  /// A test that is expected to fail, e.g. for a known bug: it passes when
+  /// `body` fails, and fails when `body` passes.
+  void failing(const std::string &name, const Void &body,
+               const TestOptions &options = {}) {
+    (*this)(name, body, options);
+    Runner::instance().expectLastTestToFail();
   }
 
   /// One test per row: `it.each<Row>({...})("name {0}", fn)`. See README,

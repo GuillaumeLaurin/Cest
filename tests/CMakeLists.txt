@@ -312,6 +312,29 @@ cest_add_exit_code_test(controls_retries_isolate cest_run_controls_fixture 0
 cest_add_exit_code_test(controls_retries_parallel cest_run_controls_fixture 0
   "flaky: passed on attempt 2.*flaky: passed on attempt 3" --filter=flaky --retries=2 -j 2 --no-random)
 
+# it.todo is reported and counted apart, and never fails the run; it.failing
+# passes when its body fails, and fails with a hint when it passes.
+add_executable(cest_todo_failing_fixture test_todo_failing_fixture.cpp)
+target_link_libraries(cest_todo_failing_fixture PRIVATE Cest::Cest)
+set(CEST_TODO_PASSING
+  "todo handles leap years.*todo still a todo.*rounds half to even.*Tests: +2 todo, 3 passed, 5 total")
+cest_add_exit_code_test(todo_report cest_todo_failing_fixture 0
+  "${CEST_TODO_PASSING}" --no-random -e "--filter=^(planned|skipped describe|known bugs)[.]")
+cest_add_exit_code_test(todo_summary_only cest_todo_failing_fixture 0
+  "PASS 3 FAIL 0 SKIP 0 TODO 2 DURATION" --no-random -e "--filter=^(planned|skipped describe|known bugs)[.]" --summary-only)
+cest_add_exit_code_test(todo_isolate cest_todo_failing_fixture 0
+  "${CEST_TODO_PASSING}" --no-random -e "--filter=^(planned|skipped describe|known bugs)[.]" --isolate)
+cest_add_exit_code_test(todo_parallel cest_todo_failing_fixture 0
+  "${CEST_TODO_PASSING}" --no-random -e "--filter=^(planned|skipped describe|known bugs)[.]" -j 2)
+cest_add_exit_code_test(todo_only_todos cest_todo_failing_fixture 0
+  "Tests: +1 todo, 1 total" "--filter=leap years")
+cest_add_exit_code_test(failing_passes cest_todo_failing_fixture 1
+  "now passes.*this test was expected to fail, but it passed; remove `.failing`.*Tests: +1 failed, 1 total" "--filter=fixed bugs")
+cest_add_exit_code_test(failing_passes_isolate cest_todo_failing_fixture 1
+  "this test was expected to fail, but it passed" "--filter=fixed bugs" --isolate)
+cest_add_exit_code_test(todo_list_json cest_todo_failing_fixture 0
+  "leap years[^}]*\"todo\": true, \"failing\": false.*half to even[^}]*\"todo\": false, \"failing\": true" --list-tests=json)
+
 # Snapshots: written, matched, updated, obsolete, --ci and -j, in a scratch
 # directory (see CheckSnapshots.cmake).
 add_executable(cest_snapshot_fixture test_snapshot_fixture.cpp)
