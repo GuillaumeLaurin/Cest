@@ -414,7 +414,7 @@ failure in a long string or a big container does not mean squinting at two walls
 of text:
 
 ```
-expect(the quick brown fox jumps over the lazy dog).toBe(the quick brown fox jumps ouer the lazy dog)
+expect("the quick brown fox jumps over the lazy dog").toBe("the quick brown fox jumps ouer the lazy dog")
   first difference at index 27 (line 1, column 28)
   expected: "…ck brown fox jumps ouer the lazy dog"
   received: "…ck brown fox jumps over the lazy dog"
@@ -425,12 +425,44 @@ expect(the quick brown fox jumps over the lazy dog).toBe(the quick brown fox jum
   differing character with a caret under it; multi-line strings show the first
   differing line (`- expected` / `+ received`).
 - **Vectors, maps and other containers** name the first mismatching position
-  (`first mismatch at index 1, key b: got {b: 2}, expected {b: 3}`) or the size
+  (`first mismatch at index 1, key "b": got {"b": 2}, expected {"b": 3}`) or the size
   difference.
 - **Huge values** are cut after about 500 characters with a `… (N more)` marker
   (bytes for strings, elements for containers).
 
 This only changes the message: what counts as equal is unchanged.
+
+### Printing values
+
+Failure messages, diffs, mock call lists and `it.each` names print values like this:
+
+| Value | Printed as |
+|---|---|
+| `std::string`, `std::string_view`, `const char *` | `"abc"`, in quotes so that `"1"` and `1` differ, with `"`, `\` and control characters escaped |
+| `char` | `'x'` |
+| `bool` | `true` / `false` |
+| Containers and maps | `[1, 2, 3]`, `[{"a": 1}]`, each element printed by these same rules |
+| Your own type | see below |
+
+For your own types, Cest looks for, in order:
+
+1. a specialisation of `cest::Printer<T>`;
+2. a `std::formatter<T>`, when the standard library has `<format>`;
+3. an `operator<<`.
+
+If none exists, the value prints as `<non-printable>`.
+
+```cpp
+struct Order { int Id; bool operator==(const Order &) const = default; };
+
+template <> struct cest::Printer<Order> {
+  static std::string print(const Order &o) { return "Order#" + std::to_string(o.Id); }
+};
+
+expect(Order{1}).toEqual(Order{2});   // expect(Order#1).toEqual(Order#2)
+```
+
+A `Printer` is the way to print a type in tests without giving it a global `operator<<`. Declare the specialisation before the first test that prints the type. It is also used for the elements of containers, the arguments of mock calls (`[2 call(s): (Order#1), (Order#2)]`) and `it.each` names. In names, strings and chars are written without quotes: `"{0} backend"` gives `sqlite backend`.
 
 ### Where an assertion failed
 
@@ -469,6 +501,40 @@ expect(1).Not().toBe(2);
 expect(0.0).Not().toBeNaN();
 expect(value).Not().toBeInfinite();
 ```
+
+## Parameterized tests
+
+`it.each` registers one test per row of a table, and `describe.each` one `describe` block per row. Each row is a test of its own: it has its own path and its own pass or failure, and works with filtering, focus, random order and `--failed-first`. A failing row does not stop the others.
+
+```cpp
+using Row = std::tuple<int, int, int>;
+
+it.each<Row>({{1, 1, 2}, {2, 3, 5}, {-1, 1, 0}})
+    ("adds {0} + {1} = {2}", [](int a, int b, int sum) {
+      expect(a + b).toBe(sum);
+    });
+
+describe.each<std::string>({"sqlite", "postgres"})
+    ("{0} backend", [](const std::string &backend) {
+      it("connects", [backend] { /* ... */ });
+    });
+```
+
+```
+  ✓ adds 1 + 1 = 2
+  ✓ adds 2 + 3 = 5
+  ✓ adds -1 + 1 = 0
+  sqlite backend
+    ✓ connects
+  postgres backend
+    ✓ connects
+```
+
+- **Rows.** A `std::tuple` or `std::pair` row is unpacked into the parameters of the callable. The callable can also take the whole tuple. Any other row type (`int`, `std::string`, a struct) is passed as is.
+- **Names.** `{0}`, `{1}`, ... are replaced by the elements of the row, printed like values in failure messages. A row that is not a tuple is element `{0}`. A placeholder past the end of the row is left as written.
+- **Lifetime.** Rows and the callable are copied into each test, so they must be copyable.
+- **Duplicate names.** Give each row a different name, usually by using its values. Two tests with the same name in the same `describe` both run, but `--filter`, `--exact` and the failure cache cannot tell them apart. Cest prints a warning when that happens, for `it.each` rows and plain `it` alike.
+- `.skip` and `.only` are not available on `it.each` yet. Wrap the table in a `describe.skip` or `describe.only` instead.
 
 ## Skipping tests and suites
 

@@ -13,7 +13,9 @@ add_executable(cest_tests
     test_ordering.cpp
     test_location.cpp
     test_arg_matchers.cpp
+    test_each.cpp
     test_discovery.cpp
+    test_printers.cpp
 )
 target_link_libraries(cest_tests PRIVATE Cest::Cest)
 
@@ -142,6 +144,15 @@ cest_add_exit_code_test(location_in_test_body cest_location_fixture 1
   "toBe[(]2[)][^a]+at [^ ]*test_location_fixture[.]cpp:9")
 cest_add_exit_code_test(location_in_hook cest_location_fixture 1
   "beforeEach threw: expect[(]1[)][.]toBe[(]3[)][^a]+at [^ ]*test_location_fixture[.]cpp:13")
+
+# it.each: a failing row is reported by its own name, the other rows run,
+# and two rows with the same name are warned about.
+add_executable(cest_each_fixture test_each_fixture.cpp)
+target_link_libraries(cest_each_fixture PRIVATE Cest::Cest)
+cest_add_exit_code_test(each_failing_row cest_each_fixture 1
+  "2 is odd.*Tests: +1 failed, 4 passed, 5 total" --no-random)
+cest_add_exit_code_test(each_duplicate_name cest_each_fixture 1
+  "warning: test \"same name[.]always the same\" is defined more than once" --no-random)
 
 # ConsoleReporter(true): a tabulate table with tabulate, the Jest-style
 # summary without it.

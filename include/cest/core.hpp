@@ -34,6 +34,7 @@
 
 #include "cest/cli.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -51,9 +52,18 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <vector>
+#include <version>
+
+#if defined(__cpp_lib_format) && __cpp_lib_format >= 201907L
+#include <format>
+#define CEST_HAS_STD_FORMAT 1
+#else
+#define CEST_HAS_STD_FORMAT 0
+#endif
 
 #include "cest/utils/source_location.hpp"
 #include "cest/utils/windows.hpp"
@@ -110,11 +120,28 @@ private:
   detail::SourceLocation Where{};
 };
 
-namespace detail {
 /**
- * @brief Converts safely a type T to string if the type is streamable
- * @returns a string
+ * @brief Customisation point: how values of type `T` are printed in failure
+ *        messages, diffs, mock call lists and `it.each` names.
+ *
+ * Specialise it, before the first expectation that prints a `T`, with a
+ * static `print` that returns a string:
+ *
+ * @code
+ * template <> struct cest::Printer<Order> {
+ *   static std::string print(const Order &o) {
+ *     return "Order#" + std::to_string(o.Id);
+ *   }
+ * };
+ * @endcode
+ *
+ * The second parameter allows partial specialisations constrained with
+ * std::enable_if_t. A specialisation wins over std::formatter and
+ * operator<<.
  */
+template <typename T, typename Enable = void> struct Printer {};
+
+namespace detail {
 template <typename T> struct is_pair : std::false_type {};
 template <typename A, typename B>
 struct is_pair<std::pair<A, B>> : std::true_type {};
@@ -135,10 +162,87 @@ template <typename T> bool isNullCString(const T &v) {
   }
 }
 
+/// `cest::Printer<T>` has been specialised with a usable `print`.
+template <typename T>
+concept HasCestPrinter = requires(const T &v) {
+  { ::cest::Printer<T>::print(v) } -> std::convertible_to<std::string>;
+};
+
+/// A class or enum that `std::format` can print. Built-in types keep Cest's
+/// own formatting, so messages read the same with or without <format>.
+#if CEST_HAS_STD_FORMAT
+template <typename T>
+concept HasStdFormatter =
+    (std::is_class_v<T> || std::is_enum_v<T>) &&
+    std::is_default_constructible_v<std::formatter<T, char>>;
+#else
+template <typename T>
+concept HasStdFormatter = false;
+#endif
+
+/// Strings, printed in quotes in messages so that "1" and 1 differ.
+template <typename T>
+concept PrintedAsString = std::is_same_v<std::decay_t<T>, std::string> ||
+                          std::is_same_v<std::decay_t<T>, std::string_view> ||
+                          std::is_same_v<std::decay_t<T>, const char *> ||
+                          std::is_same_v<std::decay_t<T>, char *>;
+
+/// `text` between double quotes, with `"`, backslash and control characters
+/// escaped.
+inline std::string quotedString(std::string_view text) {
+  static const char Hex[] = "0123456789abcdef";
+  std::string out = "\"";
+  for (const char c : text) {
+    switch (c) {
+    case '"':
+      out += "\\\"";
+      break;
+    case '\\':
+      out += "\\\\";
+      break;
+    case '\n':
+      out += "\\n";
+      break;
+    case '\t':
+      out += "\\t";
+      break;
+    case '\r':
+      out += "\\r";
+      break;
+    default:
+      if (static_cast<unsigned char>(c) < 0x20) {
+        out += "\\x";
+        out += Hex[static_cast<unsigned char>(c) >> 4];
+        out += Hex[static_cast<unsigned char>(c) & 0xF];
+      } else {
+        out += c;
+      }
+    }
+  }
+  return out + "\"";
+}
+
+/**
+ * @brief How a value is printed in failure messages, diffs, mock call lists
+ *        and `it.each` names.
+ *
+ * In order: a cest::Printer<T> specialisation; strings, quoted; a `char`,
+ * in single quotes; `bool` as true / false; containers and pairs, element by
+ * element with this same function; a class or enum with a std::formatter;
+ * anything with operator<<; numbers; `<non-printable>` otherwise.
+ */
 template <typename T> std::string toStringSafe(const T &v) {
   if (isNullCString(v))
     return "nullptr";
-  if constexpr (is_container_v<T> && !std::is_same_v<T, std::string>) {
+  if constexpr (HasCestPrinter<T>) {
+    return std::string(::cest::Printer<T>::print(v));
+  } else if constexpr (PrintedAsString<T>) {
+    return quotedString(std::string_view(v));
+  } else if constexpr (std::is_same_v<T, char>) {
+    return std::string(1, '\'') + v + "'";
+  } else if constexpr (std::is_same_v<T, bool>) {
+    return v ? "true" : "false";
+  } else if constexpr (is_container_v<T> && !std::is_same_v<T, std::string>) {
     std::string result = "[";
     auto iter = v.begin();
     while (iter != v.end()) {
@@ -156,18 +260,16 @@ template <typename T> std::string toStringSafe(const T &v) {
     return result + "]";
   } else if constexpr (is_pair_v<T>) {
     return "{" + toStringSafe(v.first) + ": " + toStringSafe(v.second) + "}";
+  } else if constexpr (HasStdFormatter<T>) {
+    return std::format("{}", v);
   } else if constexpr (is_streamable<T>::value) {
     std::ostringstream os;
     os << v;
     return os.str();
-  } else if constexpr (std::is_same_v<T, bool>) {
-    return v ? "true" : "false";
-  } else if constexpr (std::is_same_v<T, char>) {
-    return std::string(1, v);
   } else if constexpr (std::is_arithmetic_v<T>) {
     return std::to_string(v);
   } else if constexpr (std::is_convertible_v<T, std::string>) {
-    return std::string(v);
+    return quotedString(std::string(v));
   } else {
     return "<non-printable>";
   }
@@ -872,15 +974,18 @@ public:
   }
 
   void addTest(const std::string &name, Void function) {
+    warnIfDuplicateTest(name);
     bool isSkipped = currentSuite().Skipped;
     currentSuite().Tests.push_back({name, function, isSkipped});
   }
 
   void skipTest(const std::string &name, Void function) {
+    warnIfDuplicateTest(name);
     currentSuite().Tests.push_back({name, function, true});
   }
 
   void focusTest(const std::string &name, Void function) {
+    warnIfDuplicateTest(name);
     bool isSkipped = currentSuite().Skipped;
     currentSuite().Tests.push_back({name, function, isSkipped, true});
   }
@@ -1216,6 +1321,31 @@ private:
   }
 
   utils::Suite &currentSuite() { return Stack.empty() ? Root : Stack.back(); }
+
+  /// Two tests with one name in one describe share a path: --filter,
+  /// --exact and the failure cache cannot tell them apart. Both still run;
+  /// the warning is printed when the run starts.
+  void warnIfDuplicateTest(const std::string &name) {
+    const auto &tests = currentSuite().Tests;
+    const bool seen = std::any_of(
+        tests.begin(), tests.end(),
+        [&name](const utils::TestCase &t) { return t.Name == name; });
+    if (!seen)
+      return;
+    std::string path;
+    std::string file;
+    for (const auto &s : Stack) {
+      path = utils::joinTestPath(path, s.Name);
+      if (!s.File.empty())
+        file = s.File;
+    }
+    path = utils::joinTestPath(path, name);
+    DuplicateSuiteWarnings.push_back(
+        "test \"" + path + "\" is defined more than once" +
+        (file.empty() ? std::string() : " in " + file) +
+        "; both run, but --filter, --exact and the failure cache cannot "
+        "tell them apart");
+  }
 
   using HookList = std::vector<Void>;
 
@@ -1577,8 +1707,164 @@ public:
   virtual void only(const std::string &name, const Void &body) = 0;
 };
 
+} // namespace methods
+
+namespace detail {
+
+template <typename T> struct IsTupleRow : std::false_type {};
+template <typename... Ts>
+struct IsTupleRow<std::tuple<Ts...>> : std::true_type {};
+template <typename A, typename B>
+struct IsTupleRow<std::pair<A, B>> : std::true_type {};
+
+/// The arguments of one call, `(1, "a")`, printed with toStringSafe.
+template <typename... Ts>
+std::string printArguments(const std::tuple<Ts...> &arguments) {
+  std::string out = "(";
+  std::apply(
+      [&out](const auto &...items) {
+        bool first = true;
+        ((out += (first ? "" : ", ") + toStringSafe(items), first = false),
+         ...);
+      },
+      arguments);
+  return out + ")";
+}
+
+/// `[2 call(s): (1, "a"), (2, "b")]`: the calls a mock recorded, the first
+/// 10 of them in full.
+template <typename Call>
+std::string describeCallList(const std::vector<Call> &calls) {
+  constexpr std::size_t Listed = 10;
+  std::string out = "[" + std::to_string(calls.size()) + " call(s)";
+  for (std::size_t i = 0; i < calls.size() && i < Listed; ++i)
+    out += (i == 0 ? ": " : ", ") + printArguments(calls[i]);
+  if (calls.size() > Listed)
+    out += ", " + std::string(Ellipsis) + " (" +
+           std::to_string(calls.size() - Listed) + " more)";
+  return out + "]";
+}
+
+/// A value as it appears in an `it.each` name: like in failure messages,
+/// except that a string or a char is written without quotes ("sqlite
+/// backend", not "\"sqlite\" backend").
+template <typename T> std::string namedValue(const T &value) {
+  if constexpr (!HasCestPrinter<T> && PrintedAsString<T>) {
+    return isNullCString(value) ? std::string("nullptr")
+                                : std::string(std::string_view(value));
+  } else if constexpr (!HasCestPrinter<T> && std::is_same_v<T, char>) {
+    return std::string(1, value);
+  } else {
+    return ::cest::detail::toStringSafe(value);
+  }
+}
+
+/// The elements of `row` as printed in names: `{0}`, `{1}`, ... A tuple or
+/// pair gives one element per member; any other row is element `{0}`.
+template <typename Row> std::vector<std::string> printedRow(const Row &row) {
+  if constexpr (IsTupleRow<Row>::value) {
+    return std::apply(
+        [](const auto &...items) {
+          return std::vector<std::string>{namedValue(items)...};
+        },
+        row);
+  } else {
+    return {namedValue(row)};
+  }
+}
+
+/// `pattern` with every `{N}` replaced by the Nth printed element of the
+/// row. A `{N}` past the last element, or anything else in braces, is kept.
+inline std::string formatRowName(const std::string &pattern,
+                                 const std::vector<std::string> &items) {
+  std::string out;
+  std::size_t i = 0;
+  while (i < pattern.size()) {
+    if (pattern[i] == '{') {
+      const std::size_t close = pattern.find('}', i + 1);
+      if (close != std::string::npos && close > i + 1 && close - i <= 4) {
+        const std::string digits = pattern.substr(i + 1, close - i - 1);
+        if (std::all_of(digits.begin(), digits.end(),
+                        [](char c) { return c >= '0' && c <= '9'; })) {
+          const auto index = static_cast<std::size_t>(std::stoul(digits));
+          if (index < items.size()) {
+            out += items[index];
+            i = close + 1;
+            continue;
+          }
+        }
+      }
+    }
+    out += pattern[i];
+    ++i;
+  }
+  return out;
+}
+
+/// Whether `fn` can take the members of a tuple or pair row as parameters.
+template <typename Fn, typename Row> struct AppliesTo : std::false_type {};
+template <typename Fn, typename... Ts>
+struct AppliesTo<Fn, std::tuple<Ts...>>
+    : std::is_invocable<const Fn &, const Ts &...> {};
+template <typename Fn, typename A, typename B>
+struct AppliesTo<Fn, std::pair<A, B>>
+    : std::is_invocable<const Fn &, const A &, const B &> {};
+
+/// Call `fn` with the row: a tuple or pair is unpacked into the parameters
+/// (std::apply) when `fn` takes them, otherwise the row is passed whole.
+template <typename Fn, typename Row>
+void invokeRow(const Fn &fn, const Row &row) {
+  if constexpr (AppliesTo<Fn, Row>::value) {
+    std::apply(fn, row);
+  } else {
+    static_assert(std::is_invocable_v<const Fn &, const Row &>,
+                  "the callable of it.each / describe.each must take the "
+                  "row, or the members of a tuple row");
+    fn(row);
+  }
+}
+
+} // namespace detail
+
+namespace methods {
+
+/**
+ * @brief What `it.each(rows)` and `describe.each(rows)` return: call it with
+ *        a name pattern and a callable to register one test (or describe
+ *        block) per row.
+ */
+template <typename Row, bool IsDescribe> class Each {
+public:
+  explicit Each(std::vector<Row> rows) : Rows(std::move(rows)) {}
+
+  template <typename Fn>
+  void operator()(const std::string &pattern, Fn fn) const {
+    for (const Row &row : Rows) {
+      const std::string name =
+          detail::formatRowName(pattern, detail::printedRow(row));
+      if constexpr (IsDescribe) {
+        Runner::instance().beginDescribe(name);
+        detail::invokeRow(fn, row);
+        Runner::instance().endDescribe();
+      } else {
+        Runner::instance().addTest(name,
+                                   [fn, row]() { detail::invokeRow(fn, row); });
+      }
+    }
+  }
+
+private:
+  std::vector<Row> Rows;
+};
+
 class It : public cest::methods::Block {
 public:
+  /// One test per row: `it.each<Row>({...})("name {0}", fn)`. See README,
+  /// "Parameterized tests".
+  template <typename Row> Each<Row, false> each(std::vector<Row> rows) const {
+    return Each<Row, false>(std::move(rows));
+  }
+
   virtual ~It() override = default;
 
   virtual void operator()(const std::string &name, const Void &body) override {
@@ -1596,6 +1882,11 @@ public:
 
 class Describe : public cest::methods::Block {
 public:
+  /// One describe block per row: `describe.each<Row>({...})("{0}", fn)`.
+  template <typename Row> Each<Row, true> each(std::vector<Row> rows) const {
+    return Each<Row, true>(std::move(rows));
+  }
+
   virtual ~Describe() override = default;
 
   virtual void operator()(const std::string &name, const Void &body) override {
