@@ -6,6 +6,11 @@ vcpkg_from_github(
     HEAD_REF main
 )
 
+vcpkg_check_features(OUT_FEATURE_OPTIONS FEATURE_OPTIONS
+  FEATURES
+    table CEST_WITH_TABULATE
+)
+
 set(CEST_CMAKE_OPTIONS)
 if("debug" IN_LIST FEATURES)
     list(APPEND CEST_CMAKE_OPTIONS --log-level=DEBUG --log-context)

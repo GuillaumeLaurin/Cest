@@ -31,15 +31,11 @@ A pragmatic plan for turning Cest from a working Jest-style test library into so
 
 > **Done** (#58). `it.each<Row>(rows)("name {0}", fn)` registers one test per row, and `describe.each` one describe block per row. Tuple and pair rows are unpacked into the callable with `std::apply`. `{N}` is replaced by the Nth element of the row, printed like values in failure messages. Every row has its own path, so filtering, focus, shuffling and `--failed-first` work per row. Two tests with the same name in one describe, from `it.each` or plain `it`, now print a warning. `.skip` / `.only` on `it.each` are left for later. See the README section "Parameterized tests".
 
-### 1.5 🟡 Test discovery for CTest and IDEs
+### 1.5 ✅ Test discovery for CTest and IDEs
 
-CTest, and the IDE test explorers built on it, see one test per binary today.
-
-- `--list-tests` (text or JSON) prints the tests that would run, without running them.
-- `--exact=<path>` runs one test by its full path, with no regex escaping.
-- `cest_discover_tests(target)` registers one CTest test per `it`, like `gtest_discover_tests`.
-
-Tracked in #57.
+> **Done** (#57). `--list-tests` (text or `=json`) prints the tests that would run, after `--filter`, `.only` and `.skip`, without running anything. `--exact=<path>` runs one test by its full path, with no pattern escaping. `cest_discover_tests(target)` registers one CTest test per `it`, after the build or when ctest starts (`DISCOVERY_MODE PRE_TEST`), and skipped tests are registered as disabled. Cest's own unit, mock and spy tests use it. On Windows, `CEST_MAIN` binaries read their arguments in UTF-8, so non-ASCII test names match. See the README sections "Listing tests" and "CTest and IDE integration".
+>
+> Running each test in its own process exposed four self-tests whose `afterAll` expected every test of their suite to have run. They now compare against the number of tests that actually ran.
 
 ### 1.6 🔴 Crash reporting and process isolation
 
@@ -254,9 +250,9 @@ That's the whole user experience. If anything is more complicated than that, the
 
 ## 7. Distribution
 
-### 7.1 🟢 Optional tabulate dependency
+### 7.1 ✅ Optional tabulate dependency
 
-`tabulate` is required today, but only the optional bordered summary (`ConsoleReporter(true)`) uses it. Include it only when available, make it optional in CMake and a feature of the vcpkg port, so that header-only means no dependency. Tracked in #59.
+> **Done** (#59). `tabulate` only draws the bordered summary of `ConsoleReporter(true)`. It is now optional everywhere: the `CEST_WITH_TABULATE` CMake option is `ON` when tabulate is found, the vcpkg port has a `table` feature, and without CMake defining `CEST_WITH_TABULATE` turns it on. Without it, the table falls back to the Jest-style summary. A CI job builds and tests Cest with no tabulate installed. Before this change, the table code was behind a macro that nothing defined, so even with tabulate the table was never drawn.
 
 ### 7.2 🟡 Single header and FetchContent
 

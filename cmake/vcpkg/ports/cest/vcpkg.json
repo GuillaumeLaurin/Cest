@@ -8,7 +8,14 @@
   "supports": "!(uwp | arm | android | emscripten | osx | ios | xbox | freebsd | openbsd | wasm32)",
   "dependencies": [
     "vcpkg-cmake",
-    "vcpkg-cmake-config",
-    "tabulate"
-  ]
+    "vcpkg-cmake-config"
+  ],
+  "features": {
+    "table": {
+      "description": "Bordered console summary (ConsoleReporter(true)) with tabulate",
+      "dependencies": [
+        "tabulate"
+      ]
+    }
+  }
 }

@@ -850,6 +850,8 @@ Every binary that defines `CEST_MAIN` accepts these options:
 | `--slow-threshold=<ms>` | Highlight in yellow the duration of every test slower than `<ms>` in the console reporter. |
 | `--filter=<pattern>` | Run only the tests whose full path contains `<pattern>` (see "Filtering tests"). |
 | `-e`, `--regex` | Treat the `--filter` pattern as a regular expression. |
+| `--exact=<path>` | Run only the test whose full path is exactly `<path>`. Nothing in it is a pattern. Cannot be combined with `--filter`. |
+| `--list-tests[=text\|json]` | Print the tests that would run, without running anything (see "Listing tests"). |
 | `--summary-only` | Print a single line, `PASS 42 FAIL 0 SKIP 3 DURATION 1.400s`, instead of the per-test output. |
 | `--seed=<N>` | Seed of the random test order. Printed at the top of every run. |
 | `--no-random` | Run tests in registration order instead of shuffling them. |
@@ -950,13 +952,64 @@ lifecycle hooks.nested suite.wraps outer hooks
 - `--cache-path <dir>` moves the cache, `--no-cache` turns it off (it cannot be combined with `--failed-first`). The cache is local state: add `.cest-cache/` to your `.gitignore` and do not rely on it in CI.
 - Several test binaries that run in the same directory share one cache; give each its own `--cache-path` (or use `--no-cache`) if that matters.
 
+### Listing tests
+
+`--list-tests` prints the full path of every test that would run, one per line, in registration order. `--filter`, `--exact`, `.only` and `.skip` are applied first, and nothing runs: no test and no hook. Skipped tests are listed, because they would be reported as skipped.
+
+```bash
+./cest_tests --list-tests --filter "MockFn"
+./cest_tests --list-tests=json
+```
+
+```json
+{"tests": [
+  {"path": "math.adds two numbers", "file": "/src/tests/test_math.cpp", "skipped": false, "focused": false},
+  {"path": "math.later", "file": "/src/tests/test_math.cpp", "skipped": true, "focused": false}
+]}
+```
+
+`focused` is `true` when focus mode (`.only`) selected the test. `--exact="math.adds two numbers"` then runs just that test, whatever characters its name contains. Tools use this to run one test at a time. On Windows, binaries built with `CEST_MAIN` read their arguments in UTF-8, so `--exact` and `--filter` also match non-ASCII names. If you write your own `main`, pass it `cest::cli::utf8Arguments(argc, argv)` to get the same behaviour.
+
+### CTest and IDE integration
+
+`cest_discover_tests()` registers one CTest test per `it`, like CMake's `gtest_discover_tests()`. `ctest -R` can then run a single test, CTest's `-j` runs them in parallel, and IDE test explorers built on CTest list each test (VS Code with CMake Tools or C++ TestMate, CLion, Visual Studio).
+
+```cmake
+find_package(Cest CONFIG REQUIRED)   # or add_subdirectory / FetchContent
+enable_testing()
+
+add_executable(my_tests tests/main.cpp tests/test_math.cpp)
+target_link_libraries(my_tests PRIVATE Cest::Cest)
+
+cest_discover_tests(my_tests)
+```
+
+```bash
+ctest -N                        # lists "math.adds two numbers", ...
+ctest -R "^math[.]" -j 8
+```
+
+After each build of `my_tests`, its tests are listed with `--list-tests=json`. Each one is registered as `my_tests --exact=<path> --no-random --no-cache`, under its full path as the name. Skipped tests are registered as disabled. Options:
+
+| Option | Description |
+|---|---|
+| `EXTRA_ARGS <arg>...` | More arguments for every test run, e.g. `--slow-threshold=100`. |
+| `WORKING_DIRECTORY <dir>` | Where the tests run. Defaults to the current binary directory. |
+| `TEST_PREFIX <prefix>` / `TEST_SUFFIX <suffix>` | Added around every test name, to tell several binaries apart (`TEST_PREFIX "unit: "`). |
+| `PROPERTIES <name> <value>...` | Test properties set on every test, e.g. `LABELS unit TIMEOUT 10`. |
+| `TEST_LIST <variable>` | CTest variable that receives the test names. Defaults to `<target>_TESTS`. |
+| `DISCOVERY_TIMEOUT <seconds>` | How long listing may take. Defaults to 30. |
+| `DISCOVERY_MODE POST_BUILD\|PRE_TEST` | List after the build (default), or when `ctest` starts. Use `PRE_TEST` when the binary cannot run at build time, for example when cross-compiling with an emulator. |
+
+Every test then runs in its own process, so a test must not depend on another one having run first. Hooks still run around it: `beforeAll` and `afterAll` of its `describe` blocks run in that process too.
+
 ### Exit codes
 
 | Code | Meaning |
 |---|---|
 | `0` | Every test that ran passed (skipped tests do not count as failures). |
 | `1` | At least one test failed. This includes a `beforeEach` / `afterEach` that threw, because it fails the test it belongs to. |
-| `2` | The command line is invalid, **or** `--filter` matched no test. Tell them apart with the message on standard error / the `Filtered:` line. |
+| `2` | The command line is invalid, **or** `--filter` / `--exact` matched no test (also with `--list-tests`). Tell them apart with the message on standard error / the `Filtered:` line. |
 | `3` | A `beforeAll` / `afterAll` threw and no test failed. |
 
 If a test failed *and* a hook threw, the code is `1`. A throwing hook does not abort the run: the remaining tests still execute and the error is reported next to them.
@@ -968,6 +1021,12 @@ A reporter receives the events of a run (suites entered, tests passed, failed or
 ### Console reporter
 
 The default. It prints a Jest-style tree, a summary of the failures and the totals. Every test shows its duration, measured around the test body **and** its `beforeEach` / `afterEach` hooks: `(12 ms)`, or `(<1 ms)` for anything faster. With `--slow-threshold=<ms>` the duration of slower tests is printed in yellow. Set `NO_COLOR=1` to disable colours.
+
+`ConsoleReporter(/*useTable=*/true)` prints the totals as a bordered table instead. Drawing it needs [tabulate](https://github.com/p-ranav/tabulate), the only optional dependency of Cest; without it, the table falls back to the default summary.
+
+- **CMake.** The `CEST_WITH_TABULATE` option is `ON` when `find_package(tabulate)` succeeds, and `Cest::Cest` then links tabulate. Pass `-DCEST_WITH_TABULATE=OFF` to build without it even if it is installed.
+- **vcpkg.** Install the `table` feature (`cest[table]`). In this repository's manifest it is a default feature. Configure with `-DVCPKG_MANIFEST_NO_DEFAULT_FEATURES=ON` to leave it out.
+- **Without CMake.** Define `CEST_WITH_TABULATE` and put tabulate on the include path. Cest never includes it otherwise, even when it is installed.
 
 ### JUnit XML reporter
 
@@ -1115,11 +1174,11 @@ miss most branches.
 ## Install via vcpkg
 
 `cest` is packaged as a vcpkg port (Windows and Linux; the port declares no
-macOS support yet). It is header-only; the only dependency, `tabulate`, is
-pulled in automatically.
+macOS support yet). It is header-only and has no required dependency.
 
 ```bash
-vcpkg install cest
+vcpkg install cest           # no dependency
+vcpkg install cest[table]    # with tabulate, for the bordered summary (see "Console reporter")
 ```
 
 > **Status.** The port lives in this repository under

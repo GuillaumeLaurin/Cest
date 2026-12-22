@@ -64,6 +64,27 @@ namespace cest {
 
 namespace detail {
 
+/// `text` as the inside of a JSON string literal.
+inline std::string jsonEscape(const std::string &text) {
+  static const char Hex[] = "0123456789abcdef";
+  std::string out;
+  out.reserve(text.size());
+  for (const char c : text) {
+    const auto byte = static_cast<unsigned char>(c);
+    if (c == '"' || c == '\\') {
+      out += '\\';
+      out += c;
+    } else if (byte < 0x20) {
+      out += "\\u00";
+      out += Hex[byte >> 4];
+      out += Hex[byte & 0xF];
+    } else {
+      out += c;
+    }
+  }
+  return out;
+}
+
 inline bool endsWith(const std::string &str, const std::string &suffix) {
   if (str.length() < suffix.length())
     return false;
@@ -903,6 +924,59 @@ public:
   }
 
   /**
+   * @brief Run only the test whose full path is exactly `path`.
+   *
+   * Unlike setFilter, nothing in `path` is special: names may contain `.`,
+   * `(`, `[` or spaces. Every test with that path runs (two tests can share
+   * one). Tests it excludes are counted like filtered ones.
+   */
+  void setExactTest(const std::string &path) { ExactPath = path; }
+
+  /// One test that would run, as listTests() reports it.
+  struct ListedTest {
+    std::string Path;     ///< Full path: "describe.describe.it".
+    std::string File;     ///< Source file of its TEST_SUITE.
+    bool Skipped = false; ///< `.skip`, or inside a skipped describe.
+    bool Focused = false; ///< Selected by focus mode (`.only`).
+  };
+
+  /**
+   * @brief The tests that run() would report, in registration order, after
+   *        the filter, setExactTest, focus (`.only`) and `.skip` are applied.
+   *        Runs nothing: no test, no hook.
+   */
+  std::vector<ListedTest> listTests() {
+    HasFocus = false;
+    bool filtering = false;
+    int excluded = 0;
+    narrowTree(std::set<std::string>(), filtering, excluded);
+    dryRun(Root);
+    std::vector<ListedTest> tests;
+    collectTests(Root, "", "", tests);
+    return tests;
+  }
+
+  /// Print listTests() as one path per line, or as JSON.
+  static void printTests(std::ostream &os, const std::vector<ListedTest> &tests,
+                         cli::ListFormat format) {
+    if (format != cli::ListFormat::Json) {
+      for (const auto &t : tests)
+        os << t.Path << '\n';
+      return;
+    }
+    os << "{\"tests\": [";
+    for (std::size_t i = 0; i < tests.size(); ++i) {
+      const auto &t = tests[i];
+      os << (i == 0 ? "\n" : ",\n") << "  {\"path\": \""
+         << detail::jsonEscape(t.Path) << "\", \"file\": \""
+         << detail::jsonEscape(t.File)
+         << "\", \"skipped\": " << (t.Skipped ? "true" : "false")
+         << ", \"focused\": " << (t.Focused ? "true" : "false") << "}";
+    }
+    os << (tests.empty() ? "" : "\n") << "]}\n";
+  }
+
+  /**
    * @brief Shuffle the order of sibling tests, sibling describe blocks and
    *        hooks of the same kind. The same seed gives the same order.
    *
@@ -962,6 +1036,9 @@ public:
       return ExitNothingRan;
     }
 
+    if (!opts.Exact.empty())
+      setExactTest(opts.Exact);
+
     if (!opts.Filter.empty()) {
       try {
         setFilter(opts.Filter, opts.Regex);
@@ -970,6 +1047,13 @@ public:
                   << "': " << e.what() << "\n";
         return ExitNothingRan;
       }
+    }
+
+    if (opts.List != cli::ListFormat::None) {
+      const bool narrowed = !opts.Filter.empty() || !opts.Exact.empty();
+      const auto tests = listTests();
+      printTests(std::cout, tests, opts.List);
+      return narrowed && tests.empty() ? ExitNothingRan : ExitOk;
     }
 
     setRandomOrder(opts.Randomize,
@@ -1038,23 +1122,10 @@ public:
     const std::set<std::string> failedBefore(previousFailures.begin(),
                                              previousFailures.end());
 
-    // 1. Filter, 2. failed-only, 3. order, 4. focus (dryRun).
-    bool filtering = !FilterPattern.empty();
+    // 1. Filter / exact / failed-only, 2. order, 3. focus (dryRun).
+    bool filtering = false;
     int excluded = 0;
-    if (filtering) {
-      excluded += applyFilter(Root, "", [this](const std::string &path) {
-        return matchesFilter(path);
-      });
-    }
-
-    // With nothing in the cache, --failed-first-only has nothing to narrow
-    // down to, so it runs everything (like pytest's --last-failed).
-    if (FailedOnly && !failedBefore.empty()) {
-      filtering = true;
-      excluded += applyFilter(Root, "", [&failedBefore](const std::string &p) {
-        return failedBefore.count(p) > 0;
-      });
-    }
+    narrowTree(failedBefore, filtering, excluded);
 
     std::uint64_t seed = 0;
     std::unique_ptr<utils::Shuffler> shuffler;
@@ -1122,6 +1193,7 @@ private:
   std::vector<std::string> PathStack;   ///< Names of the suites being run.
 
   std::string FilterPattern;
+  std::string ExactPath;
   bool FilterIsRegex = false;
   std::regex FilterRegex;
 
@@ -1365,6 +1437,52 @@ private:
       for (const auto &r : Reporters)
         r->onSuiteEnd(s, depth);
     }
+  }
+
+  /// Remove the tests the filter, setExactTest and --failed-first-only
+  /// exclude. `filtering` is set when any of them applies.
+  void narrowTree(const std::set<std::string> &failedBefore, bool &filtering,
+                  int &excluded) {
+    if (!FilterPattern.empty()) {
+      filtering = true;
+      excluded += applyFilter(Root, "", [this](const std::string &path) {
+        return matchesFilter(path);
+      });
+    }
+
+    if (!ExactPath.empty()) {
+      filtering = true;
+      excluded += applyFilter(Root, "", [this](const std::string &path) {
+        return path == ExactPath;
+      });
+    }
+
+    // With nothing in the cache, --failed-first-only has nothing to narrow
+    // down to, so it runs everything (like pytest's --last-failed).
+    if (FailedOnly && !failedBefore.empty()) {
+      filtering = true;
+      excluded += applyFilter(Root, "", [&failedBefore](const std::string &p) {
+        return failedBefore.count(p) > 0;
+      });
+    }
+  }
+
+  /// The tests runSuite would report, with the same focus rules.
+  void collectTests(const utils::Suite &s, const std::string &prefix,
+                    const std::string &file,
+                    std::vector<ListedTest> &out) const {
+    if (HasFocus && !s.Focussed && !s.HasFocussedDescendant)
+      return;
+    const std::string path = utils::joinTestPath(prefix, s.Name);
+    const std::string &suiteFile = s.File.empty() ? file : s.File;
+    for (const auto &t : s.Tests) {
+      if (HasFocus && !s.Skipped && !s.Focussed && !t.Focussed)
+        continue;
+      out.push_back(
+          {utils::joinTestPath(path, t.Name), suiteFile, t.Skipped, HasFocus});
+    }
+    for (const auto &c : s.Children)
+      collectTests(c, path, suiteFile, out);
   }
 
   bool matchesFilter(const std::string &path) const {
@@ -1769,7 +1887,14 @@ inline void afterEach(Void function) {
 
 #ifdef CEST_MAIN
 int main(int argc, char **argv) {
-  return ::cest::Runner::instance().run(argc, argv);
+  // UTF-8 arguments on Windows too, so --exact / --filter match non-ASCII
+  // test names.
+  const auto args = ::cest::cli::utf8Arguments(argc, argv);
+  std::vector<const char *> pointers;
+  for (const auto &arg : args)
+    pointers.push_back(arg.c_str());
+  return ::cest::Runner::instance().run(static_cast<int>(pointers.size()),
+                                        pointers.data());
 }
 #endif // CEST_MAIN
 

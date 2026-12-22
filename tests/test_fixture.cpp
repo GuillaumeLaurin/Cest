@@ -11,6 +11,7 @@ int Built = 0;
 int Destroyed = 0;
 int TornDown = 0;
 int LiveInstances = 0;
+int Ran = 0; ///< Tests of "a fresh instance per test" that ran.
 
 struct Counted {
   explicit Counted(int id) : Id(id) {
@@ -34,6 +35,7 @@ TEST_SUITE("fixture") {
                                     [](Counted &) { ++TornDown; });
 
     it("is alive inside a test, and non-movable types work", [counted] {
+      ++Ran;
       expect(counted.alive()).toBe(true);
       expect(LiveInstances).toBe(1);
       counted->Rows.push_back(1);
@@ -41,17 +43,22 @@ TEST_SUITE("fixture") {
     });
 
     it("does not see the previous test's state", [counted] {
+      ++Ran;
       expect(counted->Rows.size()).toBe(std::size_t(0));
       counted->Rows.push_back(2);
     });
 
-    it("can be dereferenced and captured by value with [=]",
-       [=] { expect((*counted).Rows.empty()).toBe(true); });
+    it("can be dereferenced and captured by value with [=]", [=] {
+      ++Ran;
+      expect((*counted).Rows.empty()).toBe(true);
+    });
 
+    // One instance per test that ran: all three, or one with --exact.
     afterAll([] {
-      expect(Built).toBe(3);
-      expect(Destroyed).toBe(3);
-      expect(TornDown).toBe(3);
+      expect(Ran).toBeGreaterThan(0);
+      expect(Built).toBe(Ran);
+      expect(Destroyed).toBe(Ran);
+      expect(TornDown).toBe(Ran);
       expect(LiveInstances).toBe(0);
     });
   });
