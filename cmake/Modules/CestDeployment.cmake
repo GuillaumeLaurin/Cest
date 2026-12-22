@@ -50,6 +50,8 @@ function(cest_install_cest)
   set(cest_cmake_module_path)
 
   install(FILES "cmake/CestPackageConfigHelpers.cmake"
+                "cmake/Modules/CestDiscoverTests.cmake"
+                "cmake/Modules/CestDiscoverTestsImpl.cmake"
           DESTINATION "${cest_config_package_dir}/Modules"
   )
 
@@ -133,7 +135,10 @@ function(cest_export_build_tree)
         list(APPEND CMAKE_MODULE_PATH \"\${CMAKE_CURRENT_LIST_DIR}/cmake/Modules\")")
   endif()
 
-  file(COPY "cmake/CestPackageConfigHelpers.cmake" DESTINATION "cmake/Modules")
+  file(COPY "cmake/CestPackageConfigHelpers.cmake"
+            "cmake/Modules/CestDiscoverTests.cmake"
+            "cmake/Modules/CestDiscoverTestsImpl.cmake"
+       DESTINATION "cmake/Modules")
 
   export(
     EXPORT CestTargets

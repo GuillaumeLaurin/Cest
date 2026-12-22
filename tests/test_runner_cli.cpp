@@ -24,6 +24,12 @@ TEST_SUITE("runner command line fixture") {
     cest::it("is fine", []() {});
   });
 
+  // A name made of the characters a --filter regex would need escaped, for
+  // --exact.
+  cest::describe("special", []() {
+    cest::it("odd name (1) [x].y", []() { cest::expect(1).toBe(1); });
+  });
+
   cest::describe("focus", []() {
     cest::it.only("focused", []() {});
     cest::it("not focused", []() {});

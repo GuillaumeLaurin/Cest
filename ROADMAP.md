@@ -41,15 +41,11 @@ it.each<std::tuple<int, int, int>>({{1, 1, 2}, {2, 3, 5}})
 
 Tracked in #58.
 
-### 1.5 🟡 Test discovery for CTest and IDEs
+### 1.5 ✅ Test discovery for CTest and IDEs
 
-CTest, and the IDE test explorers built on it, see one test per binary today.
-
-- `--list-tests` (text or JSON) prints the tests that would run, without running them.
-- `--exact=<path>` runs one test by its full path, with no regex escaping.
-- `cest_discover_tests(target)` registers one CTest test per `it`, like `gtest_discover_tests`.
-
-Tracked in #57.
+> **Done** (#57). `--list-tests` (text or `=json`) prints the tests that would run, after `--filter`, `.only` and `.skip`, without running anything. `--exact=<path>` runs one test by its full path, with no pattern escaping. `cest_discover_tests(target)` registers one CTest test per `it`, after the build or when ctest starts (`DISCOVERY_MODE PRE_TEST`), and skipped tests are registered as disabled. Cest's own unit, mock and spy tests use it. On Windows, `CEST_MAIN` binaries read their arguments in UTF-8, so non-ASCII test names match. See the README sections "Listing tests" and "CTest and IDE integration".
+>
+> Running each test in its own process exposed four self-tests whose `afterAll` expected every test of their suite to have run. They now compare against the number of tests that actually ran.
 
 ### 1.6 🔴 Crash reporting and process isolation
 

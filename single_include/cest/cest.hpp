@@ -1721,6 +1721,52 @@ private:
 #include <string>
 #include <vector>
 
+// ---- begin include/cest/utils/windows.hpp ----
+#ifndef CEST_UTILS_WINDOWS_HPP
+#define CEST_UTILS_WINDOWS_HPP
+// -*- C++ -*- Header-only
+
+/**
+ * @file include/cest/utils/windows.hpp
+ * Includes <windows.h> without leaking its macros into the user's code.
+ *
+ * Cest only needs a handful of Win32 functions. Including <windows.h> as is
+ * would define the `min` / `max` macros (breaking `std::min`, `std::max` and
+ * `std::numeric_limits<T>::max()` in every file that includes Cest) and pull
+ * in most of the Windows SDK. `WIN32_LEAN_AND_MEAN` and `NOMINMAX` are set
+ * only for this include, and removed afterwards unless the user had already
+ * defined them.
+ */
+
+#if defined(_WIN32)
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#define CEST_UNDEF_WIN32_LEAN_AND_MEAN
+#endif
+
+#ifndef NOMINMAX
+#define NOMINMAX
+#define CEST_UNDEF_NOMINMAX
+#endif
+
+#include <windows.h>
+
+#ifdef CEST_UNDEF_WIN32_LEAN_AND_MEAN
+#undef WIN32_LEAN_AND_MEAN
+#undef CEST_UNDEF_WIN32_LEAN_AND_MEAN
+#endif
+
+#ifdef CEST_UNDEF_NOMINMAX
+#undef NOMINMAX
+#undef CEST_UNDEF_NOMINMAX
+#endif
+
+#endif // defined(_WIN32)
+
+#endif // CEST_UTILS_WINDOWS_HPP
+// ---- end include/cest/utils/windows.hpp ----
+
 namespace cest {
 
 namespace cli {
@@ -1731,6 +1777,13 @@ struct ReporterSpec {
   std::string Path; ///< Output file (junit only). May be empty.
 };
 
+/// What `--list-tests` prints.
+enum class ListFormat {
+  None, ///< Run the tests (no `--list-tests`).
+  Text, ///< `--list-tests`: one full test path per line.
+  Json, ///< `--list-tests=json`: path, file, skipped and focused per test.
+};
+
 /// Result of parsing the command line.
 struct Options {
   std::vector<ReporterSpec> Reporters;
@@ -1738,13 +1791,15 @@ struct Options {
   long long SlowThresholdMs = 0; ///< `--slow-threshold=<ms>`, 0 = disabled.
   std::string Filter;            ///< `--filter=<pattern>`, empty = no filter.
   bool Regex = false;            ///< `-e` / `--regex`: Filter is a regex.
-  bool SummaryOnly = false;      ///< `--summary-only`: one summary line.
-  bool Randomize = true;         ///< Cleared by `--no-random`.
-  bool HasSeed = false;          ///< `--seed=<N>` was given.
-  std::uint64_t Seed = 0;        ///< Value of `--seed`.
-  bool FailedFirst = false;      ///< `--failed-first` / `-ff`.
-  bool FailedFirstOnly = false;  ///< `--failed-first-only`.
-  bool NoCache = false;          ///< `--no-cache`.
+  std::string Exact;             ///< `--exact=<path>`, empty = not given.
+  ListFormat List = ListFormat::None; ///< `--list-tests[=text|json]`.
+  bool SummaryOnly = false;           ///< `--summary-only`: one summary line.
+  bool Randomize = true;              ///< Cleared by `--no-random`.
+  bool HasSeed = false;               ///< `--seed=<N>` was given.
+  std::uint64_t Seed = 0;             ///< Value of `--seed`.
+  bool FailedFirst = false;           ///< `--failed-first` / `-ff`.
+  bool FailedFirstOnly = false;       ///< `--failed-first-only`.
+  bool NoCache = false;               ///< `--no-cache`.
   std::string CachePath = ".cest-cache"; ///< `--cache-path <dir>`.
   bool Help = false;
   std::string Error; ///< Non-empty when the command line is invalid.
@@ -1769,6 +1824,10 @@ inline const char *usage() {
          "<pattern>\n"
          "  -e, --regex                 Treat --filter as a regular "
          "expression\n"
+         "  --exact=<path>              Run only the test whose full path is\n"
+         "                              exactly <path> (no pattern, no regex)\n"
+         "  --list-tests[=text|json]    Print the tests that would run, one\n"
+         "                              path per line (or JSON), and exit\n"
          "  --summary-only              Print one line: PASS n FAIL n SKIP n "
          "DURATION s\n"
          "  --seed=<N>                  Seed for the random order "
@@ -1801,7 +1860,104 @@ inline bool parseMilliseconds(const std::string &text, long long &out) {
   return true;
 }
 
+#if defined(_WIN32)
+/// Split a Windows command line the way the C runtime builds argv: spaces
+/// and tabs separate arguments; `"` toggles quoting; `""` inside quotes is a
+/// quote; 2n backslashes before a `"` are n backslashes (and the quote
+/// toggles), 2n+1 are n backslashes and a literal quote; other backslashes
+/// are literal. The program name (first argument) ends at the next space, or
+/// at the closing quote, with no backslash rule.
+inline std::vector<std::wstring> splitCommandLine(const wchar_t *line) {
+  std::vector<std::wstring> args;
+  const wchar_t *p = line;
+
+  std::wstring program;
+  if (*p == L'"') {
+    for (++p; *p != L'\0' && *p != L'"'; ++p)
+      program += *p;
+    if (*p == L'"')
+      ++p;
+  } else {
+    for (; *p != L'\0' && *p != L' ' && *p != L'\t'; ++p)
+      program += *p;
+  }
+  args.push_back(program);
+
+  while (true) {
+    while (*p == L' ' || *p == L'\t')
+      ++p;
+    if (*p == L'\0')
+      break;
+    std::wstring arg;
+    bool quoted = false;
+    while (*p != L'\0' && (quoted || (*p != L' ' && *p != L'\t'))) {
+      std::size_t backslashes = 0;
+      while (*p == L'\\') {
+        ++backslashes;
+        ++p;
+      }
+      if (*p == L'"') {
+        arg.append(backslashes / 2, L'\\');
+        if (backslashes % 2 == 1) {
+          arg += L'"';
+          ++p;
+        } else if (quoted && p[1] == L'"') {
+          arg += L'"';
+          p += 2;
+        } else {
+          quoted = !quoted;
+          ++p;
+        }
+      } else {
+        arg.append(backslashes, L'\\');
+        if (*p != L'\0' && (quoted || (*p != L' ' && *p != L'\t'))) {
+          arg += *p;
+          ++p;
+        }
+      }
+    }
+    args.push_back(arg);
+  }
+  return args;
+}
+
+inline std::string toUtf8(const std::wstring &text) {
+  if (text.empty())
+    return std::string();
+  const int size = WideCharToMultiByte(CP_UTF8, 0, text.data(),
+                                       static_cast<int>(text.size()), nullptr,
+                                       0, nullptr, nullptr);
+  std::string out(static_cast<std::size_t>(size), '\0');
+  WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()),
+                      out.data(), size, nullptr, nullptr);
+  return out;
+}
+#endif // defined(_WIN32)
+
 } // namespace detail
+
+/**
+ * @brief The arguments of `main`, in UTF-8.
+ *
+ * On Windows, `argv` is in the ANSI code page, so a test name such as
+ * "café" given to `--exact` or `--filter` does not match. This rebuilds the
+ * arguments from the UTF-16 command line of the process instead. It falls
+ * back to `argv` when the two disagree on the number of arguments (`argv`
+ * then is not the process's own). Elsewhere it returns `argv` unchanged.
+ */
+inline std::vector<std::string> utf8Arguments(int argc,
+                                              const char *const *argv) {
+#if defined(_WIN32)
+  const auto wide = detail::splitCommandLine(GetCommandLineW());
+  if (wide.size() == static_cast<std::size_t>(argc)) {
+    std::vector<std::string> args;
+    for (const auto &arg : wide)
+      args.push_back(detail::toUtf8(arg));
+    return args;
+  }
+#endif
+  return std::vector<std::string>(argv, argv + argc);
+}
 
 /**
  * @brief Parse the command line. Never throws and never exits: errors are
@@ -1864,7 +2020,7 @@ inline Options parse(int argc, const char *const *argv) {
       name = name.substr(0, eq);
     } else if (name == "reporter" || name == "output" ||
                name == "slow-threshold" || name == "filter" || name == "seed" ||
-               name == "cache-path") {
+               name == "cache-path" || name == "exact") {
       if (i + 1 >= argc) {
         opts.Error = "option '--" + name + "' requires a value";
         return opts;
@@ -1911,6 +2067,22 @@ inline Options parse(int argc, const char *const *argv) {
         return opts;
       }
       opts.Filter = value;
+    } else if (name == "exact") {
+      if (value.empty()) {
+        opts.Error = "'--exact' requires a test path";
+        return opts;
+      }
+      opts.Exact = value;
+    } else if (name == "list-tests") {
+      if (value.empty() || value == "text") {
+        opts.List = ListFormat::Text;
+      } else if (value == "json") {
+        opts.List = ListFormat::Json;
+      } else {
+        opts.Error =
+            "'--list-tests' expects 'text' or 'json', got '" + value + "'";
+        return opts;
+      }
     } else if (name == "seed") {
       long long seed = 0;
       if (!detail::parseMilliseconds(value, seed)) {
@@ -1934,6 +2106,11 @@ inline Options parse(int argc, const char *const *argv) {
 
   if (opts.Regex && opts.Filter.empty()) {
     opts.Error = "'--regex' requires '--filter'";
+    return opts;
+  }
+
+  if (!opts.Exact.empty() && !opts.Filter.empty()) {
+    opts.Error = "'--exact' and '--filter' cannot be used together";
     return opts;
   }
 
@@ -2035,55 +2212,31 @@ inline bool hasLocation(const SourceLocation &where) noexcept {
 
 #endif // CEST_UTILS_SOURCE_LOCATION_HPP
 // ---- end include/cest/utils/source_location.hpp ----
-// ---- begin include/cest/utils/windows.hpp ----
-#ifndef CEST_UTILS_WINDOWS_HPP
-#define CEST_UTILS_WINDOWS_HPP
-// -*- C++ -*- Header-only
-
-/**
- * @file include/cest/utils/windows.hpp
- * Includes <windows.h> without leaking its macros into the user's code.
- *
- * Cest only needs a handful of Win32 functions. Including <windows.h> as is
- * would define the `min` / `max` macros (breaking `std::min`, `std::max` and
- * `std::numeric_limits<T>::max()` in every file that includes Cest) and pull
- * in most of the Windows SDK. `WIN32_LEAN_AND_MEAN` and `NOMINMAX` are set
- * only for this include, and removed afterwards unless the user had already
- * defined them.
- */
-
-#if defined(_WIN32)
-
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#define CEST_UNDEF_WIN32_LEAN_AND_MEAN
-#endif
-
-#ifndef NOMINMAX
-#define NOMINMAX
-#define CEST_UNDEF_NOMINMAX
-#endif
-
-#include <windows.h>
-
-#ifdef CEST_UNDEF_WIN32_LEAN_AND_MEAN
-#undef WIN32_LEAN_AND_MEAN
-#undef CEST_UNDEF_WIN32_LEAN_AND_MEAN
-#endif
-
-#ifdef CEST_UNDEF_NOMINMAX
-#undef NOMINMAX
-#undef CEST_UNDEF_NOMINMAX
-#endif
-
-#endif // defined(_WIN32)
-
-#endif // CEST_UTILS_WINDOWS_HPP
-// ---- end include/cest/utils/windows.hpp ----
 
 namespace cest {
 
 namespace detail {
+
+/// `text` as the inside of a JSON string literal.
+inline std::string jsonEscape(const std::string &text) {
+  static const char Hex[] = "0123456789abcdef";
+  std::string out;
+  out.reserve(text.size());
+  for (const char c : text) {
+    const auto byte = static_cast<unsigned char>(c);
+    if (c == '"' || c == '\\') {
+      out += '\\';
+      out += c;
+    } else if (byte < 0x20) {
+      out += "\\u00";
+      out += Hex[byte >> 4];
+      out += Hex[byte & 0xF];
+    } else {
+      out += c;
+    }
+  }
+  return out;
+}
 
 inline bool endsWith(const std::string &str, const std::string &suffix) {
   if (str.length() < suffix.length())
@@ -2921,6 +3074,59 @@ public:
   }
 
   /**
+   * @brief Run only the test whose full path is exactly `path`.
+   *
+   * Unlike setFilter, nothing in `path` is special: names may contain `.`,
+   * `(`, `[` or spaces. Every test with that path runs (two tests can share
+   * one). Tests it excludes are counted like filtered ones.
+   */
+  void setExactTest(const std::string &path) { ExactPath = path; }
+
+  /// One test that would run, as listTests() reports it.
+  struct ListedTest {
+    std::string Path;     ///< Full path: "describe.describe.it".
+    std::string File;     ///< Source file of its TEST_SUITE.
+    bool Skipped = false; ///< `.skip`, or inside a skipped describe.
+    bool Focused = false; ///< Selected by focus mode (`.only`).
+  };
+
+  /**
+   * @brief The tests that run() would report, in registration order, after
+   *        the filter, setExactTest, focus (`.only`) and `.skip` are applied.
+   *        Runs nothing: no test, no hook.
+   */
+  std::vector<ListedTest> listTests() {
+    HasFocus = false;
+    bool filtering = false;
+    int excluded = 0;
+    narrowTree(std::set<std::string>(), filtering, excluded);
+    dryRun(Root);
+    std::vector<ListedTest> tests;
+    collectTests(Root, "", "", tests);
+    return tests;
+  }
+
+  /// Print listTests() as one path per line, or as JSON.
+  static void printTests(std::ostream &os, const std::vector<ListedTest> &tests,
+                         cli::ListFormat format) {
+    if (format != cli::ListFormat::Json) {
+      for (const auto &t : tests)
+        os << t.Path << '\n';
+      return;
+    }
+    os << "{\"tests\": [";
+    for (std::size_t i = 0; i < tests.size(); ++i) {
+      const auto &t = tests[i];
+      os << (i == 0 ? "\n" : ",\n") << "  {\"path\": \""
+         << detail::jsonEscape(t.Path) << "\", \"file\": \""
+         << detail::jsonEscape(t.File)
+         << "\", \"skipped\": " << (t.Skipped ? "true" : "false")
+         << ", \"focused\": " << (t.Focused ? "true" : "false") << "}";
+    }
+    os << (tests.empty() ? "" : "\n") << "]}\n";
+  }
+
+  /**
    * @brief Shuffle the order of sibling tests, sibling describe blocks and
    *        hooks of the same kind. The same seed gives the same order.
    *
@@ -2980,6 +3186,9 @@ public:
       return ExitNothingRan;
     }
 
+    if (!opts.Exact.empty())
+      setExactTest(opts.Exact);
+
     if (!opts.Filter.empty()) {
       try {
         setFilter(opts.Filter, opts.Regex);
@@ -2988,6 +3197,13 @@ public:
                   << "': " << e.what() << "\n";
         return ExitNothingRan;
       }
+    }
+
+    if (opts.List != cli::ListFormat::None) {
+      const bool narrowed = !opts.Filter.empty() || !opts.Exact.empty();
+      const auto tests = listTests();
+      printTests(std::cout, tests, opts.List);
+      return narrowed && tests.empty() ? ExitNothingRan : ExitOk;
     }
 
     setRandomOrder(opts.Randomize,
@@ -3056,23 +3272,10 @@ public:
     const std::set<std::string> failedBefore(previousFailures.begin(),
                                              previousFailures.end());
 
-    // 1. Filter, 2. failed-only, 3. order, 4. focus (dryRun).
-    bool filtering = !FilterPattern.empty();
+    // 1. Filter / exact / failed-only, 2. order, 3. focus (dryRun).
+    bool filtering = false;
     int excluded = 0;
-    if (filtering) {
-      excluded += applyFilter(Root, "", [this](const std::string &path) {
-        return matchesFilter(path);
-      });
-    }
-
-    // With nothing in the cache, --failed-first-only has nothing to narrow
-    // down to, so it runs everything (like pytest's --last-failed).
-    if (FailedOnly && !failedBefore.empty()) {
-      filtering = true;
-      excluded += applyFilter(Root, "", [&failedBefore](const std::string &p) {
-        return failedBefore.count(p) > 0;
-      });
-    }
+    narrowTree(failedBefore, filtering, excluded);
 
     std::uint64_t seed = 0;
     std::unique_ptr<utils::Shuffler> shuffler;
@@ -3140,6 +3343,7 @@ private:
   std::vector<std::string> PathStack;   ///< Names of the suites being run.
 
   std::string FilterPattern;
+  std::string ExactPath;
   bool FilterIsRegex = false;
   std::regex FilterRegex;
 
@@ -3358,6 +3562,52 @@ private:
       for (const auto &r : Reporters)
         r->onSuiteEnd(s, depth);
     }
+  }
+
+  /// Remove the tests the filter, setExactTest and --failed-first-only
+  /// exclude. `filtering` is set when any of them applies.
+  void narrowTree(const std::set<std::string> &failedBefore, bool &filtering,
+                  int &excluded) {
+    if (!FilterPattern.empty()) {
+      filtering = true;
+      excluded += applyFilter(Root, "", [this](const std::string &path) {
+        return matchesFilter(path);
+      });
+    }
+
+    if (!ExactPath.empty()) {
+      filtering = true;
+      excluded += applyFilter(Root, "", [this](const std::string &path) {
+        return path == ExactPath;
+      });
+    }
+
+    // With nothing in the cache, --failed-first-only has nothing to narrow
+    // down to, so it runs everything (like pytest's --last-failed).
+    if (FailedOnly && !failedBefore.empty()) {
+      filtering = true;
+      excluded += applyFilter(Root, "", [&failedBefore](const std::string &p) {
+        return failedBefore.count(p) > 0;
+      });
+    }
+  }
+
+  /// The tests runSuite would report, with the same focus rules.
+  void collectTests(const utils::Suite &s, const std::string &prefix,
+                    const std::string &file,
+                    std::vector<ListedTest> &out) const {
+    if (HasFocus && !s.Focussed && !s.HasFocussedDescendant)
+      return;
+    const std::string path = utils::joinTestPath(prefix, s.Name);
+    const std::string &suiteFile = s.File.empty() ? file : s.File;
+    for (const auto &t : s.Tests) {
+      if (HasFocus && !s.Skipped && !s.Focussed && !t.Focussed)
+        continue;
+      out.push_back(
+          {utils::joinTestPath(path, t.Name), suiteFile, t.Skipped, HasFocus});
+    }
+    for (const auto &c : s.Children)
+      collectTests(c, path, suiteFile, out);
   }
 
   bool matchesFilter(const std::string &path) const {
@@ -3642,7 +3892,14 @@ inline void afterEach(Void function) {
 
 #ifdef CEST_MAIN
 int main(int argc, char **argv) {
-  return ::cest::Runner::instance().run(argc, argv);
+  // UTF-8 arguments on Windows too, so --exact / --filter match non-ASCII
+  // test names.
+  const auto args = ::cest::cli::utf8Arguments(argc, argv);
+  std::vector<const char *> pointers;
+  for (const auto &arg : args)
+    pointers.push_back(arg.c_str());
+  return ::cest::Runner::instance().run(static_cast<int>(pointers.size()),
+                                        pointers.data());
 }
 #endif // CEST_MAIN
 

@@ -6,6 +6,8 @@
 #include <string>
 #include <vector>
 
+#include "cest/utils/windows.hpp"
+
 namespace cest {
 
 namespace cli {
@@ -16,6 +18,13 @@ struct ReporterSpec {
   std::string Path; ///< Output file (junit only). May be empty.
 };
 
+/// What `--list-tests` prints.
+enum class ListFormat {
+  None, ///< Run the tests (no `--list-tests`).
+  Text, ///< `--list-tests`: one full test path per line.
+  Json, ///< `--list-tests=json`: path, file, skipped and focused per test.
+};
+
 /// Result of parsing the command line.
 struct Options {
   std::vector<ReporterSpec> Reporters;
@@ -23,13 +32,15 @@ struct Options {
   long long SlowThresholdMs = 0; ///< `--slow-threshold=<ms>`, 0 = disabled.
   std::string Filter;            ///< `--filter=<pattern>`, empty = no filter.
   bool Regex = false;            ///< `-e` / `--regex`: Filter is a regex.
-  bool SummaryOnly = false;      ///< `--summary-only`: one summary line.
-  bool Randomize = true;         ///< Cleared by `--no-random`.
-  bool HasSeed = false;          ///< `--seed=<N>` was given.
-  std::uint64_t Seed = 0;        ///< Value of `--seed`.
-  bool FailedFirst = false;      ///< `--failed-first` / `-ff`.
-  bool FailedFirstOnly = false;  ///< `--failed-first-only`.
-  bool NoCache = false;          ///< `--no-cache`.
+  std::string Exact;             ///< `--exact=<path>`, empty = not given.
+  ListFormat List = ListFormat::None; ///< `--list-tests[=text|json]`.
+  bool SummaryOnly = false;           ///< `--summary-only`: one summary line.
+  bool Randomize = true;              ///< Cleared by `--no-random`.
+  bool HasSeed = false;               ///< `--seed=<N>` was given.
+  std::uint64_t Seed = 0;             ///< Value of `--seed`.
+  bool FailedFirst = false;           ///< `--failed-first` / `-ff`.
+  bool FailedFirstOnly = false;       ///< `--failed-first-only`.
+  bool NoCache = false;               ///< `--no-cache`.
   std::string CachePath = ".cest-cache"; ///< `--cache-path <dir>`.
   bool Help = false;
   std::string Error; ///< Non-empty when the command line is invalid.
@@ -54,6 +65,10 @@ inline const char *usage() {
          "<pattern>\n"
          "  -e, --regex                 Treat --filter as a regular "
          "expression\n"
+         "  --exact=<path>              Run only the test whose full path is\n"
+         "                              exactly <path> (no pattern, no regex)\n"
+         "  --list-tests[=text|json]    Print the tests that would run, one\n"
+         "                              path per line (or JSON), and exit\n"
          "  --summary-only              Print one line: PASS n FAIL n SKIP n "
          "DURATION s\n"
          "  --seed=<N>                  Seed for the random order "
@@ -86,7 +101,104 @@ inline bool parseMilliseconds(const std::string &text, long long &out) {
   return true;
 }
 
+#if defined(_WIN32)
+/// Split a Windows command line the way the C runtime builds argv: spaces
+/// and tabs separate arguments; `"` toggles quoting; `""` inside quotes is a
+/// quote; 2n backslashes before a `"` are n backslashes (and the quote
+/// toggles), 2n+1 are n backslashes and a literal quote; other backslashes
+/// are literal. The program name (first argument) ends at the next space, or
+/// at the closing quote, with no backslash rule.
+inline std::vector<std::wstring> splitCommandLine(const wchar_t *line) {
+  std::vector<std::wstring> args;
+  const wchar_t *p = line;
+
+  std::wstring program;
+  if (*p == L'"') {
+    for (++p; *p != L'\0' && *p != L'"'; ++p)
+      program += *p;
+    if (*p == L'"')
+      ++p;
+  } else {
+    for (; *p != L'\0' && *p != L' ' && *p != L'\t'; ++p)
+      program += *p;
+  }
+  args.push_back(program);
+
+  while (true) {
+    while (*p == L' ' || *p == L'\t')
+      ++p;
+    if (*p == L'\0')
+      break;
+    std::wstring arg;
+    bool quoted = false;
+    while (*p != L'\0' && (quoted || (*p != L' ' && *p != L'\t'))) {
+      std::size_t backslashes = 0;
+      while (*p == L'\\') {
+        ++backslashes;
+        ++p;
+      }
+      if (*p == L'"') {
+        arg.append(backslashes / 2, L'\\');
+        if (backslashes % 2 == 1) {
+          arg += L'"';
+          ++p;
+        } else if (quoted && p[1] == L'"') {
+          arg += L'"';
+          p += 2;
+        } else {
+          quoted = !quoted;
+          ++p;
+        }
+      } else {
+        arg.append(backslashes, L'\\');
+        if (*p != L'\0' && (quoted || (*p != L' ' && *p != L'\t'))) {
+          arg += *p;
+          ++p;
+        }
+      }
+    }
+    args.push_back(arg);
+  }
+  return args;
+}
+
+inline std::string toUtf8(const std::wstring &text) {
+  if (text.empty())
+    return std::string();
+  const int size = WideCharToMultiByte(CP_UTF8, 0, text.data(),
+                                       static_cast<int>(text.size()), nullptr,
+                                       0, nullptr, nullptr);
+  std::string out(static_cast<std::size_t>(size), '\0');
+  WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()),
+                      out.data(), size, nullptr, nullptr);
+  return out;
+}
+#endif // defined(_WIN32)
+
 } // namespace detail
+
+/**
+ * @brief The arguments of `main`, in UTF-8.
+ *
+ * On Windows, `argv` is in the ANSI code page, so a test name such as
+ * "café" given to `--exact` or `--filter` does not match. This rebuilds the
+ * arguments from the UTF-16 command line of the process instead. It falls
+ * back to `argv` when the two disagree on the number of arguments (`argv`
+ * then is not the process's own). Elsewhere it returns `argv` unchanged.
+ */
+inline std::vector<std::string> utf8Arguments(int argc,
+                                              const char *const *argv) {
+#if defined(_WIN32)
+  const auto wide = detail::splitCommandLine(GetCommandLineW());
+  if (wide.size() == static_cast<std::size_t>(argc)) {
+    std::vector<std::string> args;
+    for (const auto &arg : wide)
+      args.push_back(detail::toUtf8(arg));
+    return args;
+  }
+#endif
+  return std::vector<std::string>(argv, argv + argc);
+}
 
 /**
  * @brief Parse the command line. Never throws and never exits: errors are
@@ -149,7 +261,7 @@ inline Options parse(int argc, const char *const *argv) {
       name = name.substr(0, eq);
     } else if (name == "reporter" || name == "output" ||
                name == "slow-threshold" || name == "filter" || name == "seed" ||
-               name == "cache-path") {
+               name == "cache-path" || name == "exact") {
       if (i + 1 >= argc) {
         opts.Error = "option '--" + name + "' requires a value";
         return opts;
@@ -196,6 +308,22 @@ inline Options parse(int argc, const char *const *argv) {
         return opts;
       }
       opts.Filter = value;
+    } else if (name == "exact") {
+      if (value.empty()) {
+        opts.Error = "'--exact' requires a test path";
+        return opts;
+      }
+      opts.Exact = value;
+    } else if (name == "list-tests") {
+      if (value.empty() || value == "text") {
+        opts.List = ListFormat::Text;
+      } else if (value == "json") {
+        opts.List = ListFormat::Json;
+      } else {
+        opts.Error =
+            "'--list-tests' expects 'text' or 'json', got '" + value + "'";
+        return opts;
+      }
     } else if (name == "seed") {
       long long seed = 0;
       if (!detail::parseMilliseconds(value, seed)) {
@@ -219,6 +347,11 @@ inline Options parse(int argc, const char *const *argv) {
 
   if (opts.Regex && opts.Filter.empty()) {
     opts.Error = "'--regex' requires '--filter'";
+    return opts;
+  }
+
+  if (!opts.Exact.empty() && !opts.Filter.empty()) {
+    opts.Error = "'--exact' and '--filter' cannot be used together";
     return opts;
   }
 

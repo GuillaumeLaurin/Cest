@@ -738,15 +738,20 @@ TEST_SUITE("Hooks: beforeEach / afterEach") {
 
   cest::describe("afterEach runs after each test", []() {
     static int calls = 0;
+    static int ran = 0;
 
     cest::afterEach([]() { ++calls; });
 
-    cest::it("first test", []() { cest::expect(1).toBe(1); });
-    cest::it("second test", []() { cest::expect(2).toBe(2); });
+    cest::it("first test", []() { ++ran; });
+    cest::it("second test", []() { ++ran; });
 
-    // Checked once every test of the suite has run, whatever their order:
-    // afterEach fired once per test.
-    cest::afterAll([]() { cest::expect(calls).toBe(2); });
+    // Checked once the tests of the suite have run, whatever their order and
+    // however many ran (all of them, or one with --exact): afterEach fired
+    // once per test.
+    cest::afterAll([]() {
+      cest::expect(ran).toBeGreaterThan(0);
+      cest::expect(calls).toBe(ran);
+    });
   });
 }
 
@@ -829,30 +834,38 @@ TEST_SUITE("it.skip — individual test skipping") {
 
   cest::describe("non-skipped siblings still run", []() {
     static int ran = 0;
+    static int skippedRan = 0;
 
     cest::it("runs (1)", []() { ++ran; });
-    cest::it.skip("skipped — does not increment ran", []() { ++ran; });
+    cest::it.skip("skipped — does not run", []() { ++skippedRan; });
     cest::it("runs (2)", []() { ++ran; });
 
-    // Checked once every test of the suite has run, whatever their order.
-    cest::afterAll([]() { cest::expect(ran).toBe(2); });
+    // Checked once the tests of the suite have run (all of them, or one with
+    // --exact): what ran is not the skipped test.
+    cest::afterAll([]() {
+      cest::expect(ran).toBeGreaterThan(0);
+      cest::expect(skippedRan).toBe(0);
+    });
   });
 
   cest::describe("beforeEach is NOT called for skipped tests", []() {
     static int hook_calls = 0;
     static int test_calls = 0;
+    static int skipped_calls = 0;
 
     cest::beforeEach([]() { ++hook_calls; });
 
     cest::it("normal test (hook fires)", []() { ++test_calls; });
-    cest::it.skip("skipped (hook must not fire)", []() { ++test_calls; });
+    cest::it.skip("skipped (hook must not fire)", []() { ++skipped_calls; });
     cest::it("normal test again (hook fires)", []() { ++test_calls; });
 
-    // Checked once every test of the suite has run, whatever their order:
-    // the hook fired once per non-skipped test and NOT for the skipped one.
+    // Checked once the tests of the suite have run (all of them, or one with
+    // --exact): the hook fired once per test that ran, and not for the
+    // skipped one.
     cest::afterAll([]() {
-      cest::expect(hook_calls).toBe(2);
-      cest::expect(test_calls).toBe(2);
+      cest::expect(test_calls).toBeGreaterThan(0);
+      cest::expect(hook_calls).toBe(test_calls);
+      cest::expect(skipped_calls).toBe(0);
     });
   });
 }

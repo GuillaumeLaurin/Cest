@@ -38,6 +38,9 @@ include(CMakeFindDependencyMacro)
 
 @cest_target_includes@
 
+# cest_discover_tests(): one CTest test per Cest test.
+include("${CMAKE_CURRENT_LIST_DIR}/Modules/CestDiscoverTests.cmake")
+
 set(cest_map_release Release RelWithDebInfo MinSizeRel)
 set(cest_map_relwithdebinfo RelWithDebInfo Release MinSizeRel)
 set(cest_map_minsizerel MinSizeRel RelWithDebInfo Release)
