@@ -49,7 +49,7 @@ add_test(NAME cest_mock_tests   COMMAND cest_mock_tests --no-cache)
 
 add_executable(cest_spy_tests test_spy.cpp)
 target_link_libraries(cest_spy_tests PRIVATE Cest::Cest)
-add_test(NAME cest_spy_tests COMMAND cest_spy_tests)
+add_test(NAME cest_spy_tests COMMAND cest_spy_tests --no-cache)
 
 # Reusing a TEST_SUITE name in one file is reported on stderr.
 add_executable(cest_duplicate_suite_tests test_duplicate_suite.cpp)
