@@ -161,13 +161,9 @@ expect(order).toHaveCalledInOrder(sendEmail, logAudit);
 
 > **Done** (#66). `cest::anything()`, `cest::any<T>()` and `cest::that<T>(predicate[, description])` stand for one argument of `toHaveBeenCalledWith`, next to literal arguments that are still compared with `==`. They work with `MockFn` and `spy()`, positive and negated. A failure now prints the expected arguments, matchers by their description (`any<std::string>`, `that(<description>)`), followed by the calls received. See the README section "Argument matchers".
 
-### 3.6 🟢 Last and Nth call assertions
+### 3.6 ✅ Last and Nth call assertions
 
-`toHaveBeenLastCalledWith(...)` and `toHaveBeenNthCalledWith(n, ...)` (1-based, like Jest), for mocks and spies. Tracked in #67.
-
----
-
-## 4. Reporting and CI
+> **Done** (#67). `toHaveBeenLastCalledWith(...)` and `toHaveBeenNthCalledWith(n, ...)` (1-based, like Jest) check one call, for mocks and spies. They take literal arguments and the argument matchers of #66, and work with `.Not()`. A failure names the call that was checked (`received: call 1 (1) of 2`), or says how many calls there were (`received: only 1 call(s)`, `received: no calls`).
 
 ### 4.1 ✅ JUnit XML reporter
 

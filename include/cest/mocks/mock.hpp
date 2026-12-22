@@ -322,7 +322,58 @@ public:
            this->Value.describeCalls());
   }
 
+  /// Passes when the last recorded call has these arguments (values or
+  /// argument matchers, as in toHaveBeenCalledWith). Fails on a mock that
+  /// was never called, and passes negated.
+  template <typename... Expected>
+  void toHaveBeenLastCalledWith(const Expected &...expected) const {
+    const auto calls = this->Value.calls();
+    const bool r = !calls.empty() && callMatches(calls.back(), expected...);
+    if (r == this->Negated)
+      fail("toHaveBeenLastCalledWith", describeExpected(expected...),
+           calls.empty() ? std::string("no calls")
+                         : "last call " + detail::printArguments(calls.back()) +
+                               " of " + std::to_string(calls.size()));
+  }
+
+  /// Passes when the `n`th recorded call, counted from 1 like Jest, has
+  /// these arguments. Fails when the mock has fewer than `n` calls, and
+  /// passes negated.
+  template <typename... Expected>
+  void toHaveBeenNthCalledWith(std::size_t n,
+                               const Expected &...expected) const {
+    if (n == 0)
+      throw AssertionError("expect(mock).toHaveBeenNthCalledWith: n counts "
+                           "from 1, got 0",
+                           this->Where);
+    const auto calls = this->Value.calls();
+    const bool r = n <= calls.size() && callMatches(calls[n - 1], expected...);
+    if (r == this->Negated) {
+      std::string received;
+      if (n > calls.size())
+        received = "only " + std::to_string(calls.size()) + " call(s)";
+      else
+        received = "call " + std::to_string(n) + " " +
+                   detail::printArguments(calls[n - 1]) + " of " +
+                   std::to_string(calls.size());
+      fail("toHaveBeenNthCalledWith",
+           std::to_string(n) + (sizeof...(Expected) ? ", " : "") +
+               describeExpected(expected...),
+           received);
+    }
+  }
+
 private:
+  /// Whether one recorded call has the expected arguments.
+  template <typename Call, typename... Expected>
+  static bool callMatches(const Call &call, const Expected &...expected) {
+    static_assert(sizeof...(Expected) == std::tuple_size_v<Call>,
+                  "one expected value per argument of the mock");
+    const std::tuple<const Expected &...> want(expected...);
+    return detail::callMatches(call, want,
+                               std::index_sequence_for<Expected...>{});
+  }
+
   /// `received` is printed on the next line, when given.
   void fail(const char *matcher, const std::string &extra,
             const std::string &received = std::string()) const {
@@ -339,7 +390,7 @@ private:
   template <typename... Expected>
   static std::string describeExpected(const Expected &...expected) {
     std::string out;
-    bool first = true;
+    [[maybe_unused]] bool first = true;
     ((out += (first ? "" : ", ") + detail::toStringSafe(expected),
       first = false),
      ...);
