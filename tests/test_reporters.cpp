@@ -351,6 +351,33 @@ TEST_SUITE("Command line") {
     });
   });
 
+  cest::describe("--bail, --repeat and --retries", []() {
+    cest::it("defaults to no bail, one run and no retries", []() {
+      const auto o = parseArgs({});
+      cest::expect(o.Bail).toBe(0LL);
+      cest::expect(o.Repeat).toBe(1LL);
+      cest::expect(o.Retries).toBe(0LL);
+    });
+
+    cest::it("reads --bail with or without a count", []() {
+      cest::expect(parseArgs({"--bail"}).Bail).toBe(1LL);
+      cest::expect(parseArgs({"--bail=3"}).Bail).toBe(3LL);
+    });
+
+    cest::it("reads --repeat and --retries", []() {
+      cest::expect(parseArgs({"--repeat=5"}).Repeat).toBe(5LL);
+      cest::expect(parseArgs({"--retries=2"}).Retries).toBe(2LL);
+      cest::expect(parseArgs({"--retries=0"}).Retries).toBe(0LL);
+    });
+
+    cest::it("rejects zero and non-numbers", []() {
+      expectContains(parseArgs({"--bail=0"}).Error, "'--bail' expects");
+      expectContains(parseArgs({"--bail=x"}).Error, "'--bail' expects");
+      expectContains(parseArgs({"--repeat=0"}).Error, "'--repeat' expects");
+      expectContains(parseArgs({"--retries=-1"}).Error, "'--retries' expects");
+    });
+  });
+
   cest::describe("other arguments", []() {
     cest::it("recognises --help and -h", []() {
       cest::expect(parseArgs({"--help"}).Help).toBeTruthy();
@@ -364,6 +391,49 @@ TEST_SUITE("Command line") {
 
     cest::it("rejects stray positional arguments", []() {
       cest::expect(parseArgs({"stray"}).Error.empty()).toBeFalsy();
+    });
+  });
+}
+
+TEST_SUITE("Flaky tests in reports") {
+  cest::describe("a test that passed when retried", []() {
+    cest::it("is marked flaky by the console reporter", []() {
+      cest::reporters::ConsoleReporter r;
+      const auto root = makeSuite("", true, "c.cpp");
+      const std::string out = captureCout([&]() {
+        r.onRunStart(0, true);
+        r.onSuiteStart(root, 0);
+        r.onTestRetried(makeTest("wobbles"), 3, "expect(1).toBe(2)");
+        r.onTestPass(makeTest("wobbles"), milliseconds(1));
+        r.onTestPass(makeTest("steady"), milliseconds(1));
+        r.onSuiteEnd(root, 0);
+        r.onRunEnd(2, 0, 0);
+      });
+      // Each test's line, whether or not colours are on.
+      const auto lineOf = [&out](const std::string &name) {
+        const auto at = out.find(name);
+        return out.substr(at, out.find('\n', at) - at);
+      };
+      expectContains(lineOf("wobbles"), "(flaky: passed on attempt 3)");
+      cest::expect(lineOf("steady").find("flaky")).toBe(std::string::npos);
+    });
+
+    cest::it("gets its first failure in the JUnit <system-out>", []() {
+      std::ostringstream out;
+      cest::reporters::JUnitReporter r(out);
+      const auto root = makeSuite("", true, "c.cpp");
+      r.onRunStart(0, true);
+      r.onSuiteStart(root, 0);
+      r.onTestRetried(makeTest("wobbles"), 2, "expect(1).toBe(2)");
+      r.onTestPass(makeTest("wobbles"), milliseconds(1));
+      r.onTestPass(makeTest("steady"), milliseconds(1));
+      r.onSuiteEnd(root, 0);
+      r.onRunEnd(2, 0, 0);
+      expectContains(out.str(),
+                     "<system-out>flaky: passed on attempt 2&#10;first "
+                     "failure:&#10;expect(1).toBe(2)</system-out>");
+      expectContains(out.str(), "name=\"steady\" file=\"c.cpp\" "
+                                "time=\"0.001\"/>");
     });
   });
 }

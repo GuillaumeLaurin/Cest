@@ -98,6 +98,20 @@ public:
    * @brief Called once, just before onRunEnd: what the snapshots of the
    *        run did (toMatchSnapshot).
    */
+  /**
+   * @brief Called just before onTestPass for a test that passed only when
+   *        retried (--retries): it is flaky.
+   *
+   * @param attempts     The runs it took, 2 or more.
+   * @param firstFailure The failure of its first run.
+   */
+  virtual void onTestRetried(const utils::TestCase &test, int attempts,
+                             const std::string &firstFailure) {
+    (void)test;
+    (void)attempts;
+    (void)firstFailure;
+  }
+
   virtual void onSnapshots(const utils::SnapshotSummary &summary) {
     (void)summary;
   }

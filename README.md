@@ -1075,6 +1075,9 @@ Every binary that defines `CEST_MAIN` accepts these options:
 | `-j <n>`, `--jobs=<n>` | Run the tests in `<n>` worker processes; `0` = one per hardware thread (see "Parallel execution"). |
 | `--isolate` | Run every test in its own process, so a crash fails that test only (see "Crashes and `--isolate`"). |
 | `--timeout=<ms>` | Fail a test that runs longer than `<ms>` milliseconds, when neither the test nor its `describe` sets a timeout (see "Timeouts"). |
+| `--bail[=<n>]` | Stop the run after `<n>` failed tests (default `1`); the rest is not run (see "Bail, repeat and retries"). |
+| `--repeat=<n>` | Run all the tests `<n>` times, to shake out flaky ones. |
+| `--retries=<n>` | Run a failing test up to `<n>` more times; it passes, marked flaky, if a run passes. |
 | `-u`, `--update-snapshots` | Rewrite the snapshots that do not match, and remove the obsolete ones (see "Snapshot testing"). |
 | `--ci` | Fail on a missing snapshot instead of writing it. |
 | `--snapshot-dir=<dir>` | Keep the snapshot files in `<dir>` instead of `__snapshots__` next to each test file. |
@@ -1356,6 +1359,24 @@ describe("network", [] {
 - **When a test times out:** a C++ thread cannot be stopped safely, so a watchdog thread reports `cest: test "network.downloads" timed out after 2000 ms`. It fails the test, lets the reporters finish (the JUnit file is written), and ends the process with exit code `4`, like a crash. The tests after it do not run.
 - **With `--isolate`:** only the child running that test ends, and the run goes on (exit code `1`). `--timeout` is passed on to the children.
 - **Cost:** the watchdog thread only exists when some timeout is set.
+
+### Bail, repeat and retries
+
+```bash
+./cest_tests --bail          # stop at the first failed test
+./cest_tests --bail=5        # ... or at the fifth
+./cest_tests --repeat=100    # run everything 100 times, each with a new random order
+./cest_tests --retries=2     # give each failing test two more chances
+```
+
+```cpp
+it("talks to the flaky service", [] { /* ... */ }, {.Retries = 3});
+```
+
+- **`--bail`:** once `<n>` tests have failed, no other test starts, and the summary says `cest: stopped after 1 failed test(s) (--bail)`. With `-j`, the tests already running in other workers finish, but their results are not reported.
+- **`--repeat`:** each run prints `cest: run 2 of 100` and its own report; the last line counts the runs that failed, `cest: 100 run(s), 2 failed (run 17, 64)`. Every run uses a new seed unless `--seed` fixes it. The exit code is that of the first failing run. With `--bail`, the first failing run is the last.
+- **Retries:** a failing test runs again, with its `beforeEach` / `afterEach` hooks, up to its retry count: first the test's own (`{.Retries = n}`, `-1` meaning "inherit"), then `--retries`. If a run passes, the test passes and the console marks it `(flaky: passed on attempt 2)`. The JUnit report puts the first failure in the test's `<system-out>`. If no run passes, the last failure is reported, followed by `failed 3 attempts`.
+- **Where retries happen:** in the process running the test, also with `--isolate` and `-j`. A crash or a timeout is not retried.
 
 ### CTest and IDE integration
 

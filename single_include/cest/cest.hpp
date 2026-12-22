@@ -171,6 +171,8 @@ struct TestCase {
   bool Focussed = false;
   /// 0 = use the describe's or the command line's (see cest::setTimeout).
   std::chrono::milliseconds Timeout{0};
+  /// Times a failing run is retried; -1 = the command line's (--retries).
+  int Retries = -1;
 };
 
 } // namespace utils
@@ -750,6 +752,20 @@ public:
    * @brief Called once, just before onRunEnd: what the snapshots of the
    *        run did (toMatchSnapshot).
    */
+  /**
+   * @brief Called just before onTestPass for a test that passed only when
+   *        retried (--retries): it is flaky.
+   *
+   * @param attempts     The runs it took, 2 or more.
+   * @param firstFailure The failure of its first run.
+   */
+  virtual void onTestRetried(const utils::TestCase &test, int attempts,
+                             const std::string &firstFailure) {
+    (void)test;
+    (void)attempts;
+    (void)firstFailure;
+  }
+
   virtual void onSnapshots(const utils::SnapshotSummary &summary) {
     (void)summary;
   }
@@ -884,14 +900,22 @@ public:
       NodeStack.pop_back();
   }
 
+  void onTestRetried(const utils::TestCase &, int attempts,
+                     const std::string &) override {
+    PendingAttempts = attempts;
+  }
+
   void onTestPass(const utils::TestCase &test,
                   std::chrono::nanoseconds duration) override {
+    const int attempts = PendingAttempts;
+    PendingAttempts = 1;
     if (!InTestSuiteFile)
       return;
     auto leaf = std::make_unique<Node>();
     leaf->Kind = NodeKind::TestPass;
     leaf->Name = test.Name;
     leaf->Duration = duration;
+    leaf->Attempts = attempts;
     NodeStack.back()->Children.push_back(std::move(leaf));
     ++Files.back().PassedCount;
   }
@@ -1022,6 +1046,7 @@ private:
     std::string Message;
     std::string SuiteName;
     std::chrono::nanoseconds Duration{0};
+    int Attempts = 1; ///< > 1: passed only when retried (flaky).
     bool Skipped = false;
     std::vector<std::unique_ptr<Node>> Children;
   };
@@ -1061,6 +1086,7 @@ private:
   bool FilterActive = false;
   int Excluded = 0;
   utils::SnapshotSummary Snapshots;
+  int PendingAttempts = 1; ///< From onTestRetried, for the next pass.
   std::chrono::steady_clock::time_point StartTime;
 
   std::vector<FailureRecord> Failures;
@@ -1133,6 +1159,9 @@ private:
       std::cout << utils::green() << "\xE2\x9C\x93 " << utils::reset()
                 << n.Name;
       appendDuration(std::cout, n.Duration);
+      if (n.Attempts > 1)
+        std::cout << " " << utils::yellow() << "(flaky: passed on attempt "
+                  << n.Attempts << ")" << utils::reset();
       std::cout << "\n";
       break;
     }
@@ -1403,10 +1432,18 @@ public:
       Names.pop_back();
   }
 
+  void onTestRetried(const utils::TestCase &, int attempts,
+                     const std::string &firstFailure) override {
+    PendingNote = "flaky: passed on attempt " + std::to_string(attempts) +
+                  "\nfirst failure:\n" + firstFailure;
+  }
+
   void onTestPass(const utils::TestCase &test,
                   std::chrono::nanoseconds duration) override {
     Case &c = addCase(fullName(test.Name), duration);
     c.Kind = CaseKind::Pass;
+    c.Note = std::move(PendingNote);
+    PendingNote.clear();
   }
 
   void onTestFail(const utils::TestCase &test, const std::string &err,
@@ -1472,6 +1509,7 @@ private:
     CaseKind Kind = CaseKind::Pass;
     std::string Message;
     std::string ErrorType = "HookError"; ///< `type` of an `<error>`.
+    std::string Note; ///< `<system-out>` of a pass, e.g. a flaky test.
   };
 
   struct FileRecord {
@@ -1481,6 +1519,7 @@ private:
   };
 
   std::string Path;
+  std::string PendingNote; ///< From onTestRetried, for the next pass.
   std::ostream *Out = nullptr;
   std::vector<FileRecord> Files;
   FileRecord *Current = nullptr;
@@ -1610,7 +1649,11 @@ private:
 
         switch (k.Kind) {
         case CaseKind::Pass:
-          os << "/>\n";
+          if (k.Note.empty())
+            os << "/>\n";
+          else
+            os << ">\n      <system-out>" << escape(k.Note)
+               << "</system-out>\n    </testcase>\n";
           break;
         case CaseKind::Skipped:
           os << ">\n      <skipped/>\n    </testcase>\n";
@@ -2083,6 +2126,9 @@ struct Options {
   bool NoCache = false;         ///< `--no-cache`.
   bool Isolate = false;         ///< `--isolate`: one process per test.
   long long TimeoutMs = 0;      ///< `--timeout=<ms>`, 0 = none.
+  long long Bail = 0;           ///< `--bail[=<n>]`: stop after n failed tests.
+  long long Repeat = 1;         ///< `--repeat=<n>`: run the tests n times.
+  long long Retries = 0;        ///< `--retries=<n>`: run a failing test again.
   bool UpdateSnapshots = false; ///< `-u` / `--update-snapshots`.
   bool Ci = false; ///< `--ci`: a missing snapshot fails, not written.
   /// `--snapshot-dir=<dir>`: the snapshot files go there, not next to the
@@ -2147,6 +2193,11 @@ inline const char *usage() {
          "<ms>\n"
          "                              (default for tests without their "
          "own)\n"
+         "  --bail[=<n>]                Stop after <n> failed tests "
+         "(default 1)\n"
+         "  --repeat=<n>                Run the tests <n> times\n"
+         "  --retries=<n>               Run a failing test up to <n> more "
+         "times\n"
          "  -u, --update-snapshots      Rewrite the snapshots that do not "
          "match,\n"
          "                              and remove the obsolete ones\n"
@@ -2489,6 +2540,27 @@ inline Options parse(int argc, const char *const *argv) {
         return opts;
       }
       opts.SnapshotDir = value;
+    } else if (name == "bail") {
+      if (value.empty()) {
+        opts.Bail = 1;
+      } else if (!detail::parseMilliseconds(value, opts.Bail) ||
+                 opts.Bail == 0) {
+        opts.Error = "'--bail' expects a positive number of failures, got '" +
+                     value + "'";
+        return opts;
+      }
+    } else if (name == "repeat") {
+      if (!detail::parseMilliseconds(value, opts.Repeat) || opts.Repeat == 0) {
+        opts.Error =
+            "'--repeat' expects a positive number of runs, got '" + value + "'";
+        return opts;
+      }
+    } else if (name == "retries") {
+      if (!detail::parseMilliseconds(value, opts.Retries)) {
+        opts.Error =
+            "'--retries' expects a number of retries, got '" + value + "'";
+        return opts;
+      }
     } else if (name == "jobs") {
       if (!detail::parseMilliseconds(value, opts.Jobs)) {
         opts.Error = "'--jobs' expects a number of jobs, got '" + value + "'";
@@ -4469,6 +4541,8 @@ struct ChildReport {
   std::vector<std::pair<std::string, std::string>> HookErrors;
   std::string Output;        ///< Everything else the child printed.
   long long DurationNs = -1; ///< The test's own time, -1 = not reported.
+  int Attempts = 1;          ///< Runs it took (--retries).
+  std::string FirstFailure;  ///< Of a test that passed when retried.
   /// What the test's snapshots did, for the parent to record: status,
   /// file, test, name and value, separated by '\x1f'.
   std::vector<std::string> Snapshots;
@@ -4492,7 +4566,12 @@ inline ChildReport parseChildOutput(const std::string &output) {
           space == std::string::npos
               ? ""
               : unescapeChildText(rest.substr(space + 1));
-      if (status == "snapshot") {
+      if (status == "retried") {
+        const auto split = payload.find(' ');
+        report.Attempts = std::atoi(payload.substr(0, split).c_str());
+        report.FirstFailure =
+            split == std::string::npos ? "" : payload.substr(split + 1);
+      } else if (status == "snapshot") {
         report.Snapshots.push_back(payload);
       } else if (status == "time") {
         report.DurationNs = std::strtoll(payload.c_str(), nullptr, 10);
@@ -4616,6 +4695,10 @@ public:
     write("failed", err);
   }
   void onTestSkip(const utils::TestCase &) override { write("skipped"); }
+  void onTestRetried(const utils::TestCase &, int attempts,
+                     const std::string &firstFailure) override {
+    write("retried", std::to_string(attempts) + " " + firstFailure);
+  }
   void onHookError(const utils::Suite &, const std::string &hookName,
                    const std::string &message) override {
     write("hook", hookName + " " + message);
@@ -4988,6 +5071,16 @@ public:
   }
 
   /// The options of the test registered last (it(name, fn, options)).
+  void setLastTestRetries(int retries) {
+    currentSuite().Tests.back().Retries = retries;
+  }
+
+  /// --retries: retries of the tests that set none.
+  void setRetries(int retries) { DefaultRetries = retries; }
+
+  /// --bail: stop after `failures` failed tests (0 = never).
+  void setBail(long long failures) { BailAfter = failures; }
+
   void setLastTestTimeout(std::chrono::milliseconds timeout) {
     currentSuite().Tests.back().Timeout = timeout;
   }
@@ -5041,6 +5134,8 @@ public:
     Isolate = opts.Isolate;
     IsolatedChild = opts.IsolatedChild;
     Worker = opts.Worker;
+    DefaultRetries = static_cast<int>(opts.Retries);
+    BailAfter = opts.Bail;
     UpdateSnapshots = opts.UpdateSnapshots;
     SnapshotCi = opts.Ci;
     SnapshotDirectory = opts.SnapshotDir;
@@ -5103,7 +5198,40 @@ public:
     if (opts.SummaryOnly && !hasSummary)
       addReporter(std::make_shared<reporters::SummaryReporter>());
 
-    return run();
+    if (opts.Repeat <= 1)
+      return run();
+    return runRepeatedly(opts.Repeat);
+  }
+
+  /// --repeat: run the tests `times` times, each with a new seed unless
+  /// --seed fixes it. The first failing run's exit code is returned.
+  int runRepeatedly(long long times) {
+    int result = ExitOk;
+    std::vector<long long> failedRuns;
+    long long done = 0;
+    for (long long i = 1; i <= times; ++i) {
+      std::cout << "\ncest: run " << i << " of " << times << "\n" << std::flush;
+      const int code = run();
+      ++done;
+      if (code != ExitOk) {
+        failedRuns.push_back(i);
+        if (result == ExitOk)
+          result = code;
+      }
+      if (bailed())
+        break;
+    }
+    std::cout << "\ncest: " << done << " run(s), ";
+    if (failedRuns.empty()) {
+      std::cout << "all passed\n";
+    } else {
+      std::cout << failedRuns.size() << " failed (run";
+      for (std::size_t i = 0; i < failedRuns.size(); ++i)
+        std::cout << (i == 0 ? " " : ", ") << failedRuns[i];
+      std::cout << ")\n";
+    }
+    std::cout << std::flush;
+    return result;
   }
 
   /// @return See ExitCode.
@@ -5196,9 +5324,17 @@ public:
         stopWatchdog();
     }
     if (Parallel) {
+      if (bailed()) {
+        // Give no more tests to the workers; wait for the running ones.
+        std::lock_guard<std::mutex> lock(WorkerMutex);
+        WorkQueue.clear();
+      }
       joinWorkers();
       Isolate = savedIsolate;
     }
+    if (bailed())
+      std::cerr << "cest: stopped after " << Failed
+                << " failed test(s) (--bail)\n";
 
     if (filtering) {
       for (const auto &r : Reporters)
@@ -5271,7 +5407,9 @@ private:
   int Passed = 0, Failed = 0, Skipped = 0;
   int HookErrorCount = 0;
 
-  bool Isolate = false; ///< --isolate: run each test in a child.
+  bool Isolate = false;    ///< --isolate: run each test in a child.
+  int DefaultRetries = 0;  ///< --retries.
+  long long BailAfter = 0; ///< --bail, 0 = never stop early.
   // Snapshots: the options, the files read so far, and what they did.
   struct SnapshotFileState {
     utils::SnapshotEntries Entries;
@@ -5456,6 +5594,8 @@ private:
     if (HasFocus && !s.Focussed && !s.HasFocussedDescendant) {
       return;
     }
+    if (bailed())
+      return;
 
     // Notify reporters that we're entering this suite. The synthetic Root
     // suite (no name, no IsTestSuiteRoot) is silent — we don't fire events
@@ -5504,6 +5644,8 @@ private:
 
     // Tests
     for (const auto &t : s.Tests) {
+      if (bailed())
+        break;
       if (HasFocus && !s.Skipped && !s.Focussed && !t.Focussed) {
         continue;
       }
@@ -5520,69 +5662,88 @@ private:
         continue;
       }
 
-      bool ok = true;
-      std::string errMsg;
-      std::string beforeEachErr;
-
-      const auto start = std::chrono::steady_clock::now();
       CurrentTest = &t;
       CurrentTestPath = utils::joinTestPath(currentPath(), t.Name);
-      CurrentStart = start;
-      DeathCounter = 0;
-      SnapshotCounter = 0;
-      detail::softState().Failures.clear();
-      detail::infoState().Unwound.clear();
       if (Worker)
         std::cout << detail::childMarker("begin", CurrentTestPath)
                   << std::flush;
       const auto timeout =
           t.Timeout.count() > 0 ? t.Timeout : SuiteTimeouts.back();
-      if (timeout.count() > 0)
-        armWatchdog(start, timeout);
+      const int retries = t.Retries >= 0 ? t.Retries : DefaultRetries;
 
-      if (!runHooks(effectiveBefore, s, "beforeEach", beforeEachErr)) {
-        ok = false;
-        errMsg = beforeEachErr;
-      }
-
-      if (ok) {
-        try {
-          t.Function();
-        } catch (const AssertionError &e) {
-          ok = false;
-          errMsg = failureMessage(e); // Has its context already.
-        } catch (const std::exception &e) {
-          ok = false;
-          errMsg = std::string("threw: ") + e.what() +
-                   detail::contextLines(detail::infoState().Unwound);
-        } catch (...) {
-          ok = false;
-          errMsg = "unknown throw" +
-                   detail::contextLines(detail::infoState().Unwound);
-        }
+      // Each attempt runs the beforeEach hooks, the test and the afterEach
+      // hooks; a failing test is run again up to `retries` times.
+      bool ok = true;
+      std::string errMsg;
+      std::string firstFailure;
+      int attempt = 0;
+      std::chrono::steady_clock::time_point start;
+      for (;;) {
+        ++attempt;
+        ok = true;
+        errMsg.clear();
+        start = std::chrono::steady_clock::now();
+        CurrentStart = start;
+        DeathCounter = 0;
+        SnapshotCounter = 0;
+        detail::softState().Failures.clear();
         detail::infoState().Unwound.clear();
-      }
+        if (timeout.count() > 0)
+          armWatchdog(start, timeout);
 
-      std::string afterEachErr;
-      if (!runHooks(effectiveAfter, s, "afterEach", afterEachErr)) {
-        if (ok) {
+        std::string beforeEachErr;
+        if (!runHooks(effectiveBefore, s, "beforeEach", beforeEachErr)) {
           ok = false;
-          errMsg = afterEachErr;
+          errMsg = beforeEachErr;
         }
-      }
 
-      // Soft failures fail the test too, listed before a hard failure.
-      auto &softFailures = detail::softState().Failures;
-      if (!softFailures.empty()) {
-        errMsg = softFailureMessage(softFailures, ok ? std::string() : errMsg);
-        ok = false;
-        softFailures.clear();
-      }
+        if (ok) {
+          try {
+            t.Function();
+          } catch (const AssertionError &e) {
+            ok = false;
+            errMsg = failureMessage(e); // Has its context already.
+          } catch (const std::exception &e) {
+            ok = false;
+            errMsg = std::string("threw: ") + e.what() +
+                     detail::contextLines(detail::infoState().Unwound);
+          } catch (...) {
+            ok = false;
+            errMsg = "unknown throw" +
+                     detail::contextLines(detail::infoState().Unwound);
+          }
+          detail::infoState().Unwound.clear();
+        }
 
-      // The measured time covers the test body and its beforeEach /
-      // afterEach hooks.
-      if (timeout.count() > 0)
-        disarmWatchdog();
+        std::string afterEachErr;
+        if (!runHooks(effectiveAfter, s, "afterEach", afterEachErr)) {
+          if (ok) {
+            ok = false;
+            errMsg = afterEachErr;
+          }
+        }
+
+        // Soft failures fail the test too, listed before a hard failure.
+        auto &softFailures = detail::softState().Failures;
+        if (!softFailures.empty()) {
+          errMsg =
+              softFailureMessage(softFailures, ok ? std::string() : errMsg);
+          ok = false;
+          softFailures.clear();
+        }
+
+        // The measured time covers the test body and its beforeEach /
+        // afterEach hooks, for the last attempt.
+        if (timeout.count() > 0)
+          disarmWatchdog();
+        if (ok || attempt > retries)
+          break;
+        if (firstFailure.empty())
+          firstFailure = errMsg;
+      }
+      if (!ok && attempt > 1)
+        errMsg += "\nfailed " + std::to_string(attempt) + " attempts";
+
       const auto end = std::chrono::steady_clock::now();
       const auto duration =
           std::chrono::duration_cast<std::chrono::nanoseconds>(end - start);
@@ -5592,6 +5753,10 @@ private:
       RanPaths.insert(testPath);
 
       if (ok) {
+        if (attempt > 1) {
+          for (const auto &r : Reporters)
+            r->onTestRetried(t, attempt, firstFailure);
+        }
         for (const auto &r : Reporters)
           r->onTestPass(t, duration);
         ++Passed;
@@ -5616,6 +5781,8 @@ private:
       childAfter.push_back(h);
 
     for (const auto &c : s.Children) {
+      if (bailed())
+        break;
       runSuite(c, childDepth, childBefore, childAfter);
     }
 
@@ -5878,9 +6045,14 @@ private:
       r->onSnapshots(SnapshotCounts);
   }
 
+  /// --bail: whether enough tests failed to stop the run.
+  bool bailed() const { return BailAfter > 0 && Failed >= BailAfter; }
+
   /// The arguments of an --isolate child or a -j worker.
   std::vector<std::string> childArguments() const {
     std::vector<std::string> args{"--no-random", "--no-cache"};
+    if (DefaultRetries > 0)
+      args.push_back("--retries=" + std::to_string(DefaultRetries));
     if (UpdateSnapshots)
       args.push_back("--update-snapshots");
     if (SnapshotCi)
@@ -5963,6 +6135,10 @@ private:
     } else if (report.Status == "failed" || report.Status == "timedout") {
       fail(report.Message + output, false);
     } else if (report.Status == "passed") {
+      if (report.Attempts > 1) {
+        for (const auto &r : Reporters)
+          r->onTestRetried(t, report.Attempts, report.FirstFailure);
+      }
       for (const auto &r : Reporters)
         r->onTestPass(t, duration);
       ++Passed;
@@ -6442,6 +6618,9 @@ struct TestOptions {
   /// Fail the test when it (with its beforeEach / afterEach) runs longer.
   /// 0 = the describe's or the command line's timeout.
   std::chrono::milliseconds Timeout{0};
+  /// Run a failing test again up to this many times; it passes if a run
+  /// passes, and is reported as flaky. -1 = the command line's (--retries).
+  int Retries = -1;
 };
 
 namespace methods {
@@ -6486,18 +6665,21 @@ public:
                   const TestOptions &options) {
     (*this)(name, body);
     Runner::instance().setLastTestTimeout(options.Timeout);
+    Runner::instance().setLastTestRetries(options.Retries);
   }
 
   void skip(const std::string &name, const Void &body,
             const TestOptions &options) {
     skip(name, body);
     Runner::instance().setLastTestTimeout(options.Timeout);
+    Runner::instance().setLastTestRetries(options.Retries);
   }
 
   void only(const std::string &name, const Void &body,
             const TestOptions &options) {
     only(name, body);
     Runner::instance().setLastTestTimeout(options.Timeout);
+    Runner::instance().setLastTestRetries(options.Retries);
   }
 
   /// One test per row: `it.each<Row>({...})("name {0}", fn)`. See README,
