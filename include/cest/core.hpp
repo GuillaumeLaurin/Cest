@@ -1723,7 +1723,7 @@ std::string printArguments(const std::tuple<Ts...> &arguments) {
   std::string out = "(";
   std::apply(
       [&out](const auto &...items) {
-        bool first = true;
+        [[maybe_unused]] bool first = true;
         ((out += (first ? "" : ", ") + toStringSafe(items), first = false),
          ...);
       },

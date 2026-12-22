@@ -731,10 +731,26 @@ expect(sender).toHaveBeenCalledTimes(1);
 expect(sender).toHaveBeenCalledWith(std::string("alice"), std::string("hi"));
 ```
  
-Jest-style API available: `mockReturnValue`, `mockReturnValueOnce` (queue), `mockImplementation`, `mockClear`, `mockReset`, `calls()`, `callCount()`. Matchers: `toHaveBeenCalled`, `toHaveBeenCalledTimes`, `toHaveBeenCalledWith` (with [argument matchers](#argument-matchers)). Mock copies share the call history (internal `shared_ptr`), so passing the mock by value to your system-under-test works as expected.
+Jest-style API available: `mockReturnValue`, `mockReturnValueOnce` (queue), `mockImplementation`, `mockClear`, `mockReset`, `calls()`, `callCount()`. Matchers: `toHaveBeenCalled`, `toHaveBeenCalledTimes`, `toHaveBeenCalledWith`, `toHaveBeenLastCalledWith`, `toHaveBeenNthCalledWith` (see [Checking one call](#checking-one-call)). All three `...CalledWith` matchers accept [argument matchers](#argument-matchers). Mock copies share the call history (internal `shared_ptr`), so passing the mock by value to your system-under-test works as expected.
  
 This tier ships in the `Cest::Cest` (core) target — no extra link required.
  
+#### Checking one call
+
+`toHaveBeenCalledWith` passes if any call matches. To check one call, use `toHaveBeenLastCalledWith` or `toHaveBeenNthCalledWith`, which counts from 1 like Jest:
+
+```cpp
+save("draft-1");
+save("draft-2");
+save("draft-3");
+
+expect(save).toHaveBeenLastCalledWith("draft-3");
+expect(save).toHaveBeenNthCalledWith(1, "draft-1");
+expect(save).Not().toHaveBeenNthCalledWith(2, "draft-1");
+```
+
+A mock with fewer than `n` calls fails `toHaveBeenNthCalledWith(n, ...)` (`received: only 1 call(s)`) and passes its `.Not()` form. A mock that was never called fails `toHaveBeenLastCalledWith` in the same way (`received: no calls`).
+
 #### Argument matchers
 
 When only some arguments matter, or only a property of one, use an argument matcher in that position of `toHaveBeenCalledWith`. The other arguments are still compared with `==`.
