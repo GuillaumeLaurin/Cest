@@ -37,8 +37,7 @@
 #endif
 
 #if defined(_WIN32)
-#define WIN32_LEAN_AND_MEAN
-#include <windows.h>
+#include "cest/utils/windows.hpp"
 #define CEST_HOTPATCH_WIN32 1
 #else
 #define CEST_HOTPATCH_WIN32 0

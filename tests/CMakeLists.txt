@@ -102,6 +102,16 @@ target_link_libraries(cest_root_level_fixture PRIVATE Cest::Cest)
 cest_add_exit_code_test(root_level_tests_reported cest_root_level_fixture 1
   "FAIL +[^ ]*test_root_level[.]cpp.*root fails [(].*Tests: +1 failed, 3 passed, 4 total")
 
+# Including Cest leaks no <windows.h> macro (min / max, NOMINMAX, ...), and
+# Cest still compiles after a <windows.h> included without NOMINMAX.
+add_executable(cest_windows_header_tests
+    test_windows_header.cpp
+    test_windows_header_first.cpp
+)
+target_link_libraries(cest_windows_header_tests PRIVATE Cest::Cest)
+add_test(NAME cest_windows_header_tests
+         COMMAND cest_windows_header_tests --no-cache)
+
 # Ordering: --seed / --no-random and the failure cache. The scenarios live in
 # CheckOrdering.cmake; each one runs in its own scratch directory.
 add_test(NAME ordering_scenarios
