@@ -110,6 +110,38 @@ jobs:
           NO_COLOR: "1"
 
   # ---------------------------------------------------------------------------
+  # Single header and FetchContent: the two quickest ways to try Cest.
+  # ---------------------------------------------------------------------------
+  single-header:
+    name: Single header and FetchContent
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check that single_include/ is up to date
+        run: python3 tools/amalgamate.py --check
+
+      - name: Compile and run a test against the single header alone
+        run: |
+          for main in "" "-DCEST_MAIN"; do
+            g++ -std=c++20 -Wall -Wextra -pedantic -Werror $main \
+                -fsyntax-only -x c++ -I single_include - <<< '#include "cest/cest.hpp"'
+          done
+          g++ -std=c++20 -Wall -Wextra -pedantic -Werror -I single_include \
+              tests/single_header/main.cpp tests/single_header/other.cpp \
+              -o single_header_tests
+          NO_COLOR=1 ./single_header_tests --no-cache
+
+      - name: Build the FetchContent example
+        run: |
+          cmake -S examples/fetchcontent -B build-fetchcontent \
+                -DFETCHCONTENT_SOURCE_DIR_CEST="$GITHUB_WORKSPACE"
+          cmake --build build-fetchcontent --parallel
+          ctest --test-dir build-fetchcontent --output-on-failure
+        env:
+          NO_COLOR: "1"
+
+  # ---------------------------------------------------------------------------
   # JUnit report — run the self-test with --reporter=junit and upload the XML
   # so it can be downloaded from the run page (and fed to a report action).
   # ---------------------------------------------------------------------------
