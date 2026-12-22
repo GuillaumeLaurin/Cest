@@ -530,6 +530,41 @@ expect(0.0).Not().toBeNaN();
 expect(value).Not().toBeInfinite();
 ```
 
+### Soft assertions
+
+`expect()` stops the test at its first failure. When a test checks several independent things (the fields of a parsed record, the cells of a table), use a soft expectation: its failure is recorded, the test goes on, and fails at its end with every recorded failure. This is GoogleTest's `EXPECT_*` next to `ASSERT_*`, or Catch2's `CHECK` next to `REQUIRE`.
+
+```cpp
+it("parses every field", [] {
+  const auto r = parse(line);
+  cest::softExpect(r.name).toBe("Ada");
+  cest::softExpect(r.age).toBe(36);
+  cest::softExpect(r.city).toBe("London");
+});
+
+it("checks a table", [] {
+  cest::soft([&] {             // every expect() inside is soft, helpers too
+    for (const auto &row : table)
+      checkRow(row);
+  });
+});
+```
+
+```
+● parser > parses every field
+  2 assertions failed
+  1) expect(37).toBe(36)
+     at tests/test_parser.cpp:4
+  2) expect("Paris").toBe("London")
+     at tests/test_parser.cpp:5
+```
+
+- **Every expectation can be soft:** the built-in matchers, custom matchers, mocks, call order, exceptions, death tests and snapshots. `.Not()` keeps it soft.
+- **A hard failure still stops the test.** It is listed after the soft failures recorded before it.
+- **Hooks:** soft failures of `beforeEach` and `afterEach` belong to their test. Soft expectations are meant for tests and those hooks.
+- **Threads:** recorded per thread. A soft expectation on another thread is not seen by the test.
+- **Other modes:** the failures reach the console, JUnit, `--isolate` and `-j` like any failure.
+
 ## Parameterized tests
 
 `it.each` registers one test per row of a table, and `describe.each` one `describe` block per row. Each row is a test of its own: it has its own path and its own pass or failure, and works with filtering, focus, random order and `--failed-first`. A failing row does not stop the others.

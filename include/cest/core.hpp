@@ -130,6 +130,40 @@ private:
   detail::SourceLocation Where{};
 };
 
+namespace detail {
+
+/// A failure of a soft expectation, kept until the end of its test.
+struct SoftFailure {
+  std::string Message;
+  SourceLocation Where{};
+};
+
+/// The soft failures of the running test, and how many cest::soft blocks
+/// are open. Per thread: an expectation on another thread is not seen.
+struct SoftState {
+  int Depth = 0;
+  std::vector<SoftFailure> Failures;
+};
+
+inline SoftState &softState() {
+  thread_local SoftState state;
+  return state;
+}
+
+/// Every failing expectation ends here: throw `error`, or, for a soft
+/// expectation (softExpect, or inside cest::soft), record it for the end
+/// of the test and return.
+inline void raiseFailure(const AssertionError &error, bool soft) {
+  SoftState &state = softState();
+  if (soft || state.Depth > 0) {
+    state.Failures.push_back({error.what(), error.where()});
+    return;
+  }
+  throw error;
+}
+
+} // namespace detail
+
 /**
  * @brief Customisation point: how values of type `T` are printed in failure
  *        messages, diffs, mock call lists and `it.each` names.
@@ -420,7 +454,7 @@ public:
 
   AbsExpectation(const AbsExpectation &other)
       : Stored(other.Stored), Value(Stored.get()), Negated(other.Negated),
-        Where(other.Where) {}
+        Where(other.Where), Soft(other.Soft) {}
 
   AbsExpectation &operator=(const AbsExpectation &) = delete;
 
@@ -438,13 +472,18 @@ public:
 
   const detail::SourceLocation &location() const { return Where; }
 
+  /// A soft expectation records its failure and lets the test go on; the
+  /// test fails at its end (see cest::softExpect).
+  void setSoft(bool soft) { Soft = soft; }
+
   /// Compare the value with the snapshot stored for this test, next to the
   /// test file in `__snapshots__/<file>.snap`; the first run writes it.
   /// Unnamed snapshots are numbered in the order of the calls. See README,
   /// "Snapshot testing".
   void toMatchSnapshot(const std::string &name = std::string()) const {
     if (this->Negated)
-      throw AssertionError("toMatchSnapshot() cannot be negated", this->Where);
+      return this->raise(
+          AssertionError("toMatchSnapshot() cannot be negated", this->Where));
     const auto failure = detail::matchSnapshot(
         detail::snapshotText(this->Value), name, this->Where);
     if (failure)
@@ -458,6 +497,12 @@ protected:
   const Actual &Value;
   bool Negated;
   detail::SourceLocation Where{};
+  bool Soft = false;
+
+  /// Throw `error`, or record it when the expectation is soft.
+  void raise(const AssertionError &error) const {
+    detail::raiseFailure(error, Soft);
+  }
 
   /// `details` is an optional explanation (a diff) printed on the lines after
   /// the `expect(...).matcher(...)` summary.
@@ -469,7 +514,7 @@ protected:
        << detail::truncateValue(expected) << ")";
     if (!details.empty())
       os << "\n  " << details;
-    throw AssertionError(os.str(), this->Where);
+    this->raise(AssertionError(os.str(), this->Where));
   }
 };
 
@@ -894,7 +939,7 @@ public:
     if (threw == this->Negated) {
       std::ostringstream os;
       os << "expect(Value)" << (this->Negated ? ".not." : ".") << "toThrow()";
-      throw AssertionError(os.str(), this->Where);
+      return this->raise(AssertionError(os.str(), this->Where));
     }
   }
 
@@ -910,7 +955,7 @@ public:
       std::ostringstream os;
       os << "expect(Value)" << (this->Negated ? ".not." : ".")
          << "toThrowType<E>()";
-      throw AssertionError(os.str(), this->Where);
+      return this->raise(AssertionError(os.str(), this->Where));
     }
   }
 
@@ -928,7 +973,7 @@ public:
       std::ostringstream os;
       os << "expect to " << (this->Negated ? "not " : "") << "throw "
          << expected << " but received " << message;
-      throw AssertionError(os.str(), this->Where);
+      return this->raise(AssertionError(os.str(), this->Where));
     }
   }
 
@@ -936,10 +981,10 @@ private:
   void checkDeath(bool ok, const std::string &matcher,
                   const detail::DeathResult &result) const {
     if (ok == this->Negated)
-      throw AssertionError("expect(Value)" +
-                               std::string(this->Negated ? ".not." : ".") +
-                               matcher + "\n  " + detail::describeDeath(result),
-                           this->Where);
+      this->raise(AssertionError(
+          "expect(Value)" + std::string(this->Negated ? ".not." : ".") +
+              matcher + "\n  " + detail::describeDeath(result),
+          this->Where));
   }
 };
 
@@ -995,6 +1040,38 @@ expect(Void value,
   ThrowingExpectation expectation(std::move(value));
   expectation.setLocation(where);
   return expectation;
+}
+
+/// Like expect(), but a failure does not stop the test: it is recorded,
+/// the test goes on, and fails at its end with every recorded failure.
+/// See README, "Soft assertions".
+template <typename T>
+decltype(auto)
+softExpect(T &&value,
+           detail::SourceLocation where = detail::SourceLocation::current()) {
+  auto expectation = expect(std::forward<T>(value), where);
+  expectation.setSoft(true);
+  return expectation;
+}
+
+inline ThrowingExpectation
+softExpect(Void value,
+           detail::SourceLocation where = detail::SourceLocation::current()) {
+  ThrowingExpectation expectation = expect(std::move(value), where);
+  expectation.setSoft(true);
+  return expectation;
+}
+
+/// Run `block` with every expectation in it soft, including those of the
+/// helpers it calls (on this thread).
+inline void soft(const Void &block) {
+  struct Scope {
+    Scope() { ++detail::softState().Depth; }
+    ~Scope() { --detail::softState().Depth; }
+    Scope(const Scope &) = delete;
+    Scope &operator=(const Scope &) = delete;
+  } scope;
+  block();
 }
 
 namespace detail {
@@ -1942,14 +2019,53 @@ private:
   /// The message reporters receive for a failed assertion: what failed, then
   /// `at <file>:<line>` on its own line when the location is known.
   static std::string failureMessage(const AssertionError &error) {
-    std::string message = error.what();
-    if (detail::hasLocation(error.where())) {
+    return withLocation(error.what(), error.where());
+  }
+
+  static std::string withLocation(const std::string &text,
+                                  const detail::SourceLocation &where) {
+    std::string message = text;
+    if (detail::hasLocation(where)) {
       message += "\nat ";
-      message += error.where().file_name();
+      message += where.file_name();
       message += ':';
-      message += std::to_string(error.where().line());
+      message += std::to_string(where.line());
     }
     return message;
+  }
+
+  /// The soft failures of a test, then its hard failure if any: alone, as
+  /// a plain failure, or numbered under "N assertions failed".
+  static std::string
+  softFailureMessage(const std::vector<detail::SoftFailure> &failures,
+                     const std::string &hardFailure) {
+    std::vector<std::string> messages;
+    for (const auto &f : failures)
+      messages.push_back(withLocation(f.Message, f.Where));
+    if (!hardFailure.empty())
+      messages.push_back(hardFailure);
+    if (messages.size() == 1)
+      return messages.front();
+    std::string out = std::to_string(messages.size()) + " assertions failed";
+    for (std::size_t i = 0; i < messages.size(); ++i) {
+      const std::string number = std::to_string(i + 1) + ") ";
+      std::string body = messages[i];
+      std::string indented;
+      std::size_t start = 0;
+      bool first = true;
+      while (start <= body.size()) {
+        std::size_t end = body.find('\n', start);
+        if (end == std::string::npos)
+          end = body.size();
+        indented += (first ? number : std::string(number.size(), ' ')) +
+                    body.substr(start, end - start) + "\n";
+        first = false;
+        start = end + 1;
+      }
+      indented.pop_back();
+      out += "\n" + indented;
+    }
+    return out;
   }
 
   /// Run every hook in `hooks`. If any throw, dispatch onHookError to all
@@ -2069,6 +2185,7 @@ private:
       CurrentStart = start;
       DeathCounter = 0;
       SnapshotCounter = 0;
+      detail::softState().Failures.clear();
       if (Worker)
         std::cout << detail::childMarker("begin", CurrentTestPath)
                   << std::flush;
@@ -2103,6 +2220,14 @@ private:
           ok = false;
           errMsg = afterEachErr;
         }
+      }
+
+      // Soft failures fail the test too, listed before a hard failure.
+      auto &softFailures = detail::softState().Failures;
+      if (!softFailures.empty()) {
+        errMsg = softFailureMessage(softFailures, ok ? std::string() : errMsg);
+        ok = false;
+        softFailures.clear();
       }
 
       // The measured time covers the test body and its beforeEach /

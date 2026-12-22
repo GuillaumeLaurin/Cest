@@ -68,7 +68,7 @@ jobs:
           -DBUILD_TESTS=ON
 
       - name: Build
-        run: cmake --build build --config ${{ matrix.build_type }} --parallel
+        run: cmake --build build --config ${{ matrix.build_type }} --parallel 4
 
       - name: Test
         run: ctest --test-dir build --build-config ${{ matrix.build_type }} --output-on-failure
@@ -102,7 +102,7 @@ jobs:
           fi
 
       - name: Build
-        run: cmake --build build --parallel
+        run: cmake --build build --parallel 4
 
       - name: Test
         run: ctest --test-dir build --output-on-failure
@@ -136,7 +136,7 @@ jobs:
         run: |
           cmake -S examples/fetchcontent -B build-fetchcontent \
                 -DFETCHCONTENT_SOURCE_DIR_CEST="$GITHUB_WORKSPACE"
-          cmake --build build-fetchcontent --parallel
+          cmake --build build-fetchcontent --parallel 4
           ctest --test-dir build-fetchcontent --output-on-failure
         env:
           NO_COLOR: "1"
@@ -161,7 +161,7 @@ jobs:
           -DBUILD_TESTS=ON
 
       - name: Build
-        run: cmake --build build --parallel
+        run: cmake --build build --parallel 4
 
       - name: Run the self-test with the JUnit reporter
         run: |
@@ -219,7 +219,7 @@ jobs:
           -DCMAKE_CXX_FLAGS="-Wall -Wextra -Wpedantic -Werror -Wshadow -Wnon-virtual-dtor"
 
       - name: Build
-        run: cmake --build build --parallel
+        run: cmake --build build --parallel 4
 
       - name: Test
         run: ctest --test-dir build --output-on-failure
@@ -251,7 +251,7 @@ jobs:
           -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=${{ matrix.sanitizer }}"
 
       - name: Build
-        run: cmake --build build --parallel
+        run: cmake --build build --parallel 4
 
       - name: Test
         run: ctest --test-dir build --output-on-failure
@@ -301,7 +301,7 @@ jobs:
           -DCEST_COVERAGE_INCLUDE_FRAMEWORK=ON
 
       - name: Build
-        run: cmake --build build --parallel
+        run: cmake --build build --parallel 4
 
       - name: Run the tests and collect coverage
         run: cmake --build build --target coverage
