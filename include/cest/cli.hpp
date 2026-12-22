@@ -48,6 +48,11 @@ struct Options {
   bool NoCache = false;         ///< `--no-cache`.
   bool Isolate = false;         ///< `--isolate`: one process per test.
   long long TimeoutMs = 0;      ///< `--timeout=<ms>`, 0 = none.
+  bool UpdateSnapshots = false; ///< `-u` / `--update-snapshots`.
+  bool Ci = false; ///< `--ci`: a missing snapshot fails, not written.
+  /// `--snapshot-dir=<dir>`: the snapshot files go there, not next to the
+  /// test files.
+  std::string SnapshotDir;
   /// `-j N` / `--jobs=N`: worker processes; 0 = one per hardware thread.
   long long Jobs = 1;
   /// `--cest-worker`: this process runs, for a `-j` parent, the tests
@@ -107,6 +112,13 @@ inline const char *usage() {
          "<ms>\n"
          "                              (default for tests without their "
          "own)\n"
+         "  -u, --update-snapshots      Rewrite the snapshots that do not "
+         "match,\n"
+         "                              and remove the obsolete ones\n"
+         "  --snapshot-dir=<dir>        Keep the snapshot files in <dir>\n"
+         "  --ci                        Fail on a missing snapshot instead "
+         "of\n"
+         "                              writing it\n"
          "  -j, --jobs=<n>              Run the tests in <n> worker "
          "processes\n"
          "                              (0 = one per hardware thread)\n"
@@ -306,6 +318,16 @@ inline Options parse(int argc, const char *const *argv) {
       continue;
     }
 
+    if (arg == "-u" || arg == "--update-snapshots") {
+      opts.UpdateSnapshots = true;
+      continue;
+    }
+
+    if (arg == "--ci") {
+      opts.Ci = true;
+      continue;
+    }
+
     if (arg == "--no-cache") {
       opts.NoCache = true;
       continue;
@@ -356,7 +378,8 @@ inline Options parse(int argc, const char *const *argv) {
       name = name.substr(0, eq);
     } else if (name == "reporter" || name == "output" ||
                name == "slow-threshold" || name == "filter" || name == "seed" ||
-               name == "cache-path" || name == "exact" || name == "jobs") {
+               name == "cache-path" || name == "exact" || name == "jobs" ||
+               name == "snapshot-dir") {
       if (i + 1 >= argc) {
         opts.Error = "option '--" + name + "' requires a value";
         return opts;
@@ -425,6 +448,12 @@ inline Options parse(int argc, const char *const *argv) {
         opts.Error = "'--cest-death-child' expects a positive index";
         return opts;
       }
+    } else if (name == "snapshot-dir") {
+      if (value.empty()) {
+        opts.Error = "'--snapshot-dir' expects a directory";
+        return opts;
+      }
+      opts.SnapshotDir = value;
     } else if (name == "jobs") {
       if (!detail::parseMilliseconds(value, opts.Jobs)) {
         opts.Error = "'--jobs' expects a number of jobs, got '" + value + "'";

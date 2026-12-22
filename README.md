@@ -1014,6 +1014,9 @@ Every binary that defines `CEST_MAIN` accepts these options:
 | `-j <n>`, `--jobs=<n>` | Run the tests in `<n>` worker processes; `0` = one per hardware thread (see "Parallel execution"). |
 | `--isolate` | Run every test in its own process, so a crash fails that test only (see "Crashes and `--isolate`"). |
 | `--timeout=<ms>` | Fail a test that runs longer than `<ms>` milliseconds, when neither the test nor its `describe` sets a timeout (see "Timeouts"). |
+| `-u`, `--update-snapshots` | Rewrite the snapshots that do not match, and remove the obsolete ones (see "Snapshot testing"). |
+| `--ci` | Fail on a missing snapshot instead of writing it. |
+| `--snapshot-dir=<dir>` | Keep the snapshot files in `<dir>` instead of `__snapshots__` next to each test file. |
 | `-h`, `--help` | Print the usage. |
 
 ```bash
@@ -1192,6 +1195,47 @@ If you write your own `main` and call `Runner::run(argc, argv)`, `--isolate` wor
 - **Shared resources:** the tests of different chunks run at the same time. Tests that use the same file, port or directory must not run with `-j`, or must use names of their own.
 - **Crashes and timeouts:** they fail their test only. The worker's remaining tests go to a new worker process. A crash in a `beforeAll` fails the first test after it, and the worker's other tests run in a new process.
 - **Durations:** each worker times its own tests, so the reported durations do not include process start-up.
+
+### Snapshot testing
+
+A snapshot test records the printed form of a value on its first run, and compares against it on the next runs. It makes large outputs (generated text, reports, serialized objects) cheap to test.
+
+```cpp
+it("renders the invoice", [] {
+  expect(renderInvoice(order)).toMatchSnapshot();
+  expect(order.lines()).toMatchSnapshot("lines");   // a named snapshot
+});
+```
+
+- **Where:** snapshots are stored next to the test file, in `__snapshots__/<file>.snap`, for example `tests/__snapshots__/test_invoice.cpp.snap`. Commit them with the tests. `--snapshot-dir=<dir>` puts the files in `<dir>` instead.
+- **Keys:** each snapshot is keyed by the test path and by its number in the test (`1`, `2`, ... in the order of the calls), or by the name given to `toMatchSnapshot`.
+- **What is stored:** a string is stored as its text. Any other value is stored as Cest prints it, with `cest::Printer` (see "Printing values").
+- **First run:** the snapshot is written and the test passes. The summary says `Snapshots: 1 written, 1 total`.
+- **Later runs:** a different value fails the test with both texts and the first difference:
+
+  ```
+  expect("Total: 43").toMatchSnapshot()
+    snapshot "1" of "invoice.renders" does not match tests/__snapshots__/test_invoice.cpp.snap
+    - snapshot: Total: 42
+    + received: Total: 43
+    --update-snapshots (-u) rewrites it
+  ```
+
+- **`-u` / `--update-snapshots`:** rewrites the snapshots that do not match.
+- **Obsolete snapshots:** a snapshot is obsolete when its test no longer exists, or when its test passed without using it. Obsolete snapshots are listed and counted (`1 obsolete`) but kept; `-u` removes them. The snapshots of tests that did not run (`--filter`, `--shard`, `.skip`) are never obsolete. A snapshot file is checked for obsolete snapshots when one of its tests uses a snapshot, or when it belongs to a `TEST_SUITE` file.
+- **`--ci`:** a missing snapshot fails instead of being written, so that a CI run cannot pass by recording new snapshots.
+- **`-j` and `--isolate`:** the child processes report their snapshots to the parent, which writes the files once at the end of the run.
+- **File format:** stable, so that diffs in code review stay small. Snapshots are sorted by test and name, lines end with LF, and each value line starts with `| `:
+
+  ```
+  # Cest snapshots, v1. Update them with --update-snapshots (-u).
+
+  test: invoice.renders
+  name: 1
+  | Total: 42
+  ```
+
+`.Not().toMatchSnapshot()` is an error: a snapshot has no negated form.
 
 ### Death tests
 

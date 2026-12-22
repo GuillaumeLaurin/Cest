@@ -437,6 +437,225 @@ inline std::string stringDiff(const std::string &actual,
 #ifndef CEST_REPORTERS_I_REPORTER_HPP
 #define CEST_REPORTERS_I_REPORTER_HPP
 
+// ---- begin include/cest/utils/snapshot.hpp ----
+#ifndef CEST_UTILS_SNAPSHOT_HPP
+#define CEST_UTILS_SNAPSHOT_HPP
+
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <sstream>
+#include <string>
+#include <system_error>
+#include <utility>
+#include <vector>
+
+namespace cest {
+
+namespace utils {
+
+/// A snapshot's key: the test path and the snapshot's name (its number in
+/// the test, "1", "2"..., or the name given to toMatchSnapshot).
+using SnapshotKey = std::pair<std::string, std::string>;
+
+/// The snapshots of one file, sorted by key, so a file is written the same
+/// way whatever the order the tests ran in.
+using SnapshotEntries = std::map<SnapshotKey, std::string>;
+
+/// What the snapshots of a run did, for the summary line.
+struct SnapshotSummary {
+  int Passed = 0;
+  int Failed = 0;
+  int Written = 0;  ///< New snapshots, written on their first run.
+  int Updated = 0;  ///< Mismatches rewritten by --update-snapshots.
+  int Obsolete = 0; ///< Unused snapshots, left in place.
+  int Removed = 0;  ///< Unused snapshots removed by --update-snapshots.
+  /// `<snapshot file>: <test path> (<name>)` of each obsolete snapshot.
+  std::vector<std::string> ObsoleteNames;
+
+  int total() const { return Passed + Failed + Written + Updated; }
+};
+
+/// "1 failed, 2 written, 3 passed, 6 total", the Snapshots: summary line.
+inline std::string formatSnapshotSummary(const SnapshotSummary &s) {
+  std::string out;
+  const auto add = [&out](int count, const char *what) {
+    if (count > 0)
+      out += std::to_string(count) + " " + what + ", ";
+  };
+  add(s.Failed, "failed");
+  add(s.Obsolete, "obsolete");
+  add(s.Removed, "removed");
+  add(s.Written, "written");
+  add(s.Updated, "updated");
+  add(s.Passed, "passed");
+  return out + std::to_string(s.total()) + " total";
+}
+
+inline constexpr const char *SnapshotHeader =
+    "# Cest snapshots, v1. Update them with --update-snapshots (-u).";
+
+/// `<dir>/__snapshots__/<file name>.snap` for the source file `<dir>/<file
+/// name>`.
+/// With `directory` (--snapshot-dir): `<directory>/<file name>.snap`.
+inline std::filesystem::path
+snapshotPathFor(const std::string &sourceFile,
+                const std::string &directory = std::string()) {
+  const std::filesystem::path source(sourceFile);
+  const std::string name = source.filename().string() + ".snap";
+  if (!directory.empty())
+    return std::filesystem::path(directory) / name;
+  return source.parent_path() / "__snapshots__" / name;
+}
+
+/**
+ * @brief The text of a snapshot file:
+ *
+ *   # Cest snapshots, v1. Update them with --update-snapshots (-u).
+ *
+ *   test: invoice.renders the total
+ *   name: 1
+ *   | Total: 42
+ *   |
+ *
+ * One block per snapshot, sorted by key, each value line after "| " (an
+ * empty line is a lone "|"). Lines end with LF.
+ */
+inline std::string formatSnapshots(const SnapshotEntries &entries) {
+  std::string out = std::string(SnapshotHeader) + "\n";
+  for (const auto &[key, value] : entries) {
+    out += "\ntest: " + key.first + "\nname: " + key.second + "\n";
+    std::size_t start = 0;
+    for (;;) {
+      const std::size_t end = value.find('\n', start);
+      const std::string line = value.substr(
+          start, end == std::string::npos ? std::string::npos : end - start);
+      out += line.empty() ? "|\n" : "| " + line + "\n";
+      if (end == std::string::npos)
+        break;
+      start = end + 1;
+    }
+  }
+  return out;
+}
+
+/// Read the text formatSnapshots writes. CRLF line ends (a checkout with
+/// autocrlf) are read as LF. False, with `error` set, if it is malformed.
+inline bool parseSnapshots(const std::string &text, SnapshotEntries &out,
+                           std::string &error) {
+  out.clear();
+  std::istringstream in(text);
+  std::string line;
+  std::size_t number = 0;
+  bool inValue = false;
+  SnapshotKey key;
+  std::string value;
+  bool hasTest = false;
+  const auto finish = [&]() {
+    if (inValue)
+      out[key] = value;
+    inValue = false;
+    hasTest = false;
+    value.clear();
+  };
+  while (std::getline(in, line)) {
+    ++number;
+    if (!line.empty() && line.back() == '\r')
+      line.pop_back();
+    const auto bad = [&](const std::string &why) {
+      error = "line " + std::to_string(number) + ": " + why;
+      return false;
+    };
+    if (line.rfind("|", 0) == 0) {
+      if (!inValue) {
+        if (!hasTest || key.second.empty())
+          return bad("a value line outside a snapshot");
+        inValue = true;
+      } else {
+        value += "\n";
+      }
+      if (line.size() > 1) {
+        if (line[1] != ' ')
+          return bad("expected '| ' at the start of a value line");
+        value += line.substr(2);
+      }
+    } else if (line.rfind("test: ", 0) == 0) {
+      if (hasTest && !inValue)
+        return bad("a snapshot has no value");
+      finish();
+      key = {line.substr(6), std::string()};
+      hasTest = true;
+    } else if (line.rfind("name: ", 0) == 0) {
+      if (!hasTest || inValue)
+        return bad("'name:' must follow 'test:'");
+      key.second = line.substr(6);
+    } else if (line.empty() || line[0] == '#') {
+      finish();
+    } else {
+      return bad("unexpected line '" + line + "'");
+    }
+  }
+  if (hasTest && !inValue) {
+    error = "line " + std::to_string(number) + ": a snapshot has no value";
+    return false;
+  }
+  finish();
+  return true;
+}
+
+/// Read a snapshot file. A file that does not exist has no snapshots.
+inline bool readSnapshotFile(const std::filesystem::path &path,
+                             SnapshotEntries &out, std::string &error) {
+  out.clear();
+  std::error_code ec;
+  if (!std::filesystem::exists(path, ec))
+    return true;
+  std::ifstream in(path, std::ios::binary);
+  if (!in) {
+    error = "cannot read '" + path.string() + "'";
+    return false;
+  }
+  std::ostringstream text;
+  text << in.rdbuf();
+  if (!parseSnapshots(text.str(), out, error)) {
+    error = path.string() + ", " + error;
+    return false;
+  }
+  return true;
+}
+
+/// Write a snapshot file, creating its directory. A file left without
+/// snapshots is removed, and so is its directory if that is then empty.
+inline bool writeSnapshotFile(const std::filesystem::path &path,
+                              const SnapshotEntries &entries,
+                              std::string &error) {
+  std::error_code ec;
+  if (entries.empty()) {
+    std::filesystem::remove(path, ec);
+    if (std::filesystem::is_empty(path.parent_path(), ec))
+      std::filesystem::remove(path.parent_path(), ec);
+    return true;
+  }
+  std::filesystem::create_directories(path.parent_path(), ec);
+  std::ofstream out(path, std::ios::binary | std::ios::trunc);
+  if (!out) {
+    error = "cannot write '" + path.string() + "'";
+    return false;
+  }
+  out << formatSnapshots(entries);
+  if (!out) {
+    error = "cannot write '" + path.string() + "'";
+    return false;
+  }
+  return true;
+}
+
+} // namespace utils
+
+} // namespace cest
+
+#endif // CEST_UTILS_SNAPSHOT_HPP
+// ---- end include/cest/utils/snapshot.hpp ----
 
 
 #include <chrono>
@@ -527,6 +746,14 @@ public:
    */
   virtual void onFiltered(int excluded) { (void)excluded; }
 
+  /**
+   * @brief Called once, just before onRunEnd: what the snapshots of the
+   *        run did (toMatchSnapshot).
+   */
+  virtual void onSnapshots(const utils::SnapshotSummary &summary) {
+    (void)summary;
+  }
+
   virtual void onRunEnd(int passed, int failed, int skipped) = 0;
 };
 
@@ -609,6 +836,7 @@ public:
     FilesPassed = FilesFailed = 0;
     FilterActive = false;
     Excluded = 0;
+    Snapshots = utils::SnapshotSummary();
     Files.clear();
     Failures.clear();
     HookErrors.clear();
@@ -718,6 +946,10 @@ public:
     Excluded = excluded;
   }
 
+  void onSnapshots(const utils::SnapshotSummary &summary) override {
+    Snapshots = summary;
+  }
+
   void onRunEnd(int passed, int failed, int skipped) override {
     auto end = std::chrono::steady_clock::now();
     auto elapsed =
@@ -756,6 +988,18 @@ public:
                   << utils::reset() << "\n";
         printMessage(std::cout, h.Message, 2);
       }
+    }
+
+    if (!Snapshots.ObsoleteNames.empty()) {
+      std::cout << "\n"
+                << utils::yellow() << utils::bold()
+                << Snapshots.ObsoleteNames.size()
+                << " obsolete snapshot(s), not used by any test; "
+                   "--update-snapshots (-u) removes them:"
+                << utils::reset() << "\n";
+      for (const auto &name : Snapshots.ObsoleteNames)
+        std::cout << "  " << utils::yellow() << "\xE2\x80\xA2 " << name
+                  << utils::reset() << "\n";
     }
 
     std::cout << "\n";
@@ -816,6 +1060,7 @@ private:
   int FilesFailed = 0;
   bool FilterActive = false;
   int Excluded = 0;
+  utils::SnapshotSummary Snapshots;
   std::chrono::steady_clock::time_point StartTime;
 
   std::vector<FailureRecord> Failures;
@@ -974,7 +1219,7 @@ private:
     }
 
     std::cout << utils::bold() << "Snapshots:   " << utils::reset()
-              << "0 total\n";
+              << utils::formatSnapshotSummary(Snapshots) << "\n";
 
     double seconds = static_cast<double>(elapsedMs) / 1000.0;
     long long estimated = static_cast<long long>(seconds + 0.999);
@@ -1013,7 +1258,7 @@ private:
     }
     if (FilterActive)
       t.add_row({"Filtered", std::to_string(Excluded) + " tests excluded"});
-    t.add_row({"Snapshots", "0 total"});
+    t.add_row({"Snapshots", utils::formatSnapshotSummary(Snapshots)});
     {
       std::ostringstream os;
       os << std::fixed << std::setprecision(3)
@@ -1838,6 +2083,11 @@ struct Options {
   bool NoCache = false;         ///< `--no-cache`.
   bool Isolate = false;         ///< `--isolate`: one process per test.
   long long TimeoutMs = 0;      ///< `--timeout=<ms>`, 0 = none.
+  bool UpdateSnapshots = false; ///< `-u` / `--update-snapshots`.
+  bool Ci = false; ///< `--ci`: a missing snapshot fails, not written.
+  /// `--snapshot-dir=<dir>`: the snapshot files go there, not next to the
+  /// test files.
+  std::string SnapshotDir;
   /// `-j N` / `--jobs=N`: worker processes; 0 = one per hardware thread.
   long long Jobs = 1;
   /// `--cest-worker`: this process runs, for a `-j` parent, the tests
@@ -1897,6 +2147,13 @@ inline const char *usage() {
          "<ms>\n"
          "                              (default for tests without their "
          "own)\n"
+         "  -u, --update-snapshots      Rewrite the snapshots that do not "
+         "match,\n"
+         "                              and remove the obsolete ones\n"
+         "  --snapshot-dir=<dir>        Keep the snapshot files in <dir>\n"
+         "  --ci                        Fail on a missing snapshot instead "
+         "of\n"
+         "                              writing it\n"
          "  -j, --jobs=<n>              Run the tests in <n> worker "
          "processes\n"
          "                              (0 = one per hardware thread)\n"
@@ -2096,6 +2353,16 @@ inline Options parse(int argc, const char *const *argv) {
       continue;
     }
 
+    if (arg == "-u" || arg == "--update-snapshots") {
+      opts.UpdateSnapshots = true;
+      continue;
+    }
+
+    if (arg == "--ci") {
+      opts.Ci = true;
+      continue;
+    }
+
     if (arg == "--no-cache") {
       opts.NoCache = true;
       continue;
@@ -2146,7 +2413,8 @@ inline Options parse(int argc, const char *const *argv) {
       name = name.substr(0, eq);
     } else if (name == "reporter" || name == "output" ||
                name == "slow-threshold" || name == "filter" || name == "seed" ||
-               name == "cache-path" || name == "exact" || name == "jobs") {
+               name == "cache-path" || name == "exact" || name == "jobs" ||
+               name == "snapshot-dir") {
       if (i + 1 >= argc) {
         opts.Error = "option '--" + name + "' requires a value";
         return opts;
@@ -2215,6 +2483,12 @@ inline Options parse(int argc, const char *const *argv) {
         opts.Error = "'--cest-death-child' expects a positive index";
         return opts;
       }
+    } else if (name == "snapshot-dir") {
+      if (value.empty()) {
+        opts.Error = "'--snapshot-dir' expects a directory";
+        return opts;
+      }
+      opts.SnapshotDir = value;
     } else if (name == "jobs") {
       if (!detail::parseMilliseconds(value, opts.Jobs)) {
         opts.Error = "'--jobs' expects a number of jobs, got '" + value + "'";
@@ -3328,6 +3602,29 @@ template <typename A, typename B> bool valueEquals(const A &a, const B &b) {
 
 } // namespace detail
 
+namespace detail {
+
+/// toMatchSnapshot: compare `value` with the snapshot `name` (or the next
+/// number) of the running test, writing or updating it as the options say.
+/// The details of a failure, or nothing. Defined after Runner.
+std::optional<std::string> matchSnapshot(const std::string &value,
+                                         const std::string &name,
+                                         const SourceLocation &where);
+
+/// What a snapshot stores: the text itself for strings, the printed value
+/// (see cest::Printer) for everything else.
+template <typename T> std::string snapshotText(const T &value) {
+  if constexpr (StringLike<T>) {
+    if (isNullCString(value))
+      return "nullptr";
+    return std::string(std::string_view(value));
+  } else {
+    return toStringSafe(value);
+  }
+}
+
+} // namespace detail
+
 template <typename Actual, typename Derived> class AbsExpectation {
 public:
   AbsExpectation(const Actual &value, bool negated = false)
@@ -3355,6 +3652,21 @@ public:
   void setLocation(const detail::SourceLocation &where) { Where = where; }
 
   const detail::SourceLocation &location() const { return Where; }
+
+  /// Compare the value with the snapshot stored for this test, next to the
+  /// test file in `__snapshots__/<file>.snap`; the first run writes it.
+  /// Unnamed snapshots are numbered in the order of the calls. See README,
+  /// "Snapshot testing".
+  void toMatchSnapshot(const std::string &name = std::string()) const {
+    if (this->Negated)
+      throw AssertionError("toMatchSnapshot() cannot be negated", this->Where);
+    const auto failure = detail::matchSnapshot(
+        detail::snapshotText(this->Value), name, this->Where);
+    if (failure)
+      this->fail("toMatchSnapshot",
+                 name.empty() ? std::string() : detail::toStringSafe(name),
+                 *failure);
+  }
 
 protected:
   detail::StoredValue<Actual> Stored;
@@ -3950,6 +4262,9 @@ struct ChildReport {
   std::vector<std::pair<std::string, std::string>> HookErrors;
   std::string Output;        ///< Everything else the child printed.
   long long DurationNs = -1; ///< The test's own time, -1 = not reported.
+  /// What the test's snapshots did, for the parent to record: status,
+  /// file, test, name and value, separated by '\x1f'.
+  std::vector<std::string> Snapshots;
 };
 
 inline ChildReport parseChildOutput(const std::string &output) {
@@ -3970,7 +4285,9 @@ inline ChildReport parseChildOutput(const std::string &output) {
           space == std::string::npos
               ? ""
               : unescapeChildText(rest.substr(space + 1));
-      if (status == "time") {
+      if (status == "snapshot") {
+        report.Snapshots.push_back(payload);
+      } else if (status == "time") {
         report.DurationNs = std::strtoll(payload.c_str(), nullptr, 10);
       } else if (status == "begin") {
         // A -j worker's test boundary; see splitWorkerOutput.
@@ -4367,6 +4684,75 @@ public:
   /// run again with `--exact=<path>`, so a crash fails that test only.
   void setIsolate(bool isolate) { Isolate = isolate; }
 
+  /// -u: rewrite mismatching snapshots and remove obsolete ones.
+  void setUpdateSnapshots(bool update) { UpdateSnapshots = update; }
+
+  /// --ci: a missing snapshot fails instead of being written.
+  void setSnapshotCi(bool ci) { SnapshotCi = ci; }
+
+  /// See detail::matchSnapshot.
+  std::optional<std::string>
+  matchSnapshot(const std::string &value, const std::string &name,
+                const detail::SourceLocation &where) {
+    if (CurrentTest == nullptr)
+      return std::string("toMatchSnapshot() only works inside a test");
+    std::string source = where.file_name();
+    if (source.empty() && !FileStack.empty())
+      source = FileStack.back();
+    if (source.empty())
+      return std::string("toMatchSnapshot() could not tell the test's "
+                         "source file");
+    const std::string file =
+        utils::snapshotPathFor(source, SnapshotDirectory).generic_string();
+    const utils::SnapshotKey key{
+        CurrentTestPath,
+        name.empty() ? std::to_string(++SnapshotCounter) : name};
+    SnapshotFileState &state = snapshotFile(file);
+    if (!state.Error.empty())
+      return "cannot read the snapshots: " + state.Error;
+
+    std::string status;
+    std::optional<std::string> failure;
+    const auto found = state.Entries.find(key);
+    const std::string described =
+        "snapshot \"" + key.second + "\" of \"" + key.first + "\"";
+    if (found != state.Entries.end() && found->second == value) {
+      status = "passed";
+    } else if (found != state.Entries.end()) {
+      if (UpdateSnapshots) {
+        status = "updated";
+      } else {
+        status = "failed";
+        std::string details =
+            described + " does not match " + file + "\n  - snapshot: " +
+            detail::truncateValue(detail::escapeForDiff(found->second), 200) +
+            "\n  + received: " +
+            detail::truncateValue(detail::escapeForDiff(value), 200);
+        const std::string diff = detail::stringDiff(value, found->second);
+        if (!diff.empty())
+          details += "\n  " + diff;
+        failure = details + "\n  --update-snapshots (-u) rewrites it";
+      }
+    } else if (SnapshotCi && !UpdateSnapshots) {
+      status = "failed";
+      failure = described + " is not in " + file +
+                "; with --ci, new snapshots are not written";
+    } else {
+      status = "written";
+    }
+
+    applySnapshot(status, file, key, value);
+    if (IsolatedChild) {
+      const char separator = '\x1f';
+      std::cout << detail::childMarker("snapshot", status + separator + file +
+                                                       separator + key.first +
+                                                       separator + key.second +
+                                                       separator + value)
+                << std::flush;
+    }
+    return failure;
+  }
+
   /// -j: run the tests in `jobs` worker processes (1 = in this process).
   void setJobs(long long jobs) { Jobs = jobs < 1 ? 1 : jobs; }
 
@@ -4448,6 +4834,9 @@ public:
     Isolate = opts.Isolate;
     IsolatedChild = opts.IsolatedChild;
     Worker = opts.Worker;
+    UpdateSnapshots = opts.UpdateSnapshots;
+    SnapshotCi = opts.Ci;
+    SnapshotDirectory = opts.SnapshotDir;
     if (opts.Jobs == 0) {
       setJobs(static_cast<long long>(std::thread::hardware_concurrency()));
     } else {
@@ -4542,6 +4931,13 @@ public:
     // 1. Filter / exact / failed-only, 2. order, 3. focus (dryRun).
     bool filtering = false;
     int excluded = 0;
+    // Before narrowing: a snapshot of a test that exists but does not run
+    // is not obsolete.
+    AllTestPaths.clear();
+    TestFiles.clear();
+    collectAllTests(Root, "");
+    SnapshotFiles.clear();
+    SnapshotCounts = utils::SnapshotSummary();
     narrowTree(failedBefore, filtering, excluded);
 
     std::uint64_t seed = 0;
@@ -4601,6 +4997,8 @@ public:
       for (const auto &r : Reporters)
         r->onFiltered(excluded);
     }
+
+    finishSnapshots();
 
     for (const auto &r : Reporters)
       r->onRunEnd(Passed, Failed, Skipped);
@@ -4666,11 +5064,27 @@ private:
   int Passed = 0, Failed = 0, Skipped = 0;
   int HookErrorCount = 0;
 
-  bool Isolate = false;              ///< --isolate: run each test in a child.
-  long long Jobs = 1;                ///< -j: worker processes.
-  bool Parallel = false;             ///< This run uses -j workers.
-  bool Worker = false;               ///< This process is a -j worker.
-  std::set<std::string> WorkerPaths; ///< The tests a worker runs.
+  bool Isolate = false; ///< --isolate: run each test in a child.
+  // Snapshots: the options, the files read so far, and what they did.
+  struct SnapshotFileState {
+    utils::SnapshotEntries Entries;
+    std::set<utils::SnapshotKey> Used;
+    bool Dirty = false;
+    std::string Error; ///< Could not be read: neither used nor written.
+  };
+  bool UpdateSnapshots = false;
+  bool SnapshotCi = false;
+  std::string SnapshotDirectory; ///< --snapshot-dir, empty = by the tests.
+  long long SnapshotCounter = 0; ///< Unnamed snapshots of the running test.
+  std::map<std::string, SnapshotFileState> SnapshotFiles;
+  utils::SnapshotSummary SnapshotCounts;
+  std::set<std::string> AllTestPaths; ///< Every test, before narrowing.
+  std::set<std::string> TestFiles;    ///< The source files of TEST_SUITEs.
+  std::vector<std::string> FileStack; ///< Of the suites being run.
+  long long Jobs = 1;                 ///< -j: worker processes.
+  bool Parallel = false;              ///< This run uses -j workers.
+  bool Worker = false;                ///< This process is a -j worker.
+  std::set<std::string> WorkerPaths;  ///< The tests a worker runs.
   // -j: the chunks of tests not yet given to a worker, the results, and
   // the threads that each wait for one worker process at a time.
   std::deque<std::vector<std::string>> WorkQueue;
@@ -4808,6 +5222,8 @@ private:
     }
 
     PathStack.push_back(s.Name);
+    if (!s.File.empty())
+      FileStack.push_back(s.File);
     SuiteTimeouts.push_back(s.Timeout.count() > 0   ? s.Timeout
                             : SuiteTimeouts.empty() ? DefaultTimeout
                                                     : SuiteTimeouts.back());
@@ -4867,6 +5283,7 @@ private:
       CurrentTestPath = utils::joinTestPath(currentPath(), t.Name);
       CurrentStart = start;
       DeathCounter = 0;
+      SnapshotCounter = 0;
       if (Worker)
         std::cout << detail::childMarker("begin", CurrentTestPath)
                   << std::flush;
@@ -4954,6 +5371,8 @@ private:
     }
 
     PathStack.pop_back();
+    if (!s.File.empty())
+      FileStack.pop_back();
     SuiteTimeouts.pop_back();
 
     if (isReportable) {
@@ -5123,9 +5542,92 @@ private:
 
   /// --isolate: run one test in a child process and report its result as
   /// if it had run here.
+  SnapshotFileState &snapshotFile(const std::string &file) {
+    auto found = SnapshotFiles.find(file);
+    if (found == SnapshotFiles.end()) {
+      found = SnapshotFiles.emplace(file, SnapshotFileState()).first;
+      utils::readSnapshotFile(file, found->second.Entries, found->second.Error);
+    }
+    return found->second;
+  }
+
+  /// Record what a snapshot did (here, or in an --isolate / -j child).
+  void applySnapshot(const std::string &status, const std::string &file,
+                     const utils::SnapshotKey &key, const std::string &value) {
+    SnapshotFileState &state = snapshotFile(file);
+    state.Used.insert(key);
+    if (status == "written" || status == "updated") {
+      state.Entries[key] = value;
+      state.Dirty = true;
+    }
+    if (status == "passed")
+      ++SnapshotCounts.Passed;
+    else if (status == "failed")
+      ++SnapshotCounts.Failed;
+    else if (status == "written")
+      ++SnapshotCounts.Written;
+    else if (status == "updated")
+      ++SnapshotCounts.Updated;
+  }
+
+  void collectAllTests(const utils::Suite &s, const std::string &prefix) {
+    const std::string path = utils::joinTestPath(prefix, s.Name);
+    if (!s.File.empty())
+      TestFiles.insert(s.File);
+    for (const auto &t : s.Tests)
+      AllTestPaths.insert(utils::joinTestPath(path, t.Name));
+    for (const auto &c : s.Children)
+      collectAllTests(c, path);
+  }
+
+  /// At the end of a run: find the obsolete snapshots (of a test that no
+  /// longer exists, or that passed without using them), remove them with
+  /// -u, write the files that changed, and tell the reporters.
+  void finishSnapshots() {
+    if (IsolatedChild || DeathChild > 0)
+      return;
+    for (const auto &source : TestFiles)
+      snapshotFile(
+          utils::snapshotPathFor(source, SnapshotDirectory).generic_string());
+    const std::set<std::string> failed(FailedPaths.begin(), FailedPaths.end());
+    for (auto &[file, state] : SnapshotFiles) {
+      if (!state.Error.empty())
+        continue;
+      for (auto it = state.Entries.begin(); it != state.Entries.end();) {
+        const utils::SnapshotKey &key = it->first;
+        const bool passed =
+            RanPaths.count(key.first) > 0 && failed.count(key.first) == 0;
+        if (state.Used.count(key) == 0 &&
+            (AllTestPaths.count(key.first) == 0 || passed)) {
+          if (UpdateSnapshots) {
+            it = state.Entries.erase(it);
+            state.Dirty = true;
+            ++SnapshotCounts.Removed;
+            continue;
+          }
+          ++SnapshotCounts.Obsolete;
+          SnapshotCounts.ObsoleteNames.push_back(file + ": " + key.first +
+                                                 " (" + key.second + ")");
+        }
+        ++it;
+      }
+      std::string error;
+      if (state.Dirty && !utils::writeSnapshotFile(file, state.Entries, error))
+        std::cerr << "cest: warning: " << error << "\n";
+    }
+    for (const auto &r : Reporters)
+      r->onSnapshots(SnapshotCounts);
+  }
+
   /// The arguments of an --isolate child or a -j worker.
   std::vector<std::string> childArguments() const {
     std::vector<std::string> args{"--no-random", "--no-cache"};
+    if (UpdateSnapshots)
+      args.push_back("--update-snapshots");
+    if (SnapshotCi)
+      args.push_back("--ci");
+    if (!SnapshotDirectory.empty())
+      args.push_back("--snapshot-dir=" + SnapshotDirectory);
     if (DefaultTimeout.count() > 0)
       args.push_back("--timeout=" + std::to_string(DefaultTimeout.count()));
     return args;
@@ -5175,6 +5677,21 @@ private:
       for (const auto &r : Reporters)
         r->onHookError(s, hook, message);
       ++HookErrorCount;
+    }
+
+    for (const auto &line : report.Snapshots) {
+      std::vector<std::string> fields;
+      std::size_t at = 0;
+      for (int i = 0; i < 4; ++i) {
+        const std::size_t end = line.find('\x1f', at);
+        if (end == std::string::npos)
+          break;
+        fields.push_back(line.substr(at, end - at));
+        at = end + 1;
+      }
+      if (fields.size() == 4)
+        applySnapshot(fields[0], fields[1], {fields[2], fields[3]},
+                      line.substr(at));
     }
 
     const std::string output = detail::childOutputSuffix(report.Output);
@@ -5778,6 +6295,12 @@ public:
 } // namespace methods
 
 namespace detail {
+
+inline std::optional<std::string> matchSnapshot(const std::string &value,
+                                                const std::string &name,
+                                                const SourceLocation &where) {
+  return Runner::instance().matchSnapshot(value, name, where);
+}
 
 inline std::string describeDeath(const DeathResult &result) {
   std::string out;

@@ -92,9 +92,16 @@ This is the base of 1.7, 1.9 and 2.5.
 
 > **Done** (#63). `toAbort()`, `toExit(code)` and `toExitWithOutput(code, text)` on `expect(Void(...))`, with `.Not()`. The callable runs in a child process: `fork()` on POSIX, and on Windows the test binary again, running that test up to that expectation. The failure message says how the callable ended and what it printed. See the README section "Death tests".
 
-### 2.6 🔴 Snapshot testing
+### 2.6 ✅ Snapshot testing
 
-`expect(value).toMatchSnapshot()` writes the printed value to `__snapshots__/<file>.snap` on the first run and compares against it afterwards, with the diffs of 6.1. `--update-snapshots` / `-u` rewrites them, obsolete snapshots are reported, and the `Snapshots:` summary line (always `0 total` today) becomes real. Builds on 2.3. Tracked in #70.
+> **Done** (#70).
+> - `expect(value).toMatchSnapshot()` and `toMatchSnapshot("name")` store the value's text in `__snapshots__/<file>.snap` (or `--snapshot-dir`), keyed by test path and number or name.
+> - The first run writes the snapshot; later runs compare against it and show both texts.
+> - `-u` rewrites mismatches and removes obsolete snapshots, and `--ci` fails on a missing snapshot.
+> - The `Snapshots:` line counts written, passed, failed, updated, obsolete and removed snapshots.
+> - `-j` and `--isolate` children report their snapshots to the parent.
+>
+> See the README section "Snapshot testing".
 
 ---
 

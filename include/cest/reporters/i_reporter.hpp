@@ -1,6 +1,7 @@
 #ifndef CEST_REPORTERS_I_REPORTER_HPP
 #define CEST_REPORTERS_I_REPORTER_HPP
 
+#include "cest/utils/snapshot.hpp"
 #include "cest/utils/suite.hpp"
 
 #include "cest/utils/test_case.hpp"
@@ -92,6 +93,14 @@ public:
    * @param excluded Number of tests removed by the filter.
    */
   virtual void onFiltered(int excluded) { (void)excluded; }
+
+  /**
+   * @brief Called once, just before onRunEnd: what the snapshots of the
+   *        run did (toMatchSnapshot).
+   */
+  virtual void onSnapshots(const utils::SnapshotSummary &summary) {
+    (void)summary;
+  }
 
   virtual void onRunEnd(int passed, int failed, int skipped) = 0;
 };

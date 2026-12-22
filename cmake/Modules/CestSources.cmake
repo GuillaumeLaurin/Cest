@@ -15,6 +15,7 @@ function(cest_sources out_headers)
     cest/utils/ordering.hpp
     cest/utils/failure_cache.hpp
     cest/utils/process.hpp
+    cest/utils/snapshot.hpp
     cest/utils/crash_handler.hpp
     cest/utils/math.hpp
     cest/utils/suite.hpp

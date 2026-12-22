@@ -73,6 +73,7 @@ public:
     FilesPassed = FilesFailed = 0;
     FilterActive = false;
     Excluded = 0;
+    Snapshots = utils::SnapshotSummary();
     Files.clear();
     Failures.clear();
     HookErrors.clear();
@@ -182,6 +183,10 @@ public:
     Excluded = excluded;
   }
 
+  void onSnapshots(const utils::SnapshotSummary &summary) override {
+    Snapshots = summary;
+  }
+
   void onRunEnd(int passed, int failed, int skipped) override {
     auto end = std::chrono::steady_clock::now();
     auto elapsed =
@@ -220,6 +225,18 @@ public:
                   << utils::reset() << "\n";
         printMessage(std::cout, h.Message, 2);
       }
+    }
+
+    if (!Snapshots.ObsoleteNames.empty()) {
+      std::cout << "\n"
+                << utils::yellow() << utils::bold()
+                << Snapshots.ObsoleteNames.size()
+                << " obsolete snapshot(s), not used by any test; "
+                   "--update-snapshots (-u) removes them:"
+                << utils::reset() << "\n";
+      for (const auto &name : Snapshots.ObsoleteNames)
+        std::cout << "  " << utils::yellow() << "\xE2\x80\xA2 " << name
+                  << utils::reset() << "\n";
     }
 
     std::cout << "\n";
@@ -280,6 +297,7 @@ private:
   int FilesFailed = 0;
   bool FilterActive = false;
   int Excluded = 0;
+  utils::SnapshotSummary Snapshots;
   std::chrono::steady_clock::time_point StartTime;
 
   std::vector<FailureRecord> Failures;
@@ -438,7 +456,7 @@ private:
     }
 
     std::cout << utils::bold() << "Snapshots:   " << utils::reset()
-              << "0 total\n";
+              << utils::formatSnapshotSummary(Snapshots) << "\n";
 
     double seconds = static_cast<double>(elapsedMs) / 1000.0;
     long long estimated = static_cast<long long>(seconds + 0.999);
@@ -477,7 +495,7 @@ private:
     }
     if (FilterActive)
       t.add_row({"Filtered", std::to_string(Excluded) + " tests excluded"});
-    t.add_row({"Snapshots", "0 total"});
+    t.add_row({"Snapshots", utils::formatSnapshotSummary(Snapshots)});
     {
       std::ostringstream os;
       os << std::fixed << std::setprecision(3)
