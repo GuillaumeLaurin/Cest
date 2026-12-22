@@ -28,9 +28,11 @@ namespace reporters {
  * @brief Writes the run as a JUnit XML report.
  *
  * One <testsuite> is emitted per TEST_SUITE file. Nested describe blocks are
- * flattened into dotted names ("outer.inner.test name"), the file path is
- * used as the testcase classname. Failing tests become <failure>, hook
- * errors become <error>, skipped tests become <skipped/>.
+ * flattened into dotted names ("outer.inner.test name"). The file path is the
+ * testsuite name and the testcase `file` attribute; the file name without
+ * its extension ("test_core") is the testcase classname. Failing tests
+ * become <failure>, hook errors become <error>, skipped tests become
+ * <skipped/>.
  *
  * The report is written once, in onRunEnd.
  */
@@ -98,6 +100,7 @@ public:
     if (suite.IsTestSuiteRoot) {
       Files.emplace_back();
       Files.back().Name = suite.File;
+      Files.back().ClassName = classNameOf(suite.File);
       Current = &Files.back();
       Names.clear();
       return;
@@ -176,7 +179,8 @@ private:
   };
 
   struct FileRecord {
-    std::string Name;
+    std::string Name;      ///< File path; empty for tests outside a TEST_SUITE.
+    std::string ClassName; ///< File name without its extension.
     std::vector<Case> Cases;
   };
 
@@ -201,7 +205,6 @@ private:
   Case &addCase(std::string name, std::chrono::nanoseconds duration) {
     if (Current == nullptr) {
       Files.emplace_back();
-      Files.back().Name = "cest";
       Current = &Files.back();
     }
     Current->Cases.emplace_back();
@@ -209,6 +212,20 @@ private:
     c.Name = std::move(name);
     c.Duration = duration;
     return c;
+  }
+
+  /// "tests/test_core.cpp" -> "test_core". Falls back to the whole string
+  /// when it has no stem, and to "cest" when it is empty.
+  static std::string classNameOf(const std::string &file) {
+    if (file.empty())
+      return "cest";
+    const auto slash = file.find_last_of("/\\");
+    std::string base =
+        slash == std::string::npos ? file : file.substr(slash + 1);
+    const auto dot = base.find_last_of('.');
+    if (dot != std::string::npos && dot != 0)
+      base.erase(dot);
+    return base.empty() ? file : base;
   }
 
   static std::string seconds(std::chrono::nanoseconds d) {
@@ -280,14 +297,20 @@ private:
 
     for (const auto &f : Files) {
       const Counts c = count(f.Cases);
-      os << "  <testsuite name=\"" << escape(f.Name) << "\" tests=\"" << c.Tests
-         << "\" failures=\"" << c.Failures << "\" errors=\"" << c.Errors
-         << "\" skipped=\"" << c.Skipped << "\" time=\"" << seconds(c.Time)
-         << "\" timestamp=\"" << timestamp(StartTime) << "\">\n";
+      const std::string suiteName = f.Name.empty() ? "cest" : f.Name;
+      const std::string className = f.ClassName.empty() ? "cest" : f.ClassName;
+      os << "  <testsuite name=\"" << escape(suiteName) << "\" tests=\""
+         << c.Tests << "\" failures=\"" << c.Failures << "\" errors=\""
+         << c.Errors << "\" skipped=\"" << c.Skipped << "\" time=\""
+         << seconds(c.Time) << "\" timestamp=\"" << timestamp(StartTime)
+         << "\">\n";
 
       for (const auto &k : f.Cases) {
-        os << "    <testcase classname=\"" << escape(f.Name) << "\" name=\""
-           << escape(k.Name) << "\" time=\"" << seconds(k.Duration) << "\"";
+        os << "    <testcase classname=\"" << escape(className) << "\" name=\""
+           << escape(k.Name) << "\"";
+        if (!f.Name.empty())
+          os << " file=\"" << escape(f.Name) << "\"";
+        os << " time=\"" << seconds(k.Duration) << "\"";
 
         switch (k.Kind) {
         case CaseKind::Pass:
