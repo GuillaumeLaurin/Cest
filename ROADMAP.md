@@ -82,9 +82,9 @@ This is the base of 1.7, 1.9 and 2.5. Tracked in #61.
 
 > **Done** (#68). Values are printed by a `cest::Printer<T>` specialisation, then a `std::formatter<T>` (for classes and enums, when `<format>` is available), then `operator<<`. The printer is used for messages, diffs, container elements, mock call lists (which now list the recorded arguments, `[2 call(s): (1, "a"), (2, "b")]`) and `it.each` names. Strings are quoted and escaped in messages, chars are in single quotes, and `bool` prints `true` / `false` instead of `1` / `0`. See the README section "Printing values".
 
-### 2.4 🟡 Custom matchers with arguments
+### 2.4 ✅ Custom matchers with arguments
 
-`CEST_MATCHER_ARGS(toBeWithin, int, (int low, int high), predicate, description)` gives `expect(5).toBeWithin(1, 10)`, stacking with the other matchers of the type and printing its arguments on failure. Tracked in #69.
+> **Done** (#69). `CEST_MATCHER_ARGS(toBeWithin, int, (int low, int high), predicate, description)` gives `expect(5).toBeWithin(1, 10)`. The arguments are converted to the parameter types, stored, and passed to the predicate after the value. Matchers with and without arguments stack on the same type. A failure prints the arguments like values, followed by the description: `expect(42).toBeWithin(1, 10)` then `value within range`. See the README section "Matchers with arguments".
 
 ### 2.5 🟡 Death tests
 

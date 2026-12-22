@@ -149,6 +149,34 @@ Each `CEST_MATCHER` builds on the matchers defined before it for that type.
 Define them all before the first `expect()` on that type in a translation
 unit, which is what a shared header (below) or the top of the file gives you.
  
+### Matchers with arguments
+
+`CEST_MATCHER_ARGS` defines a matcher that takes arguments. It has one more parameter than `CEST_MATCHER`: the matcher's parameter list, in parentheses. The predicate receives the value, then the arguments.
+
+```cpp
+CEST_MATCHER_ARGS(toBeWithin, int, (int low, int high),
+                  [](int v, int low, int high) { return low <= v && v <= high; },
+                  "value within range");
+
+CEST_MATCHER_ARGS(toHaveStatus, Response, (int status),
+                  [](const Response &r, int status) { return r.Status == status; },
+                  "HTTP status");
+
+cest::expect(5).toBeWithin(1, 10);
+cest::expect(42).Not().toBeWithin(1, 10);
+cest::expect(response).toHaveStatus(404);
+```
+
+- The arguments are converted to the parameter types and stored, so `toHaveStatus(200, "ok")` works with a `(int status, std::string body)` list.
+- A failure prints them like values, followed by the description:
+
+  ```
+  expect(42).toBeWithin(1, 10)
+    value within range
+  ```
+
+- Matchers with and without arguments stack on the same type, in any order, like several `CEST_MATCHER`s do (see above).
+
 ### Sharing matchers across files
  
 Because `CEST_MATCHER` defines its expectation class at namespace scope,

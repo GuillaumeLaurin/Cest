@@ -3872,10 +3872,10 @@ struct IsTupleRow<std::tuple<Ts...>> : std::true_type {};
 template <typename A, typename B>
 struct IsTupleRow<std::pair<A, B>> : std::true_type {};
 
-/// The arguments of one call, `(1, "a")`, printed with toStringSafe.
+/// `1, "a"`: values printed with toStringSafe, separated by commas.
 template <typename... Ts>
-std::string printArguments(const std::tuple<Ts...> &arguments) {
-  std::string out = "(";
+std::string joinArguments(const std::tuple<Ts...> &arguments) {
+  std::string out;
   std::apply(
       [&out](const auto &...items) {
         [[maybe_unused]] bool first = true;
@@ -3883,8 +3883,22 @@ std::string printArguments(const std::tuple<Ts...> &arguments) {
          ...);
       },
       arguments);
-  return out + ")";
+  return out;
 }
+
+/// The arguments of one call, `(1, "a")`, printed with toStringSafe.
+template <typename... Ts>
+std::string printArguments(const std::tuple<Ts...> &arguments) {
+  return "(" + joinArguments(arguments) + ")";
+}
+
+/// The parameters of a function type, decayed, as a tuple:
+/// `void(int low, int high)` gives `std::tuple<int, int>`. Used by
+/// CEST_MATCHER_ARGS to store a matcher's arguments.
+template <typename Signature> struct ParameterTuple;
+template <typename... Ps> struct ParameterTuple<void(Ps...)> {
+  using type = std::tuple<std::decay_t<Ps>...>;
+};
 
 /// `[2 call(s): (1, "a"), (2, "b")]`: the calls a mock recorded, the first
 /// 10 of them in full.
@@ -4164,6 +4178,79 @@ inline void afterEach(Void function) {
       bool r = pred(this->Value);                                              \
       if (r == this->Negated)                                                  \
         this->fail(#Name, Description);                                        \
+    }                                                                          \
+  };                                                                           \
+  namespace detail {                                                           \
+  template <typename T>                                                        \
+    requires HasMatcher<std::decay_t<T>, CEST_CAT(Tag_, Name)>                 \
+  CEST_CAT(Expectation, Name)                                                  \
+  expectImpl(T &&value, Rank<CEST_CAT(Expectation, Name)::CestMatcherLevel>) { \
+    if constexpr (std::is_lvalue_reference_v<T> &&                             \
+                  std::is_same_v<std::remove_cvref_t<T>, Type>) {              \
+      return CEST_CAT(Expectation, Name)(static_cast<const Type &>(value));    \
+    } else {                                                                   \
+      return CEST_CAT(Expectation, Name)(Type(std::forward<T>(value)));        \
+    }                                                                          \
+  }                                                                            \
+  }                                                                            \
+  }
+
+/// A CEST_MATCHER that takes arguments:
+///
+///   CEST_MATCHER_ARGS(toBeWithin, int, (int low, int high),
+///                     [](int v, int low, int high) {
+///                       return low <= v && v <= high;
+///                     },
+///                     "value within range");
+///   expect(5).toBeWithin(1, 10);
+///
+/// `Parameters` is the parenthesised parameter list of the matcher. The
+/// arguments are converted to those types, stored, and passed to `Predicate`
+/// after the value. A failure prints them: `expect(42).toBeWithin(1, 10)`,
+/// with `Description` on the next line. Matchers with and without
+/// arguments stack on the same type, in any order.
+#define CEST_MATCHER_ARGS(Name, Type, Parameters, Predicate, Description)      \
+  struct CEST_CAT(Tag_, Name) {};                                              \
+  namespace cest {                                                             \
+  template <>                                                                  \
+  struct has_matcher<Type, CEST_CAT(Tag_, Name)> : std::true_type {};          \
+  namespace detail {                                                           \
+  using CEST_CAT(CestMatcherBase_, Name) =                                     \
+      decltype(::cest::detail::expectImpl(                                     \
+          std::declval<Type>(),                                                \
+          ::cest::detail::Rank<::cest::detail::MaxMatcherRank>{}));            \
+  }                                                                            \
+  class CEST_CAT(Expectation, Name)                                            \
+      : public ::cest::detail::CEST_CAT(CestMatcherBase_, Name) {              \
+    using Base = ::cest::detail::CEST_CAT(CestMatcherBase_, Name);             \
+    using CestParameters =                                                     \
+        typename ::cest::detail::ParameterTuple<void Parameters>::type;        \
+                                                                               \
+  public:                                                                      \
+    using Base::Base;                                                          \
+                                                                               \
+    static constexpr int CestMatcherLevel = Base::CestMatcherLevel + 1;        \
+    static_assert(CestMatcherLevel <= ::cest::detail::MaxMatcherRank,          \
+                  "too many CEST_MATCHERs for one type");                      \
+                                                                               \
+    CEST_CAT(Expectation, Name) Not() const {                                  \
+      CEST_CAT(Expectation, Name) negated(*this);                              \
+      negated.Negated = !this->Negated;                                        \
+      return negated;                                                          \
+    }                                                                          \
+                                                                               \
+    template <typename... CestArgs>                                            \
+      requires std::is_constructible_v<CestParameters, CestArgs &&...>         \
+    void Name(CestArgs &&...arguments) const {                                 \
+      const CestParameters stored(std::forward<CestArgs>(arguments)...);       \
+      auto pred = Predicate;                                                   \
+      const bool r = std::apply(                                               \
+          [&](const auto &...items) -> bool {                                  \
+            return pred(this->Value, items...);                                \
+          },                                                                   \
+          stored);                                                             \
+      if (r == this->Negated)                                                  \
+        this->fail(#Name, ::cest::detail::joinArguments(stored), Description); \
     }                                                                          \
   };                                                                           \
   namespace detail {                                                           \
