@@ -1,5 +1,8 @@
 # tests/CMakeLists.txt
 
+# Build the self-tests with the project's strict settings (see STRICT_MODE).
+link_libraries(${Cest_ns}::${CommonConfig_target})
+
 add_executable(cest_tests
     main.cpp
     test_core.cpp
@@ -49,7 +52,7 @@ add_test(NAME cest_mock_tests   COMMAND cest_mock_tests --no-cache)
 
 add_executable(cest_spy_tests test_spy.cpp)
 target_link_libraries(cest_spy_tests PRIVATE Cest::Cest)
-add_test(NAME cest_spy_tests COMMAND cest_spy_tests)
+add_test(NAME cest_spy_tests COMMAND cest_spy_tests --no-cache)
 
 # Reusing a TEST_SUITE name in one file is reported on stderr.
 add_executable(cest_duplicate_suite_tests test_duplicate_suite.cpp)
@@ -62,14 +65,19 @@ set_tests_properties(cest_duplicate_suite_warning PROPERTIES
 # Command-line behaviour and exit codes (see README, "Exit codes").
 # cest_runner_cli_fixture is not a test itself: CheckExitCode.cmake runs it
 # with different arguments and checks the exit code and the output.
-function(cest_add_cli_test name expected regex)
-  add_test(NAME cli_${name}
+function(cest_add_exit_code_test name fixture expected regex)
+  add_test(NAME ${name}
            COMMAND ${CMAKE_COMMAND}
-                   -DEXE=$<TARGET_FILE:cest_runner_cli_fixture>
+                   -DEXE=$<TARGET_FILE:${fixture}>
                    -DEXPECTED=${expected}
                    "-DOUTPUT_REGEX=${regex}"
                    "-DARGS=--no-cache;${ARGN}"
                    -P ${CMAKE_CURRENT_SOURCE_DIR}/CheckExitCode.cmake)
+endfunction()
+
+function(cest_add_cli_test name expected regex)
+  cest_add_exit_code_test(cli_${name} cest_runner_cli_fixture
+                          ${expected} "${regex}" ${ARGN})
 endfunction()
 
 cest_add_cli_test(filter_substring    0 "Filtered: +[0-9]+ tests excluded" --filter=pass)
@@ -85,6 +93,27 @@ cest_add_cli_test(filter_before_focus 0 "2 passed"                         --fil
 cest_add_cli_test(focus_without_filter 0 "Focus mode activated"            "")
 cest_add_cli_test(summary_only        0 "PASS 2 FAIL 0 SKIP 1 DURATION [0-9.]+s" "--summary-only;--filter=pass")
 cest_add_cli_test(summary_only_fail   1 "PASS 0 FAIL 1 SKIP 0 DURATION"    "--summary-only;--filter=fail")
+
+# `it` and hooks written directly in a TEST_SUITE, outside any `describe`:
+# the failing test is listed under its file, which is marked FAIL, and the
+# root hooks do not leak into the other file.
+add_executable(cest_root_level_fixture
+    test_root_level.cpp
+    test_root_level_other.cpp
+)
+target_link_libraries(cest_root_level_fixture PRIVATE Cest::Cest)
+cest_add_exit_code_test(root_level_tests_reported cest_root_level_fixture 1
+  "FAIL +[^ ]*test_root_level[.]cpp.*root fails [(].*Tests: +1 failed, 3 passed, 4 total")
+
+# Including Cest leaks no <windows.h> macro (min / max, NOMINMAX, ...), and
+# Cest still compiles after a <windows.h> included without NOMINMAX.
+add_executable(cest_windows_header_tests
+    test_windows_header.cpp
+    test_windows_header_first.cpp
+)
+target_link_libraries(cest_windows_header_tests PRIVATE Cest::Cest)
+add_test(NAME cest_windows_header_tests
+         COMMAND cest_windows_header_tests --no-cache)
 
 # Ordering: --seed / --no-random and the failure cache. The scenarios live in
 # CheckOrdering.cmake; each one runs in its own scratch directory.

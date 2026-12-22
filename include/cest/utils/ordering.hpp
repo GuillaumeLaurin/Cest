@@ -1,5 +1,5 @@
-#ifndef ORDERING_HPP
-#define ORDERING_HPP
+#ifndef CEST_UTILS_ORDERING_HPP
+#define CEST_UTILS_ORDERING_HPP
 
 #include <algorithm>
 #include <cstddef>
@@ -74,4 +74,4 @@ void orderItems(std::vector<T> &items, Predicate isPriority,
 
 } // namespace cest
 
-#endif // ORDERING_HPP
+#endif // CEST_UTILS_ORDERING_HPP

@@ -1,11 +1,7 @@
-#ifndef COLORS_HPP
-#define COLORS_HPP
+#ifndef CEST_UTILS_COLORS_HPP
+#define CEST_UTILS_COLORS_HPP
 
 #include <cstdlib>
-
-#if defined(_WIN32) || defined(_WIN64)
-#include <windows.h>
-#endif // defined(_WIN32) || defined(_WIN64)
 
 namespace cest {
 
@@ -49,4 +45,4 @@ inline const char *reset() { return colorEnabled() ? "\033[0m" : ""; }
 
 } // namespace cest
 
-#endif // COLORS_HPP
+#endif // CEST_UTILS_COLORS_HPP

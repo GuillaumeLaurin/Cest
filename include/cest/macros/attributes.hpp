@@ -1,5 +1,5 @@
-#ifndef ATTRIBUTES_HPP
-#define ATTRIBUTES_HPP
+#ifndef CEST_MACROS_ATTRIBUTES_HPP
+#define CEST_MACROS_ATTRIBUTES_HPP
 
 #if defined(_MSC_VER) && !defined(__clang__)
 #define CEST_NOINLINE_ATTR __declspec(noinline)
@@ -24,4 +24,4 @@
 // annotation is REQUIRED on any function you intend to hotpatch.
 #define CEST_MOCKABLE CEST_NOINLINE
 
-#endif // ATTRIBUTES_HPP
+#endif // CEST_MACROS_ATTRIBUTES_HPP

@@ -1,5 +1,5 @@
-#ifndef TYPE_TRAITS_HPP
-#define TYPE_TRAITS_HPP
+#ifndef CEST_TYPE_TRAITS_HPP
+#define CEST_TYPE_TRAITS_HPP
 
 #include <concepts>
 #include <ostream>
@@ -35,4 +35,4 @@ concept HasMatcher = has_matcher<T, MatcherTag>::value;
 
 } // namespace cest
 
-#endif // TYPE_TRAITS_HPP
+#endif // CEST_TYPE_TRAITS_HPP

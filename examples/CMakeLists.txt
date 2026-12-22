@@ -1,3 +1,5 @@
+link_libraries(${Cest_ns}::${CommonConfig_target})
+
 add_executable(cest_examples
     main.cpp
     01_basic_matcher.cpp

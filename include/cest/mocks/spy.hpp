@@ -1,5 +1,5 @@
-#ifndef CEST_SPY_HPP
-#define CEST_SPY_HPP
+#ifndef CEST_MOCKS_SPY_HPP
+#define CEST_MOCKS_SPY_HPP
 
 #include "cest/mocks/mock.hpp"
 
@@ -91,4 +91,4 @@ template <typename F> auto spy(CallOrder &order, F &&callable) {
 
 } // namespace cest
 
-#endif // CEST_SPY_HPP
+#endif // CEST_MOCKS_SPY_HPP

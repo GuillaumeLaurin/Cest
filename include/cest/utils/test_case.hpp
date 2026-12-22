@@ -1,5 +1,5 @@
-#ifndef TEST_CASE_HPP
-#define TEST_CASE_HPP
+#ifndef CEST_UTILS_TEST_CASE_HPP
+#define CEST_UTILS_TEST_CASE_HPP
 
 #include "cest/types.hpp"
 
@@ -20,4 +20,4 @@ struct TestCase {
 
 } // namespace cest
 
-#endif // TEST_CASE_HPP
+#endif // CEST_UTILS_TEST_CASE_HPP

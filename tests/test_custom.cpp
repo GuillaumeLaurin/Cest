@@ -3,9 +3,16 @@
 #include <string>
 #include <vector>
 
+#define EXPECT_THROWS(expr) cest::expect(cest::Void([&]() { expr; })).toThrow()
+
 // Same type
 
 CEST_MATCHER(isEven, int, [](int v) { return v % 2 == 0; }, "even number");
+
+// A second and a third matcher for int: every matcher defined for a type is
+// available on expect(value), whatever the number.
+CEST_MATCHER(isOdd, int, [](int v) { return v % 2 != 0; }, "odd number");
+CEST_MATCHER(isNegative, int, [](int v) { return v < 0; }, "negative number");
 
 CEST_MATCHER(
     isPositive, double, [](double v) { return v > 0.0; }, "positive number");
@@ -126,5 +133,31 @@ TEST_SUITE("CEST_MATCHER: expect() overload dispatch") {
              []() { cest::expect(1.5).toBe(1.5); });
     cest::it("generic toMatch still works for string",
              []() { cest::expect(std::string("racecar")).toMatch("race"); });
+  });
+}
+TEST_SUITE("CEST_MATCHER: several matchers for one type") {
+  cest::describe("int has isEven, isOdd and isNegative", []() {
+    cest::it("all three are available", []() {
+      cest::expect(4).isEven();
+      cest::expect(3).isOdd();
+      cest::expect(-1).isNegative();
+    });
+    cest::it("built-in matchers are still available",
+             []() { cest::expect(3).toBe(3); });
+    cest::it(".Not() keeps every matcher", []() {
+      cest::expect(3).Not().isEven();
+      cest::expect(4).Not().isOdd();
+      cest::expect(1).Not().isNegative();
+    });
+    cest::it("each matcher fails on its own", []() {
+      EXPECT_THROWS(cest::expect(3).isEven());
+      EXPECT_THROWS(cest::expect(4).isOdd());
+      EXPECT_THROWS(cest::expect(1).isNegative());
+    });
+    cest::it("works on an lvalue", []() {
+      const int seven = 7;
+      cest::expect(seven).isOdd();
+      cest::expect(seven).Not().isNegative();
+    });
   });
 }

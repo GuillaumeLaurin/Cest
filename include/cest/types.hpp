@@ -1,5 +1,5 @@
-#ifndef TYPES_HPP
-#define TYPES_HPP
+#ifndef CEST_TYPES_HPP
+#define CEST_TYPES_HPP
 
 #include <functional>
 #include <regex>
@@ -18,4 +18,4 @@ typedef struct Regex {
 
 } // namespace cest
 
-#endif // TYPES_HPP
+#endif // CEST_TYPES_HPP

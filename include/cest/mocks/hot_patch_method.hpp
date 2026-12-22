@@ -1,5 +1,5 @@
-#ifndef HOT_PATCH_METHOD
-#define HOT_PATCH_METHOD
+#ifndef CEST_MOCKS_HOT_PATCH_METHOD_HPP
+#define CEST_MOCKS_HOT_PATCH_METHOD_HPP
 
 #include "cest/mocks/hot_patch.hpp"
 
@@ -68,4 +68,4 @@ HotpatchGuard hotpatchMethod(Ret (Class::*target)(Args...) const,
 
 } // namespace cest
 
-#endif // HOT_PATCH_METHOD
+#endif // CEST_MOCKS_HOT_PATCH_METHOD_HPP

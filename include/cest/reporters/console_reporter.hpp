@@ -1,5 +1,5 @@
-#ifndef CONSOLE_REPORTER_HPP
-#define CONSOLE_REPORTER_HPP
+#ifndef CEST_REPORTERS_CONSOLE_REPORTER_HPP
+#define CEST_REPORTERS_CONSOLE_REPORTER_HPP
 
 #include "cest/reporters/i_reporter.hpp"
 
@@ -466,4 +466,4 @@ private:
 
 } // namespace cest
 
-#endif // CONSOLE_REPORTER_HPP
+#endif // CEST_REPORTERS_CONSOLE_REPORTER_HPP

@@ -1,5 +1,5 @@
-#ifndef COMPILER_DETECT_HPP
-#define COMPILER_DETECT_HPP
+#ifndef CEST_MACROS_COMPILER_DETECT_HPP
+#define CEST_MACROS_COMPILER_DETECT_HPP
 
 // Used compiler
 // Must be before GNU, because clang claims to be GNU too
@@ -46,4 +46,4 @@
 #define CEST_COMPILER_STRING "<unknown compiler>"
 #endif
 
-#endif // COMPILER_DETECT_HPP
+#endif // CEST_MACROS_COMPILER_DETECT_HPP

@@ -128,12 +128,27 @@ cest::expect(42).isEven();   // custom matcher
 cest::expect(42).toBe(42);   // built-in matcher — still works
 ```
  
-C++ overload resolution picks the most-constrained `expect()` overload, so
-there is no ambiguity.
+### Several matchers for one type
+
+Any number of custom matchers (up to 64) can be defined for the same type, and
+all of them are available on `expect(value)`, together with the built-ins:
+
+```cpp
+CEST_MATCHER(isEven, int, [](int n) { return n % 2 == 0; }, "even number");
+CEST_MATCHER(isOdd, int, [](int n) { return n % 2 != 0; }, "odd number");
+
+cest::expect(4).isEven();
+cest::expect(3).isOdd();
+cest::expect(3).Not().isEven();
+```
+
+Each `CEST_MATCHER` builds on the matchers defined before it for that type.
+Define them all before the first `expect()` on that type in a translation
+unit, which is what a shared header (below) or the top of the file gives you.
  
 ### Sharing matchers across files
  
-Because `CEST_MATCHER` defines a free `expect()` overload at namespace scope,
+Because `CEST_MATCHER` defines its expectation class at namespace scope,
 the cleanest way to share a matcher across multiple translation units is to put
 its definition in its own header and `#include` that header wherever needed:
  
@@ -150,7 +165,9 @@ the same translation unit.
 
 ### Equality
 
-`toBe(expected)` — passes if `value == expected` (using `operator==`).
+`toBe(expected)` — passes if `value == expected` (using `operator==`). Two C strings (`char *` / `const char *`, string literals included) are compared by content, not by address: `expect(s.c_str()).toBe("abc")` passes when `s` holds `"abc"`. A null pointer equals only another null pointer, and prints as `nullptr`. The same applies to `toEqual`, `toStrictEqual` (a string literal and a `const char *` count as the same type) and `toContain`.
+
+`expect(value)` does not copy an lvalue: it refers to it for the duration of the `expect(...).matcher(...)` expression, so move-only types (`std::unique_ptr`) and large containers can be checked directly. A temporary (`expect(f())`) is kept alive by the expectation. If you store the expectation (`auto e = expect(x);`), `x` must outlive it.
 
 `toEqual(expected)` — alias for `toBe`; use when the intent is deep-value equality rather than identity.
 
@@ -751,12 +768,11 @@ A const-qualified overload is provided for `const` methods. The replacement's fi
 - **Multiple/virtual inheritance under MSVC.** `hotpatchMethod` extracts the function address from a member pointer via `memcpy`. Under MSVC, this is reliable only for single-inheritance classes. Classes with multiple or virtual inheritance use a larger member-pointer representation.
 - **Not thread-safe during the patch itself.** Apply patches in single-threaded test setup, not concurrently.
 - **No "call original" from the replacement.** This is replace-and-restore, not a full detour trampoline.
-- **Build configuration:** when building Cest from source rather than via `find_package`, set `-DSTRICT_MODE=OFF` if you don't want the test binaries themselves to inherit `/guard:cf` from `CommonConfig`.
+- **Build configuration:** linking `Cest::Cest` only adds the C++20 requirement and the include path to your targets. Cest's own strict settings (`CommonConfig`: warnings as errors, `UNICODE`, `/guard:cf`, ...) reach your code only if you configure Cest with `-DSTRICT_MODE=ON`.
  
 ### Why three tiers?
  
 The original design goal was "cross-platform" + "mock everything (even non-virtual)" + "no inheritance". These three constraints cannot all be satisfied *cleanly* at the same time. Tier A (`Cest::Mock`) covers 95% of real unit-testing needs with zero compromise. Tier B (`Cest::Mock`) catches the remaining 5% with zero annotation cost in exchange for losing inlining. Tier C (`Cest::MockStrict`) gives you the same hot-patching power while keeping your test binary fully optimized, at the cost of one annotation per hot-patchable function.
-````
 
 ## Command line
 

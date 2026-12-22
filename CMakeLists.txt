@@ -227,11 +227,13 @@ cest_common(${CommonConfig_target}
 
 cest_mock_common(${Mock_target} ${MockStrict_target})
 
+# What user code needs to compile against the headers, nothing more.
+target_compile_features(${Cest_target} INTERFACE cxx_std_20)
+
+# CommonConfig holds this project's own build settings (warnings as errors,
+# UNICODE, NTDDI_VERSION, /guard:cf, ...). It reaches user code only when
+# STRICT_MODE is on; Cest's own tests and examples link it directly.
 if(STRICT_MODE)
-  target_link_libraries(${Cest_target}
-    PUBLIC ${Cest_ns}::${CommonConfig_target}
-  )
-else()
   target_link_libraries(${Cest_target}
     INTERFACE ${Cest_ns}::${CommonConfig_target}
   )

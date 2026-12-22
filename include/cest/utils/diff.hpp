@@ -68,7 +68,7 @@ inline std::size_t displayWidth(const std::string &text) {
 /// Index of the first byte at which the two strings differ (the length of the
 /// shorter one when one is a prefix of the other).
 inline std::size_t firstDifference(const std::string &a, const std::string &b) {
-  const std::size_t n = std::min(a.size(), b.size());
+  const std::size_t n = (std::min)(a.size(), b.size());
   std::size_t i = 0;
   while (i < n && a[i] == b[i])
     ++i;
@@ -138,13 +138,13 @@ inline std::string stringDiff(const std::string &actual,
   while (from > 0 && isUtf8Continuation(actual[from]))
     --from;
   const auto window = [&](const std::string &s) {
-    std::size_t to = std::min(s.size(), at + DiffContext);
+    std::size_t to = (std::min)(s.size(), at + DiffContext);
     while (to < s.size() && isUtf8Continuation(s[to]))
       ++to;
     std::string w;
     if (from > 0)
       w += Ellipsis;
-    w += escapeForDiff(s.substr(std::min(from, s.size()), to - from));
+    w += escapeForDiff(s.substr((std::min)(from, s.size()), to - from));
     if (to < s.size())
       w += Ellipsis;
     return w;
