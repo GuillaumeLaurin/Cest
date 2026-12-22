@@ -264,9 +264,9 @@ That's the whole user experience. If anything is more complicated than that, the
 
 ## 7. Distribution
 
-### 7.1 🟢 Optional tabulate dependency
+### 7.1 ✅ Optional tabulate dependency
 
-`tabulate` is required today, but only the optional bordered summary (`ConsoleReporter(true)`) uses it. Include it only when available, make it optional in CMake and a feature of the vcpkg port, so that header-only means no dependency. Tracked in #59.
+> **Done** (#59). `tabulate` only draws the bordered summary of `ConsoleReporter(true)`. It is now optional everywhere: the `CEST_WITH_TABULATE` CMake option is `ON` when tabulate is found, the vcpkg port has a `table` feature, and without CMake defining `CEST_WITH_TABULATE` turns it on. Without it, the table falls back to the Jest-style summary. A CI job builds and tests Cest with no tabulate installed. Before this change, the table code was behind a macro that nothing defined, so even with tabulate the table was never drawn.
 
 ### 7.2 🟡 Single header and FetchContent
 

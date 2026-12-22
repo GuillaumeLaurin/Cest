@@ -76,6 +76,40 @@ jobs:
           NO_COLOR: "1"
 
   # ---------------------------------------------------------------------------
+  # tabulate is optional: build and test without it (no default vcpkg
+  # feature, so it is not even installed).
+  # ---------------------------------------------------------------------------
+  without-tabulate:
+    name: Without tabulate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: >
+          cmake -B build
+          -DCMAKE_BUILD_TYPE=Debug
+          -DBUILD_TESTS=ON
+          -DVCPKG_MANIFEST_NO_DEFAULT_FEATURES=ON
+          -DCEST_WITH_TABULATE=OFF
+
+      - name: Check that tabulate is absent
+        run: |
+          grep -q '^CEST_WITH_TABULATE:BOOL=OFF$' build/CMakeCache.txt
+          if find build -path '*include/tabulate' | grep -q .; then
+            echo "tabulate was installed" >&2
+            exit 1
+          fi
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+        env:
+          NO_COLOR: "1"
+
+  # ---------------------------------------------------------------------------
   # JUnit report — run the self-test with --reporter=junit and upload the XML
   # so it can be downloaded from the run page (and fed to a report action).
   # ---------------------------------------------------------------------------

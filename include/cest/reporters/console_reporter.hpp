@@ -17,7 +17,19 @@
 #include <string>
 #include <vector>
 
-#ifdef CEST_USE_TABULATE
+// tabulate is optional: it only draws the bordered summary of
+// ConsoleReporter(true), and is used only when CEST_WITH_TABULATE is defined
+// (the CMake option of the same name defines it and links tabulate). It is
+// not picked up just because it is installed: it is a large header, and one
+// that does not build warning-free under strict flags unless it is a system
+// include. CEST_USE_TABULATE is an older spelling of CEST_WITH_TABULATE.
+#if defined(CEST_WITH_TABULATE) || defined(CEST_USE_TABULATE)
+#define CEST_HAS_TABULATE 1
+#else
+#define CEST_HAS_TABULATE 0
+#endif
+
+#if CEST_HAS_TABULATE
 #include <tabulate/table.hpp>
 #endif
 
@@ -29,8 +41,9 @@ class ConsoleReporter : public IReporter {
 public:
   /**
    * @param useTable    If true, the final summary block is rendered as a
-   *                    tabulate table with borders. Otherwise it uses Jest's
-   *                    plain column-aligned format.
+   *                    tabulate table with borders. Otherwise, or when Cest
+   *                    is built without tabulate (CEST_HAS_TABULATE is 0),
+   *                    it uses Jest's plain column-aligned format.
    * @param autoCompact If true (default), when more than one test file ran
    *                    we omit passing tests from the per-file detail. Set
    *                    to false to always show every test.
@@ -438,7 +451,7 @@ private:
 
   void printSummaryTable(int passed, int failed, int skipped,
                          long long elapsedMs) {
-#ifdef CEST_USE_TABULATE
+#if CEST_HAS_TABULATE
     tabulate::Table t;
     t.add_row({"Metric", "Value"});
 

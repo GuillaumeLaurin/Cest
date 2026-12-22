@@ -935,6 +935,12 @@ A reporter receives the events of a run (suites entered, tests passed, failed or
 
 The default. It prints a Jest-style tree, a summary of the failures and the totals. Every test shows its duration, measured around the test body **and** its `beforeEach` / `afterEach` hooks: `(12 ms)`, or `(<1 ms)` for anything faster. With `--slow-threshold=<ms>` the duration of slower tests is printed in yellow. Set `NO_COLOR=1` to disable colours.
 
+`ConsoleReporter(/*useTable=*/true)` prints the totals as a bordered table instead. Drawing it needs [tabulate](https://github.com/p-ranav/tabulate), the only optional dependency of Cest; without it, the table falls back to the default summary.
+
+- **CMake.** The `CEST_WITH_TABULATE` option is `ON` when `find_package(tabulate)` succeeds, and `Cest::Cest` then links tabulate. Pass `-DCEST_WITH_TABULATE=OFF` to build without it even if it is installed.
+- **vcpkg.** Install the `table` feature (`cest[table]`). In this repository's manifest it is a default feature. Configure with `-DVCPKG_MANIFEST_NO_DEFAULT_FEATURES=ON` to leave it out.
+- **Without CMake.** Define `CEST_WITH_TABULATE` and put tabulate on the include path. Cest never includes it otherwise, even when it is installed.
+
 ### JUnit XML reporter
 
 Every CI system understands JUnit XML. `--reporter=junit` writes one `<testsuite>` per `TEST_SUITE` file:
@@ -1081,11 +1087,11 @@ miss most branches.
 ## Install via vcpkg
 
 `cest` is packaged as a vcpkg port (Windows and Linux; the port declares no
-macOS support yet). It is header-only; the only dependency, `tabulate`, is
-pulled in automatically.
+macOS support yet). It is header-only and has no required dependency.
 
 ```bash
-vcpkg install cest
+vcpkg install cest           # no dependency
+vcpkg install cest[table]    # with tabulate, for the bordered summary (see "Console reporter")
 ```
 
 > **Status.** The port lives in this repository under
