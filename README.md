@@ -1335,6 +1335,17 @@ auto global = cest::VTableGuard::forClass(&service, &Service::fetch, &fakeFetch)
 // every Service now uses fakeFetch, until `global` is destroyed
 ```
 
+The replacement can also be given as a **template argument**. This form works on every platform, 32-bit Windows included, and for every method, those returning a class by value included, so prefer it:
+
+```cpp
+auto guard = cest::VTableGuard::forInstance<&fakeFetch>(&service, &Service::fetch);
+auto global = cest::VTableGuard::forClass<&fakeFetch>(&service, &Service::fetch);
+// with an explicit slot (see below): forInstanceSlot<&fakeFetch>(&service, slot),
+// forClassSlot<&fakeFetch>(&service, slot)
+```
+
+With it, `VTableGuard` puts in the table a member function that calls `fakeFetch`, so the call follows the member calling convention. Passed as an argument, `fakeFetch` itself goes in the table, which only matches that convention on the 64-bit ABIs (see the caveats).
+
 - **`forInstance`** copies the instance's table to the heap, replaces one slot in the copy, and points the instance's vptr at it. No code and no shared table changes.
 - **`forClass`** replaces the slot in the class's table itself, so every instance is affected. The table's page is made writable for that. On Linux and macOS it stays writable afterwards, because its previous protection cannot be read back portably. Use it sparingly.
 - **Other methods:**
@@ -1357,7 +1368,11 @@ Caveats:
   - with LTO or `-fwhole-program`.
 
   Code under test that takes a `Service &` from elsewhere is called through the table.
-- The replacement is a free function whose first parameter is the instance. That matches the member calling convention on the 64-bit ABIs Cest supports, except for a method that returns a class by value on MSVC (the hidden return pointer comes second for members). Keep such methods out of `VTableGuard`, or use a mock class instead.
+- The replacement is a free function whose first parameter is the instance. Passed as an argument (`forInstance(&s, &Service::fetch, &fakeFetch)`), it goes in the table as is, which matches the member calling convention on the 64-bit ABIs only:
+  - on MSVC, not for a method that returns a class by value (the hidden return pointer comes second for members);
+  - on 32-bit Windows (MSVC and MinGW), methods are called with `__thiscall`, which a free function cannot follow, so this form does not compile there.
+
+  Passed as a template argument (`forInstance<&fakeFetch>(&s, &Service::fetch)`), it works in both cases.
 - Not thread-safe while a guard is created or destroyed.
 
 ### Why three tiers?
@@ -2108,8 +2123,10 @@ TEST_SUITE(Math) {
 ```
 
 ```bash
-g++ -std=c++20 -I single_include my_tests.cpp -o my_tests && ./my_tests
+g++ -std=c++20 -pthread -I single_include my_tests.cpp -o my_tests && ./my_tests
 ```
+
+Cest uses threads (timeouts, asynchronous tests, `-j`): pass `-pthread` on Linux and FreeBSD. With CMake, `Cest::Cest` links `Threads::Threads` for you.
 
 To try Cest without installing anything, use [Compiler Explorer](https://godbolt.org). Choose a C++20 compiler, add `-std=c++20` to the compiler options, and include the single header by URL:
 

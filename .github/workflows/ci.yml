@@ -76,6 +76,84 @@ jobs:
           NO_COLOR: "1"
 
   # ---------------------------------------------------------------------------
+  # 32-bit targets: the vcpkg port supports them, so build and test there too.
+  # ---------------------------------------------------------------------------
+  windows-x86:
+    name: windows-latest / msvc x86 / Debug
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Configure
+        run: >
+          cmake -B build -A Win32
+          -DVCPKG_TARGET_TRIPLET=x86-windows
+          -DBUILD_TESTS=ON
+
+      - name: Build
+        run: cmake --build build --config Debug --parallel 4
+
+      - name: Test
+        run: ctest --test-dir build --build-config Debug --output-on-failure --timeout 300
+        env:
+          NO_COLOR: "1"
+
+  linux-x86:
+    name: ubuntu-latest / gcc -m32 / Debug
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install the 32-bit libraries
+        run: sudo apt-get update && sudo apt-get install -y g++-multilib
+
+      # No vcpkg dependency: tabulate is not built for x86-linux.
+      - name: Configure
+        run: >
+          cmake -B build
+          -DCMAKE_BUILD_TYPE=Debug
+          -DBUILD_TESTS=ON
+          -DVCPKG_MANIFEST_NO_DEFAULT_FEATURES=ON
+          -DCEST_WITH_TABULATE=OFF
+          -DCMAKE_CXX_FLAGS=-m32
+          -DCMAKE_EXE_LINKER_FLAGS=-m32
+
+      - name: Check that the build is 32-bit
+        run: grep -q 'CMAKE_CXX_SIZEOF_DATA_PTR "4"' build/CMakeFiles/*/CMakeCXXCompiler.cmake
+
+      - name: Build
+        run: cmake --build build --parallel 4
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure --timeout 300
+        env:
+          NO_COLOR: "1"
+
+  # ---------------------------------------------------------------------------
+  # FreeBSD, in a virtual machine: the vcpkg port supports it.
+  # ---------------------------------------------------------------------------
+  freebsd:
+    name: FreeBSD / clang / Debug
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build and test in FreeBSD
+        uses: vmactions/freebsd-vm@v1
+        with:
+          release: "14.3"
+          usesh: true
+          prepare: pkg install -y cmake ninja
+          run: |
+            set -e
+            cmake -B build -G Ninja \
+              -DCMAKE_BUILD_TYPE=Debug \
+              -DBUILD_TESTS=ON \
+              -DCEST_WITH_TABULATE=OFF
+            cmake --build build --parallel 4
+            NO_COLOR=1 ctest --test-dir build --output-on-failure --timeout 300
+
+  # ---------------------------------------------------------------------------
   # tabulate is optional: build and test without it (no default vcpkg
   # feature, so it is not even installed).
   # ---------------------------------------------------------------------------

@@ -279,6 +279,33 @@ private:
   }
 };
 
+namespace detail {
+/**
+ * @brief Overwrites the first bytes of `target` with a jump to
+ * `replacement`. hotpatch() and hotpatchMethod() both go through it.
+ * @param target The code to patch.
+ * @param replacement Where the jump goes.
+ * @return A guard that restores the original bytes when destroyed.
+ * @throws std::runtime_error When the code cannot be made writable.
+ */
+inline HotpatchGuard patchAt(void *target, void *replacement) {
+  if constexpr (kPatchSize == 0) {
+    // No jump encoding for this architecture: say so before touching any
+    // page protection, whose failure on an empty range would hide it.
+    writeJump(static_cast<uint8_t *>(target), replacement);
+  }
+  std::vector<uint8_t> saved(kPatchSize);
+
+  withRwx(target, kPatchSize, [&] {
+    std::memcpy(saved.data(), target, kPatchSize);
+    writeJump(static_cast<uint8_t *>(target), replacement);
+  });
+
+  flushICache(target, kPatchSize);
+  return HotpatchGuard(target, std::move(saved));
+}
+} // namespace detail
+
 /**
  * @brief Replaces a free function: every call to `target` runs
  * `replacement` until the guard is destroyed.
@@ -297,36 +324,46 @@ private:
  * @return A guard that restores `target` when destroyed.
  */
 template <typename Fn> HotpatchGuard hotpatch(Fn *target, Fn *replacement) {
-  void *t = reinterpret_cast<void *>(target);
-  void *r = reinterpret_cast<void *>(replacement);
-
-  std::vector<uint8_t> saved(detail::kPatchSize);
-
-  detail::withRwx(t, detail::kPatchSize, [&] {
-    std::memcpy(saved.data(), t, detail::kPatchSize);
-    detail::writeJump(static_cast<uint8_t *>(t), r);
-  });
-
-  detail::flushICache(t, detail::kPatchSize);
-  return HotpatchGuard(t, std::move(saved));
+  return detail::patchAt(reinterpret_cast<void *>(target),
+                         reinterpret_cast<void *>(replacement));
 }
 
 #else // !CEST_HOTPATCH_SUPPORTED
 
-/// @brief Hot-patching is not available on this platform.
+/// @brief Hot-patching is not available on this platform. Move-only, with
+/// a destructor, like the real guard: `auto guard = hotpatch(...)` is not an
+/// unused variable here either.
 class HotpatchGuard {
 public:
+  HotpatchGuard() = default;
+  HotpatchGuard(HotpatchGuard &&) noexcept = default;
+  HotpatchGuard &operator=(HotpatchGuard &&) noexcept = default;
+  HotpatchGuard(const HotpatchGuard &) = delete;
+  HotpatchGuard &operator=(const HotpatchGuard &) = delete;
+  /// @brief Does nothing.
+  ~HotpatchGuard() {}
+
   /// @brief Does nothing.
   void restore() {}
 };
 
+namespace detail {
 /// @brief Hot-patching is not available on this platform.
 /// @return Never returns.
 /// @throws std::runtime_error Always.
-template <typename Fn> HotpatchGuard hotpatch(Fn *, Fn *) {
+[[noreturn]] inline HotpatchGuard patchAt(void *, void *) {
   throw std::runtime_error(
       "cest::hotpatch: runtime patching not compiled in for this platform. "
       "Use MockFn<> via dependency injection instead.");
+}
+} // namespace detail
+
+/// @brief Hot-patching is not available on this platform.
+/// @return Never returns.
+/// @throws std::runtime_error Always.
+template <typename Fn> HotpatchGuard hotpatch(Fn *target, Fn *replacement) {
+  return detail::patchAt(reinterpret_cast<void *>(target),
+                         reinterpret_cast<void *>(replacement));
 }
 
 #endif // CEST_HOTPATCH_SUPPORTED

@@ -57,18 +57,21 @@ target_link_libraries(cest_vtable_guard_tests PRIVATE Cest::Mock)
 add_test(NAME cest_vtable_guard_tests
          COMMAND cest_vtable_guard_tests --no-cache)
 
-# Hot-patch tests are only built and run where hot-patching actually works.
+# Hot-patch tests are built everywhere, so that the hot-patching headers are
+# known to compile on every platform, but only run where hot-patching works:
+# Linux and Windows, on x86_64 and ARM64. Elsewhere hotpatch() throws:
 # - macOS: blocked by W^X enforcement on the __TEXT segment.
+# - other systems (FreeBSD, ...) and 32-bit targets: not implemented.
 # - Release builds: optimizer can bypass patches (constant propagation,
 #   IPA cloning) even with CEST_MOCKABLE on MSVC (no equivalent of GCC's
 #   noipa available).
-if(NOT APPLE)
-  add_executable(cest_hotpatch_tests test_hotpatch.cpp)
-  target_link_libraries(cest_hotpatch_tests PRIVATE Cest::Mock)
+add_executable(cest_hotpatch_tests test_hotpatch.cpp)
+target_link_libraries(cest_hotpatch_tests PRIVATE Cest::Mock)
 
-  add_executable(cest_strict_hotpatch_tests test_strict_hotpatch.cpp)
-  target_link_libraries(cest_strict_hotpatch_tests PRIVATE Cest::MockStrict)
+add_executable(cest_strict_hotpatch_tests test_strict_hotpatch.cpp)
+target_link_libraries(cest_strict_hotpatch_tests PRIVATE Cest::MockStrict)
 
+if((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR WIN32) AND CMAKE_SIZEOF_VOID_P EQUAL 8)
   add_test(NAME cest_hotpatch_tests
            COMMAND cest_hotpatch_tests --no-cache
            CONFIGURATIONS Debug)
@@ -198,6 +201,8 @@ function(cest_add_table_detection_test name expected)
   add_executable(${name} test_table_fixture.cpp)
   target_include_directories(${name} PRIVATE "${PROJECT_SOURCE_DIR}/include")
   target_compile_features(${name} PRIVATE cxx_std_20)
+  # What Cest::Cest would bring: the runner uses threads.
+  target_link_libraries(${name} PRIVATE Threads::Threads)
   if(MSVC)
     target_compile_options(${name} PRIVATE /utf-8 /Zc:__cplusplus)
   endif()
@@ -236,6 +241,7 @@ if(CEST_SINGLE_HEADER_TESTS)
   target_include_directories(cest_single_header_tests PRIVATE
     "${PROJECT_SOURCE_DIR}/single_include")
   target_compile_features(cest_single_header_tests PRIVATE cxx_std_20)
+  target_link_libraries(cest_single_header_tests PRIVATE Threads::Threads)
   target_compile_definitions(cest_single_header_tests PRIVATE
     CEST_TEST_PROJECT_VERSION="${PROJECT_VERSION}")
   if(CEST_WITH_TABULATE)

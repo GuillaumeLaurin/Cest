@@ -56,16 +56,8 @@ template <typename MemFn> inline void *memberFnAddress(MemFn mfn) {
 template <typename Class, typename Ret, typename... Args>
 HotpatchGuard hotpatchMethod(Ret (Class::*target)(Args...),
                              Ret (*replacement)(Class *, Args...)) {
-  void *t = detail::memberFnAddress(target);
-  void *r = reinterpret_cast<void *>(replacement);
-
-  std::vector<uint8_t> saved(detail::kPatchSize);
-  detail::withRwx(t, detail::kPatchSize, [&] {
-    std::memcpy(saved.data(), t, detail::kPatchSize);
-    detail::writeJump(static_cast<uint8_t *>(t), r);
-  });
-  detail::flushICache(t, detail::kPatchSize);
-  return HotpatchGuard(t, std::move(saved));
+  return detail::patchAt(detail::memberFnAddress(target),
+                         reinterpret_cast<void *>(replacement));
 }
 
 /**
@@ -77,16 +69,8 @@ HotpatchGuard hotpatchMethod(Ret (Class::*target)(Args...),
 template <typename Class, typename Ret, typename... Args>
 HotpatchGuard hotpatchMethod(Ret (Class::*target)(Args...) const,
                              Ret (*replacement)(const Class *, Args...)) {
-  void *t = detail::memberFnAddress(target);
-  void *r = reinterpret_cast<void *>(replacement);
-
-  std::vector<uint8_t> saved(detail::kPatchSize);
-  detail::withRwx(t, detail::kPatchSize, [&] {
-    std::memcpy(saved.data(), t, detail::kPatchSize);
-    detail::writeJump(static_cast<uint8_t *>(t), r);
-  });
-  detail::flushICache(t, detail::kPatchSize);
-  return HotpatchGuard(t, std::move(saved));
+  return detail::patchAt(detail::memberFnAddress(target),
+                         reinterpret_cast<void *>(replacement));
 }
 
 } // namespace cest

@@ -30,11 +30,23 @@ struct Clock {
   virtual int now() { return 0; }
 };
 
+// Returned by value through a hidden pointer, which the MSVC ABI passes after
+// `this` for a method and first for a free function.
+struct Big {
+  int A, B, C, D;
+};
+
+struct Factory {
+  virtual ~Factory() = default;
+  virtual Big make(int x) { return {x, x, x, x}; }
+};
+
 // Virtual table slots: the virtual destructor takes two slots on Itanium and
 // one with the MSVC ABI.
 constexpr std::size_t FetchSlot = CEST_VTABLE_MSVC_ABI ? 1 : 2;
 constexpr std::size_t VersionSlot = FetchSlot + 1;
 [[maybe_unused]] constexpr std::size_t NowSlot = FetchSlot;
+[[maybe_unused]] constexpr std::size_t MakeSlot = FetchSlot;
 
 } // namespace vtable_guard_test
 
@@ -47,10 +59,37 @@ using namespace vtable_guard_test;
 CEST_NOINLINE int callFetch(Service &s, int x) { return s.fetch(x); }
 CEST_NOINLINE int callVersion(const Service &s) { return s.version(); }
 CEST_NOINLINE int callNow(Clock &c) { return c.now(); }
+CEST_NOINLINE Big callMake(Factory &f, int x) { return f.make(x); }
 
 int fakeFetch(Service *self, int x) { return self->Base + x; }
 int fakeVersion(const Service *) { return 2; }
 int fakeNow(Clock *) { return 42; }
+Big fakeMake(Factory *, int x) { return {x + 1, x + 2, x + 3, x + 4}; }
+
+// The template forms, with the slot where the member pointer holds none.
+template <auto Fake, typename Class, typename Method>
+cest::VTableGuard patchInstanceWith(Class *instance, Method method,
+                                    std::size_t slot) {
+#if CEST_VTABLE_MSVC_ABI
+  (void)method;
+  return cest::VTableGuard::forInstanceSlot<Fake>(instance, slot);
+#else
+  (void)slot;
+  return cest::VTableGuard::forInstance<Fake>(instance, method);
+#endif
+}
+
+template <auto Fake, typename Class, typename Method>
+cest::VTableGuard patchClassWith(Class *instance, Method method,
+                                 std::size_t slot) {
+#if CEST_VTABLE_MSVC_ABI
+  (void)method;
+  return cest::VTableGuard::forClassSlot<Fake>(instance, slot);
+#else
+  (void)slot;
+  return cest::VTableGuard::forClass<Fake>(instance, method);
+#endif
+}
 
 template <typename Class, typename Method, typename Fn>
 cest::VTableGuard patchInstance(Class *instance, Method method,
@@ -67,6 +106,9 @@ cest::VTableGuard patchInstance(Class *instance, Method method,
 } // namespace
 
 TEST_SUITE("VTableGuard") {
+  // On 32-bit Windows the runtime forms do not compile: only the template
+  // forms below are tested there.
+#if !CEST_VTABLE_THISCALL
   cest::describe("forInstance", []() {
     cest::it("replaces the method of one instance only", []() {
       Service patched;
@@ -162,6 +204,71 @@ TEST_SUITE("VTableGuard") {
       }
       cest::expect(callNow(a)).toBe(0);
       cest::expect(callNow(b)).toBe(0);
+    });
+  });
+#endif
+
+  cest::describe("with the replacement as a template argument", []() {
+    cest::it("replaces the method of one instance only", []() {
+      Service patched;
+      Service sibling;
+      {
+        auto guard =
+            patchInstanceWith<&fakeFetch>(&patched, &Service::fetch, FetchSlot);
+        cest::expect(callFetch(patched, 5)).toBe(105);
+        cest::expect(callFetch(sibling, 5)).toBe(5);
+      }
+      cest::expect(callFetch(patched, 5)).toBe(5);
+    });
+
+    cest::it("passes the instance and the arguments", []() {
+      Service a;
+      a.Base = 7;
+      auto guard =
+          patchInstanceWith<&fakeFetch>(&a, &Service::fetch, FetchSlot);
+      cest::expect(callFetch(a, 1)).toBe(8);
+      cest::expect(callVersion(a)).toBe(1);
+    });
+
+    cest::it("replaces a const method", []() {
+      Service s;
+      auto guard =
+          patchInstanceWith<&fakeVersion>(&s, &Service::version, VersionSlot);
+      cest::expect(callVersion(s)).toBe(2);
+      cest::expect(callFetch(s, 3)).toBe(3);
+    });
+
+    cest::it("works on a derived instance", []() {
+      CachedService cached;
+      auto guard = patchInstanceWith<&fakeFetch>(
+          static_cast<Service *>(&cached), &Service::fetch, FetchSlot);
+      cest::expect(callFetch(cached, 1)).toBe(101);
+    });
+
+    cest::it("replaces a method that returns a class by value", []() {
+      Factory f;
+      auto guard = patchInstanceWith<&fakeMake>(&f, &Factory::make, MakeSlot);
+      const Big made = callMake(f, 10);
+      cest::expect(made.A).toBe(11);
+      cest::expect(made.D).toBe(14);
+    });
+
+    cest::it("accepts an explicit slot on every ABI", []() {
+      Service s;
+      auto guard =
+          cest::VTableGuard::forInstanceSlot<&fakeFetch>(&s, FetchSlot);
+      cest::expect(callFetch(s, 2)).toBe(102);
+    });
+
+    cest::it("replaces the method of every instance with forClass", []() {
+      Clock a;
+      Clock b;
+      {
+        auto guard = patchClassWith<&fakeNow>(&a, &Clock::now, NowSlot);
+        cest::expect(callNow(a)).toBe(42);
+        cest::expect(callNow(b)).toBe(42);
+      }
+      cest::expect(callNow(a)).toBe(0);
     });
   });
 
