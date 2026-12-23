@@ -2102,12 +2102,17 @@ public:
     return tests;
   }
 
-  /// Print listTests() as one path per line, or as JSON.
+  /// Print listTests() as one path per line (its tags after it, in
+  /// brackets), or as JSON.
   static void printTests(std::ostream &os, const std::vector<ListedTest> &tests,
                          cli::ListFormat format) {
     if (format != cli::ListFormat::Json) {
-      for (const auto &t : tests)
-        os << t.Path << '\n';
+      for (const auto &t : tests) {
+        os << t.Path;
+        for (std::size_t j = 0; j < t.Tags.size(); ++j)
+          os << (j == 0 ? "  [" : ", ") << t.Tags[j];
+        os << (t.Tags.empty() ? "\n" : "]\n");
+      }
       return;
     }
     os << "{\"tests\": [";

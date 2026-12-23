@@ -23,7 +23,7 @@ struct ReporterSpec {
 /// What `--list-tests` prints.
 enum class ListFormat {
   None, ///< Run the tests (no `--list-tests`).
-  Text, ///< `--list-tests`: one full test path per line.
+  Text, ///< `--list-tests`: one full test path (and its tags) per line.
   Json, ///< `--list-tests=json`: path, file, skipped and focused per test.
 };
 
@@ -113,7 +113,8 @@ inline const char *usage() {
          "  --exact=<path>              Run only the test whose full path is\n"
          "                              exactly <path> (no pattern, no regex)\n"
          "  --list-tests[=text|json]    Print the tests that would run, one\n"
-         "                              path per line (or JSON), and exit\n"
+         "                              path per line with its tags (or\n"
+         "                              JSON), and exit\n"
          "  --shard=<index>/<total>     Run only the tests of shard <index>\n"
          "                              (1-based) out of <total>. Same as\n"
          "                              CEST_SHARD_INDEX / CEST_TOTAL_SHARDS\n"
