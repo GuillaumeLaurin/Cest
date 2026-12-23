@@ -1,10 +1,12 @@
-name: Release assets
+name: Release
 
-# single_include/cest/cest.hpp is not committed: every published GitHub
-# release generates it, runs the single-header tests against it and attaches
-# it, so it can be downloaded without cloning the repository. Run the workflow
-# by hand (workflow_dispatch) to test the single header before tagging: it
-# then uploads nothing.
+# Runs on every published GitHub release:
+#  - single_include/cest/cest.hpp is generated, tested and attached to it;
+#  - the tests run on every platform and their results go to Codecov;
+#  - coverage is measured with GCC, Clang, Apple Clang and MSVC, and each
+#    report goes to Codecov under its own flag.
+# The coverage gates live in ci.yml and run on every PR. Run this workflow by
+# hand (workflow_dispatch) to try it before tagging: it then uploads nothing.
 on:
   release:
     types: [published]
@@ -54,3 +56,153 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
+
+  # ---------------------------------------------------------------------------
+  # Test results of every platform, for Codecov's Tests tab (one flag each).
+  # ---------------------------------------------------------------------------
+  tests:
+    name: Tests / ${{ matrix.os }} / ${{ matrix.compiler }} / ${{ matrix.build_type }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, compiler: gcc, cc: gcc, cxx: g++, build_type: Debug }
+          - { os: ubuntu-latest, compiler: gcc, cc: gcc, cxx: g++, build_type: Release }
+          - { os: ubuntu-latest, compiler: clang, cc: clang, cxx: clang++, build_type: Debug }
+          - { os: macos-latest, compiler: appleclang, cc: clang, cxx: clang++, build_type: Debug }
+          - { os: windows-latest, compiler: msvc, build_type: Debug }
+          - { os: windows-latest, compiler: msvc, build_type: Release }
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up compiler (POSIX)
+        if: runner.os != 'Windows'
+        run: |
+          echo "CC=${{ matrix.cc }}"   >> $GITHUB_ENV
+          echo "CXX=${{ matrix.cxx }}" >> $GITHUB_ENV
+
+      - name: Configure
+        run: >
+          cmake -B build
+          -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
+          -DBUILD_TESTS=ON
+
+      - name: Build
+        run: cmake --build build --config ${{ matrix.build_type }} --parallel 4
+
+      - name: Test
+        run: >
+          ctest --test-dir build --build-config ${{ matrix.build_type }}
+          --output-on-failure --timeout 300 --output-junit junit.xml
+        env:
+          NO_COLOR: "1"
+
+      - name: Upload test results to Codecov
+        if: ${{ !cancelled() && github.event_name == 'release' }}
+        uses: codecov/test-results-action@v1
+        with:
+          files: build/junit.xml
+          flags: ${{ matrix.os }}-${{ matrix.compiler }}-${{ matrix.build_type }}
+          token: ${{ secrets.CODECOV_TOKEN }}
+
+  # ---------------------------------------------------------------------------
+  # Coverage with the CMake 'coverage' target: lcov for GCC, llvm-cov for
+  # Clang and Apple Clang (from Xcode, through xcrun).
+  # ---------------------------------------------------------------------------
+  coverage:
+    name: Coverage / ${{ matrix.flag }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { flag: gcc, os: ubuntu-latest, cc: gcc, cxx: g++ }
+          - { flag: clang, os: ubuntu-latest, cc: clang, cxx: clang++ }
+          - { flag: macos-clang, os: macos-latest, cc: clang, cxx: clang++ }
+    env:
+      CC: ${{ matrix.cc }}
+      CXX: ${{ matrix.cxx }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install lcov
+        if: matrix.flag == 'gcc'
+        run: sudo apt-get update && sudo apt-get install -y lcov
+
+      - name: Find llvm-cov in Xcode
+        if: runner.os == 'macOS'
+        run: |
+          echo "LLVM_TOOLS=-DCEST_LLVM_COV=$(xcrun --find llvm-cov) -DCEST_LLVM_PROFDATA=$(xcrun --find llvm-profdata)" >> $GITHUB_ENV
+
+      - name: Configure
+        run: >
+          cmake -B build
+          -DCMAKE_BUILD_TYPE=Debug
+          -DBUILD_TESTS=ON
+          -DCEST_ENABLE_COVERAGE=ON
+          -DCEST_COVERAGE_INCLUDE_FRAMEWORK=ON
+          $LLVM_TOOLS
+
+      - name: Build
+        run: cmake --build build --parallel 4
+
+      - name: Run the tests and collect coverage
+        run: cmake --build build --target coverage
+        env:
+          NO_COLOR: "1"
+
+      - name: Upload the coverage to Codecov
+        if: github.event_name == 'release'
+        uses: codecov/codecov-action@v5
+        with:
+          files: build/coverage/coverage.lcov
+          flags: ${{ matrix.flag }}
+          disable_search: true
+          override_branch: main
+          fail_ci_if_error: true
+          token: ${{ secrets.CODECOV_TOKEN }}
+
+  # ---------------------------------------------------------------------------
+  # Coverage with MSVC: OpenCppCoverage, which counts lines only. It follows
+  # the processes ctest starts and keeps the files under include/. It runs
+  # them under a debugger, which takes the access violations that
+  # crash_segfault and parallel_scenarios cause on purpose before Cest's
+  # crash handler can: those two run in ci.yml only.
+  # ---------------------------------------------------------------------------
+  coverage-msvc:
+    name: Coverage / msvc
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install OpenCppCoverage
+        run: choco install opencppcoverage --no-progress -y
+
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTS=ON
+
+      - name: Build
+        run: cmake --build build --config Debug --parallel 4
+
+      - name: Run the tests and collect coverage
+        run: >
+          & "C:\Program Files\OpenCppCoverage\OpenCppCoverage.exe"
+          --quiet --cover_children
+          --sources "${{ github.workspace }}\include"
+          --export_type "cobertura:coverage.xml"
+          -- ctest --test-dir build --build-config Debug --timeout 300
+          --exclude-regex "^(crash_segfault|parallel_scenarios)$"
+        env:
+          NO_COLOR: "1"
+
+      - name: Upload the coverage to Codecov
+        if: github.event_name == 'release'
+        uses: codecov/codecov-action@v5
+        with:
+          files: coverage.xml
+          flags: msvc
+          disable_search: true
+          override_branch: main
+          fail_ci_if_error: true
+          token: ${{ secrets.CODECOV_TOKEN }}
