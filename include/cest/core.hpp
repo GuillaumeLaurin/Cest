@@ -34,6 +34,8 @@
 
 #include "cest/utils/test_path.hpp"
 
+#include "cest/utils/type_name.hpp"
+
 #include "cest/utils/ordering.hpp"
 
 #include "cest/utils/failure_cache.hpp"
@@ -3461,6 +3463,33 @@ void invokeRow(const Fn &fn, const Row &row) {
 
 } // namespace detail
 
+namespace detail {
+
+/// A typed test's name: `adds zero <int>`.
+template <typename T> std::string typedName(const std::string &name) {
+  return name + " <" + ::cest::TypeName<T>::name() + ">";
+}
+
+/// Call `visit.template operator()<T>()` for each of Ts, or for each type
+/// of a single std::tuple<...>.
+template <typename... Ts> struct TypeVisitor {
+  template <typename Visit> static void run(Visit &visit) {
+    (visit.template operator()<Ts>(), ...);
+  }
+};
+template <typename... Ts> struct TypeVisitor<std::tuple<Ts...>> {
+  template <typename Visit> static void run(Visit &visit) {
+    (visit.template operator()<Ts>(), ...);
+  }
+};
+
+template <typename... Ts, typename Visit> void forEachType(Visit visit) {
+  static_assert(sizeof...(Ts) > 0, "forTypes needs at least one type");
+  TypeVisitor<Ts...>::run(visit);
+}
+
+} // namespace detail
+
 /// The options of one test: `it(name, fn, {.Timeout = 500ms})`.
 struct TestOptions {
   /// Fail the test when it (with its beforeEach / afterEach) runs longer.
@@ -3547,6 +3576,22 @@ public:
     Runner::instance().expectLastTestToFail();
   }
 
+  /**
+   * @brief One test per type: `it.forTypes<int, double>("adds zero",
+   *        []<typename T>() { ... })` registers "adds zero <int>" and
+   *        "adds zero <double>". A single `std::tuple<...>` gives its types.
+   *        See README, "Typed tests".
+   */
+  template <typename... Ts, typename Fn>
+  void forTypes(const std::string &name, Fn fn,
+                const TestOptions &options = {}) {
+    detail::forEachType<Ts...>([&]<typename T>() {
+      (*this)(
+          detail::typedName<T>(name), [fn]() { fn.template operator()<T>(); },
+          options);
+    });
+  }
+
   /// One test per row: `it.each<Row>({...})("name {0}", fn)`. See README,
   /// "Parameterized tests".
   template <typename Row> Each<Row, false> each(std::vector<Row> rows) const {
@@ -3570,6 +3615,17 @@ public:
 
 class Describe : public cest::methods::Block {
 public:
+  /// One describe block per type, like It::forTypes: `describe.forTypes<
+  /// std::vector<int>, std::deque<int>>("container", []<typename C>() {
+  /// ... })`.
+  template <typename... Ts, typename Fn>
+  void forTypes(const std::string &name, Fn fn) {
+    detail::forEachType<Ts...>([&]<typename T>() {
+      (*this)(detail::typedName<T>(name),
+              [fn]() { fn.template operator()<T>(); });
+    });
+  }
+
   /// One describe block per row: `describe.each<Row>({...})("{0}", fn)`.
   template <typename Row> Each<Row, true> each(std::vector<Row> rows) const {
     return Each<Row, true>(std::move(rows));

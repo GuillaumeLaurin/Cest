@@ -25,6 +25,7 @@ add_executable(cest_tests
     test_soft.cpp
     test_info.cpp
     test_record_reporters.cpp
+    test_typed.cpp
 )
 target_link_libraries(cest_tests PRIVATE Cest::Cest)
 
@@ -394,6 +395,19 @@ add_test(NAME tags_ctest_property_labels
   COMMAND_EXPAND_LISTS)
 set_tests_properties(tags_ctest_property_labels PROPERTIES
   PASS_REGULAR_EXPRESSION "Total Tests: 5")
+
+# Typed tests: one test (or describe) per type, named with the type, and
+# ordinary tests otherwise (listing, filter, -j).
+add_executable(cest_typed_fixture test_typed_fixture.cpp)
+target_link_libraries(cest_typed_fixture PRIVATE Cest::Cest)
+cest_add_exit_code_test(typed_list cest_typed_fixture 0
+  "^math[.]adds zero <int>\r?\nmath[.]adds zero <long>\r?\nmath[.]adds zero <double>\r?\nmath[.]halves <int>\r?\nmath[.]halves <float>\r?\ncontainer <std::vector<int(, ?std::allocator<int> ?)?>>[.]starts empty\r?\ncontainer <std::deque<int(, ?std::allocator<int> ?)?>>[.]starts empty\r?\n$" --list-tests)
+cest_add_exit_code_test(typed_failure_names_type cest_typed_fixture 1
+  "> halves <float>\n *expect[(]1[.]5[)][.]toBe[(]1[)].*Tests: +1 failed, 6 passed, 7 total" --no-random)
+cest_add_exit_code_test(typed_filter cest_typed_fixture 0
+  "Tests: +1 passed, 1 total" "--filter=adds zero <long>")
+cest_add_exit_code_test(typed_parallel cest_typed_fixture 1
+  "halves <float>.*Tests: +1 failed, 6 passed, 7 total" --no-random -j 2)
 
 # Snapshots: written, matched, updated, obsolete, --ci and -j, in a scratch
 # directory (see CheckSnapshots.cmake).
