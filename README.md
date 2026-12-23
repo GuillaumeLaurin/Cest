@@ -1435,7 +1435,7 @@ TEST_SUITE("io") {
 - **Matching:** `--tag` keeps the tests with any of the given tags. `--exclude-tag` removes the tests with any of its tags, and wins over `--tag`. `--exclude` takes the same patterns as `--filter`, and is applied after it.
 - **Counting:** tests left out are counted with the filtered ones (`Filtered: 3 tests excluded`). When nothing is left, the exit code is `2`, as for `--filter`.
 - **With other options:** the selection is made before `--shard`, `--failed-first-only` and focus (`.only`), and works with `-j` and `--isolate`.
-- **Listing:** `--list-tests=json` gives each test's `"tags"`, and `cest_discover_tests` turns them into CTest labels (see "CTest and IDE integration").
+- **Listing:** `--list-tests` shows each test's tags after its path, `--list-tests=json` gives them as `"tags"`, and `cest_discover_tests` turns them into CTest labels (see "CTest and IDE integration").
 
 ### Random order
 
@@ -1505,7 +1505,15 @@ lifecycle hooks.nested suite.wraps outer hooks
 
 ### Listing tests
 
-`--list-tests` prints the full path of every test that would run, one per line, in registration order. `--filter`, `--exact`, `.only` and `.skip` are applied first, and nothing runs: no test and no hook. Skipped tests are listed, because they would be reported as skipped.
+`--list-tests` prints the full path of every test that would run, one per line, in registration order, followed by its tags (its own and inherited) when it has any. `--filter`, `--exact`, `.only` and `.skip` are applied first, and nothing runs: no test and no hook. Skipped tests are listed, because they would be reported as skipped.
+
+```text
+files.reads big files  [slow]
+network.uploads  [slow, fixture, network]
+math.adds
+```
+
+The text form is meant for people; tools should read `--list-tests=json`, which gives the path and the tags apart.
 
 ```bash
 ./cest_tests --list-tests --filter "MockFn"

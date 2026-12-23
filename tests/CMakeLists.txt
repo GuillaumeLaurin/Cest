@@ -397,6 +397,8 @@ cest_add_exit_code_test(tags_parallel cest_tags_fixture 0
   "Tests: +3 passed, 3 total" --tag=slow -j 2)
 cest_add_exit_code_test(tags_list_json cest_tags_fixture 0
   "\"path\": \"network[.]uploads\"[^}]*\"tags\": [[]\"slow\", \"fixture\", \"network\"[]]" --list-tests=json)
+cest_add_exit_code_test(tags_list_text cest_tags_fixture 0
+  "network[.]uploads  [[]slow, fixture, network[]]\r?\n" --list-tests)
 # Multi-config generators (Visual Studio) list a configuration's tests only
 # with -C.
 add_test(NAME tags_ctest_labels

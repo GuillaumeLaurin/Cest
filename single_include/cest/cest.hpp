@@ -2180,7 +2180,7 @@ struct ReporterSpec {
 /// What `--list-tests` prints.
 enum class ListFormat {
   None, ///< Run the tests (no `--list-tests`).
-  Text, ///< `--list-tests`: one full test path per line.
+  Text, ///< `--list-tests`: one full test path (and its tags) per line.
   Json, ///< `--list-tests=json`: path, file, skipped and focused per test.
 };
 
@@ -2270,7 +2270,8 @@ inline const char *usage() {
          "  --exact=<path>              Run only the test whose full path is\n"
          "                              exactly <path> (no pattern, no regex)\n"
          "  --list-tests[=text|json]    Print the tests that would run, one\n"
-         "                              path per line (or JSON), and exit\n"
+         "                              path per line with its tags (or\n"
+         "                              JSON), and exit\n"
          "  --shard=<index>/<total>     Run only the tests of shard <index>\n"
          "                              (1-based) out of <total>. Same as\n"
          "                              CEST_SHARD_INDEX / CEST_TOTAL_SHARDS\n"
@@ -6781,12 +6782,17 @@ public:
     return tests;
   }
 
-  /// Print listTests() as one path per line, or as JSON.
+  /// Print listTests() as one path per line (its tags after it, in
+  /// brackets), or as JSON.
   static void printTests(std::ostream &os, const std::vector<ListedTest> &tests,
                          cli::ListFormat format) {
     if (format != cli::ListFormat::Json) {
-      for (const auto &t : tests)
-        os << t.Path << '\n';
+      for (const auto &t : tests) {
+        os << t.Path;
+        for (std::size_t j = 0; j < t.Tags.size(); ++j)
+          os << (j == 0 ? "  [" : ", ") << t.Tags[j];
+        os << (t.Tags.empty() ? "\n" : "]\n");
+      }
       return;
     }
     os << "{\"tests\": [";

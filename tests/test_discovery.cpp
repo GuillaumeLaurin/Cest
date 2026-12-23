@@ -77,9 +77,10 @@ TEST_SUITE("test discovery") {
         {"a.bug", "a.cpp", false, false, false, true, {"slow", "q\""}},
     };
 
-    cest::it("prints one path per line as text", [tests]() {
+    cest::it("prints one path per line as text, tags after it", [tests]() {
       cest::expect(printed(tests, cest::cli::ListFormat::Text))
-          .toBe(std::string("a.first\na.\"quoted\"\\path\na.later\na.bug\n"));
+          .toBe(std::string("a.first\na.\"quoted\"\\path\na.later\n"
+                            "a.bug  [slow, q\"]\n"));
     });
 
     cest::it("prints escaped JSON", [tests]() {
