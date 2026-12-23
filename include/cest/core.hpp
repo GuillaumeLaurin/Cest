@@ -2481,8 +2481,11 @@ private:
   /// calls exit() would otherwise destroy a joinable std::thread, which
   /// calls std::terminate. Deleted by stopWatchdog, after the join.
   std::thread *Watchdog = nullptr;
-  std::mutex WatchMutex;
-  std::condition_variable WatchChanged;
+  /// Never destroyed either. In a forked death test child, the watchdog's
+  /// wait is still registered on the condition variable but its thread is
+  /// gone, and glibc's pthread_cond_destroy waits for it forever.
+  std::mutex &WatchMutex = *new std::mutex;
+  std::condition_variable &WatchChanged = *new std::condition_variable;
   bool WatchArmed = false;
   bool WatchStop = false;
   std::chrono::steady_clock::time_point WatchDeadline;

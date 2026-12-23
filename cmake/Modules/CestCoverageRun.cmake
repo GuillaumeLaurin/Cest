@@ -33,7 +33,8 @@ endfunction()
 
 # --- run the tests -----------------------------------------------------------
 
-set(ctest_args --output-on-failure)
+# A hung test fails after 5 minutes instead of holding the job.
+set(ctest_args --output-on-failure --timeout 300)
 if(CONFIG)
   list(APPEND ctest_args -C "${CONFIG}")
 endif()
