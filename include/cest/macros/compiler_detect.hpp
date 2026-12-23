@@ -1,8 +1,21 @@
 #ifndef CEST_MACROS_COMPILER_DETECT_HPP
 #define CEST_MACROS_COMPILER_DETECT_HPP
 
-// Used compiler
-// Must be before GNU, because clang claims to be GNU too
+/**
+ * @file cest/macros/compiler_detect.hpp
+ * @brief Names the compiler that builds the tests.
+ *
+ * Defines @ref CEST_COMPILER_STRING, for example `"GCC 13.2.0"` or
+ * `"MSVC 2022 (1938)"`, and, under clang-cl, CEST_SIMULATED_STRING: the MSVC
+ * version it imitates.
+ */
+
+/**
+ * @def CEST_COMPILER_STRING
+ * @brief The compiler's name and version, as a string literal.
+ */
+
+// Clang must be tested before GCC: it defines __GNUC__ too.
 #ifdef __clang__
 // Apple Clang has other version numbers
 #ifdef __apple_build_version__

@@ -3,8 +3,8 @@
 // -*- C++ -*- Header-only
 
 /**
- * @file include/cest/utils/crash_handler.hpp
- * Report a crash (segmentation fault, abort, ...) instead of dying
+ * @file cest/utils/crash_handler.hpp
+ * @brief Reports a crash (segmentation fault, abort, ...) instead of dying
  * silently. While a CrashHandler is installed, a fatal signal on POSIX, or
  * an unhandled structured exception or abort() on Windows, calls the
  * function given to it once, with the name of the crash, then ends the
@@ -32,13 +32,25 @@
 namespace cest {
 namespace utils {
 
+/**
+ * @brief Installs the crash handlers for its lifetime (RAII).
+ *
+ * Only one should exist at a time: they share one global state.
+ */
 class CrashHandler {
 public:
+  /// @brief Called once on a crash, with its name (e.g. "SIGSEGV
+  /// (segmentation fault)") and the context given to the constructor.
   using Callback = void (*)(const std::string &crash, void *context);
 
-  /// Exit code of a process that crashed under a CrashHandler.
+  /// @brief Exit code of a process that crashed under a CrashHandler.
   static constexpr int ExitCode = 4;
 
+  /**
+   * @brief Installs the handlers.
+   * @param callback Called once if the process crashes.
+   * @param context Passed back to `callback` as is.
+   */
   CrashHandler(Callback callback, void *context) {
     state().Function = callback;
     state().Context = context;
@@ -46,6 +58,7 @@ public:
     install();
   }
 
+  /// @brief Restores the handlers that were installed before.
   ~CrashHandler() {
     uninstall();
     state().Function = nullptr;

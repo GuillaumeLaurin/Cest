@@ -1,6 +1,11 @@
 #ifndef CEST_UTILS_TYPE_NAME_HPP
 #define CEST_UTILS_TYPE_NAME_HPP
 
+/**
+ * @file cest/utils/type_name.hpp
+ * @brief Readable type names, for typed tests and matcher descriptions.
+ */
+
 #include <cctype>
 #include <string>
 #include <string_view>
@@ -8,10 +13,19 @@
 
 namespace cest {
 
+/**
+ * @namespace cest::detail
+ * @brief Implementation details. Not part of the public API: names and
+ * signatures may change in any release.
+ */
 namespace detail {
 
-/// `name` without the `class `, `struct ` and `enum ` that MSVC writes
-/// before every class type, also inside template arguments.
+/**
+ * @brief Removes the `class `, `struct ` and `enum ` that MSVC writes before
+ * every class type, also inside template arguments.
+ * @param name A type name as the compiler spells it.
+ * @return `name` without those keywords.
+ */
 inline std::string stripTypeKeywords(std::string name) {
   for (const char *keyword : {"class ", "struct ", "enum "}) {
     const std::string k(keyword);
@@ -29,10 +43,12 @@ inline std::string stripTypeKeywords(std::string name) {
   return name;
 }
 
-/// A readable name for `T`, taken from the compiler's function signature:
-/// `int`, `std::string`, `my::Order`.
-/// The fundamental types, with the same name on every compiler (GCC writes
-/// `long int` for `long`).
+/**
+ * @brief The name of a fundamental type, the same on every compiler (GCC
+ * writes `long int` for `long`).
+ * @tparam T Any type.
+ * @return The name, or nullptr when `T` is not a fundamental type.
+ */
 template <typename T> constexpr const char *fundamentalName() {
   if constexpr (std::is_same_v<T, bool>)
     return "bool";
@@ -75,6 +91,16 @@ template <typename T> constexpr const char *fundamentalName() {
   return nullptr;
 }
 
+/**
+ * @brief A readable name for `T`: `int`, `std::string`, `my::Order`.
+ *
+ * Fundamental types and std::string have fixed names; other types are read
+ * from the compiler's function signature (`__PRETTY_FUNCTION__` or
+ * `__FUNCSIG__`).
+ *
+ * @tparam T Any type.
+ * @return Its name, or `"T"` when the signature cannot be read.
+ */
 template <typename T> std::string typeName() {
   if constexpr (fundamentalName<T>() != nullptr) {
     return fundamentalName<T>();
@@ -119,6 +145,8 @@ template <typename T> std::string typeName() {
  *     };
  */
 template <typename T> struct TypeName {
+  /// @brief The name shown for `T`.
+  /// @return detail::typeName<T>() unless specialised.
   static std::string name() { return detail::typeName<T>(); }
 };
 

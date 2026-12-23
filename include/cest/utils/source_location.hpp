@@ -3,8 +3,8 @@
 // -*- C++ -*- Header-only
 
 /**
- * @file include/cest/utils/source_location.hpp
- * Where an `expect()` was written, for failure messages.
+ * @file cest/utils/source_location.hpp
+ * @brief Where an `expect()` was written, for failure messages.
  *
  * `std::source_location` when the standard library has it. Otherwise (older
  * libc++), a stand-in that knows no location: failures are then reported
@@ -25,16 +25,28 @@ namespace cest {
 namespace detail {
 
 #if CEST_HAS_SOURCE_LOCATION
+/// @brief The place in the source a call was written: std::source_location.
 using SourceLocation = std::source_location;
 #else
+/// @brief Stand-in for std::source_location that knows no location.
 struct SourceLocation {
+  /// @brief An unknown location.
+  /// @return A location with no file and line 0.
   static constexpr SourceLocation current() noexcept { return {}; }
+  /// @brief The file name.
+  /// @return Always an empty string.
   constexpr const char *file_name() const noexcept { return ""; }
+  /// @brief The line.
+  /// @return Always 0, which means unknown.
   constexpr unsigned line() const noexcept { return 0; }
 };
 #endif
 
-/// Whether `where` names a place in the source (line 0 means unknown).
+/**
+ * @brief Whether `where` names a place in the source.
+ * @param where The location to check.
+ * @return False for line 0, which means unknown.
+ */
 inline bool hasLocation(const SourceLocation &where) noexcept {
   return where.line() != 0;
 }

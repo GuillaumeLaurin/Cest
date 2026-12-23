@@ -9,6 +9,16 @@
 
 A header-only C++20 test library inspired by Jest, with `describe` / `it` / `expect`, lifecycle hooks, and a two-tier mocking module — **without inheritance**.
 
+The API reference, generated with Doxygen from the comments of `include/`, is
+published at <https://guillaumelaurin.github.io/Cest/> for every release. To
+build it locally (Doxygen required, Graphviz optional for the class and include
+graphs):
+
+```bash
+cmake -B build -DCEST_BUILD_DOCS=ON
+cmake --build build --target docs   # then open build/docs/html/index.html
+```
+
 ## Overview
 
 ```cpp
@@ -2278,6 +2288,7 @@ When in doubt, read a neighbouring file and match it. If the neighbouring file i
 - **Link the issue.** If a PR fixes an open issue, say `Fixes #N` in the commit body so GitHub auto-closes it on merge.
 - **Tests are required for behavioural changes.** A bug fix must come with a test that fails before the fix and passes after. A new matcher must come with tests for both the positive and the negated (`.Not()`) form. A new feature must come with at least one usage test in `examples/example.cpp`. A new container matcher must be tested against at least `std::vector`, `std::string`, and one associative container (`std::map` or `std::set`). Document any type-specific caveat (e.g. `std::map` requires a pair, `std::string` element type is `char`) in both the test file and the README.
 - **Documentation changes alongside code changes.** If you add a public API, update the README in the same PR. Documentation drift is worse than no documentation.
+- **Document every class and function** with a Javadoc-style comment (`/** @brief ... @param ... @return ... */`, or `///` for one line). The API reference is generated from them.
 - **Do not commit the single header.** `single_include/cest/cest.hpp` is generated for releases only and is ignored by git.
 - **CI must be green before review.** PRs with a red CI will be ignored until they are green. If CI is flaky (not your fault), comment on the PR and re-run; don't silently push a merge commit.
 

@@ -1,6 +1,11 @@
 #ifndef CEST_UTILS_ORDERING_HPP
 #define CEST_UTILS_ORDERING_HPP
 
+/**
+ * @file cest/utils/ordering.hpp
+ * @brief Seeds and a shuffle that give the same order on every platform.
+ */
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -13,8 +18,11 @@ namespace cest {
 
 namespace utils {
 
-/// A fresh seed for a randomized run: small enough to read out loud and to
-/// type on a command line (`--seed=123456789`).
+/**
+ * @brief A fresh seed for a randomized run.
+ * @return A number below one billion: small enough to read out loud and to
+ * type on a command line (`--seed=123456789`).
+ */
 inline std::uint64_t makeRandomSeed() {
   std::random_device device;
   return static_cast<std::uint64_t>(device()) % 1000000000ULL;
@@ -32,9 +40,16 @@ inline std::uint64_t makeRandomSeed() {
  */
 class Shuffler {
 public:
+  /// @brief Creates a shuffler whose order depends on `seed` only.
+  /// @param seed The seed of the generator.
   explicit Shuffler(std::uint64_t seed) : Rng(seed) {}
 
-  /// Shuffle [first, last) in place.
+  /**
+   * @brief Shuffles [first, last) in place.
+   * @tparam Iterator A random-access iterator.
+   * @param first The first item.
+   * @param last One past the last item.
+   */
   template <typename Iterator> void shuffle(Iterator first, Iterator last) {
     auto count = static_cast<std::size_t>(std::distance(first, last));
     for (std::size_t i = count; i > 1; --i) {
@@ -44,6 +59,8 @@ public:
     }
   }
 
+  /// @brief Shuffles a whole vector in place.
+  /// @param items The items to shuffle.
   template <typename T> void shuffle(std::vector<T> &items) {
     shuffle(items.begin(), items.end());
   }
@@ -59,6 +76,10 @@ private:
  *
  * This is how `--failed-first` and `--seed` combine: previously failed items
  * stay deterministic, everything else is shuffled.
+ *
+ * @param items The items to order, in place.
+ * @param isPriority Called with each item: true puts it first.
+ * @param shuffler Shuffles the other items, or nullptr to keep their order.
  */
 template <typename T, typename Predicate>
 void orderItems(std::vector<T> &items, Predicate isPriority,

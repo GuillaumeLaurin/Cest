@@ -3,8 +3,8 @@
 // -*- C++ -*- Header-only
 
 /**
- * @file include/cest/utils/process.hpp
- * Run a program, capture its output and tell how it ended. Used by
+ * @file cest/utils/process.hpp
+ * @brief Runs a program, capture its output and tell how it ended. Used by
  * `--isolate` to run each test in a child process.
  */
 
@@ -32,7 +32,7 @@
 namespace cest {
 namespace utils {
 
-/// How a child process ended.
+/// @brief How a child process ended.
 struct ProcessResult {
   bool Started = false; ///< False when the program could not be run.
   int ExitCode = 0;     ///< Exit code, when it exited normally.
@@ -41,7 +41,9 @@ struct ProcessResult {
   std::string Output;   ///< Standard output and standard error, merged.
 };
 
-/// The name of a POSIX signal, "SIGSEGV", or "signal N".
+/// @brief The name of a POSIX signal.
+/// @param signal The signal number.
+/// @return E.g. "SIGSEGV", or "signal N" for an unknown one.
 inline std::string signalName(int signal) {
 #if defined(_WIN32)
   switch (signal) {
@@ -87,7 +89,9 @@ inline std::string signalName(int signal) {
 
 #if defined(_WIN32)
 
-/// A readable name for a Windows exception code.
+/// @brief A readable name for a Windows exception code.
+/// @param code The exception code.
+/// @return E.g. "access violation (0xC0000005)", or the code in hex.
 inline std::string exceptionName(std::uint32_t code) {
   const char *name = nullptr;
   switch (code) {
@@ -125,12 +129,17 @@ inline std::string exceptionName(std::uint32_t code) {
   return name ? std::string(name) + " (" + hex + ")" : std::string(hex);
 }
 
-/// An exit code that is really an NTSTATUS error (0xC.......) means the
-/// process died of an exception.
+/// @brief Whether an exit code is really an NTSTATUS error (0xC.......),
+/// which means the process died of an exception.
+/// @param code The exit code.
+/// @return True for an error status or a breakpoint.
 inline bool isExceptionCode(std::uint32_t code) {
   return (code & 0xF0000000u) == 0xC0000000u || code == 0x80000003u;
 }
 
+/// @brief UTF-8 to UTF-16, for the Win32 API.
+/// @param text UTF-8 text.
+/// @return The same text in UTF-16.
 inline std::wstring widen(const std::string &text) {
   if (text.empty())
     return std::wstring();
@@ -142,6 +151,9 @@ inline std::wstring widen(const std::string &text) {
   return out;
 }
 
+/// @brief UTF-16 to UTF-8.
+/// @param text UTF-16 text.
+/// @return The same text in UTF-8.
 inline std::string narrow(const std::wstring &text) {
   if (text.empty())
     return std::string();
@@ -154,8 +166,10 @@ inline std::string narrow(const std::wstring &text) {
   return out;
 }
 
-/// Quote one argument so that the C runtime's argv splitting gives it back
-/// unchanged (the inverse of cli::detail::splitCommandLine).
+/// @brief Quotes one argument so that the C runtime's argv splitting gives
+/// it back unchanged (the inverse of cli::detail::splitCommandLine).
+/// @param arg The argument.
+/// @return It quoted and escaped for a command line.
 inline std::wstring quoteArgument(const std::wstring &arg) {
   if (!arg.empty() && arg.find_first_of(L" \t\n\v\"") == std::wstring::npos)
     return arg;
@@ -184,7 +198,8 @@ inline std::wstring quoteArgument(const std::wstring &arg) {
 
 #endif // _WIN32
 
-/// The path of the running executable, or an empty string.
+/// @brief The path of the running executable.
+/// @return The path, or an empty string when it cannot be found.
 inline std::string currentExecutable() {
 #if defined(_WIN32)
   std::wstring path(MAX_PATH, L'\0');
@@ -219,9 +234,10 @@ inline std::string currentExecutable() {
 
 namespace detail {
 
-/// Held while a child is created. A child inherits the pipe ends that exist
-/// while it is created; with this held, those are only its own, so that
-/// another thread's pipe reaches end-of-file when its own child ends.
+/// @brief Held while a child is created. A child inherits the pipe ends that
+/// exist while it is created; with this held, those are only its own, so
+/// that another thread's pipe reaches end-of-file when its own child ends.
+/// @return The process-wide mutex.
 inline std::mutex &spawnMutex() {
   static std::mutex mutex;
   return mutex;
@@ -234,6 +250,11 @@ inline std::mutex &spawnMutex() {
 /// the working directory. When `input` is not empty, it is the child's
 /// standard input (then end-of-file); otherwise the child inherits ours.
 /// Several threads can run children at the same time.
+///
+/// @param program The executable to run.
+/// @param args Its arguments, without argv[0].
+/// @param input Text for its standard input, or empty to inherit ours.
+/// @return How it ended, and what it printed.
 inline ProcessResult runProcess(const std::string &program,
                                 const std::vector<std::string> &args,
                                 const std::string &input = std::string()) {
