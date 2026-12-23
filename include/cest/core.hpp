@@ -26,6 +26,12 @@
 
 #include "cest/reporters/summary_reporter.hpp"
 
+#include "cest/reporters/github_reporter.hpp"
+
+#include "cest/reporters/json_reporter.hpp"
+
+#include "cest/reporters/tap_reporter.hpp"
+
 #include "cest/utils/test_path.hpp"
 
 #include "cest/utils/ordering.hpp"
@@ -81,27 +87,6 @@
 namespace cest {
 
 namespace detail {
-
-/// `text` as the inside of a JSON string literal.
-inline std::string jsonEscape(const std::string &text) {
-  static const char Hex[] = "0123456789abcdef";
-  std::string out;
-  out.reserve(text.size());
-  for (const char c : text) {
-    const auto byte = static_cast<unsigned char>(c);
-    if (c == '"' || c == '\\') {
-      out += '\\';
-      out += c;
-    } else if (byte < 0x20) {
-      out += "\\u00";
-      out += Hex[byte >> 4];
-      out += Hex[byte & 0xF];
-    } else {
-      out += c;
-    }
-  }
-  return out;
-}
 
 inline bool endsWith(const std::string &str, const std::string &suffix) {
   if (str.length() < suffix.length())
@@ -1914,6 +1899,18 @@ public:
                                  : !opts.Output.empty() ? opts.Output
                                                         : "results.xml";
         addReporter(std::make_shared<reporters::JUnitReporter>(path));
+        continue;
+      }
+      if (spec.Kind == "github") {
+        addReporter(std::make_shared<reporters::GitHubReporter>(spec.Path));
+        continue;
+      }
+      if (spec.Kind == "json") {
+        addReporter(std::make_shared<reporters::JsonReporter>(spec.Path));
+        continue;
+      }
+      if (spec.Kind == "tap") {
+        addReporter(std::make_shared<reporters::TapReporter>(spec.Path));
         continue;
       }
       auto console = std::make_shared<reporters::ConsoleReporter>();

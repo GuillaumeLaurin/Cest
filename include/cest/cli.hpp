@@ -15,7 +15,7 @@ namespace cli {
 
 /// One `--reporter=<kind>[:<path>]` occurrence.
 struct ReporterSpec {
-  std::string Kind; ///< "console" or "junit".
+  std::string Kind; ///< "console", "junit", "github", "json" or "tap".
   std::string Path; ///< Output file (junit only). May be empty.
 };
 
@@ -77,7 +77,8 @@ inline const char *usage() {
          "\n"
          "Options:\n"
          "  --reporter=<kind>[:<file>]  Add a reporter. Repeatable.\n"
-         "                              kinds: console (default), junit\n"
+         "                              kinds: console (default), junit,\n"
+         "                              github, json, tap\n"
          "                              e.g. --reporter=console "
          "--reporter=junit:results.xml\n"
          "  --output=<file>             Output file for a junit reporter that\n"
@@ -402,7 +403,8 @@ inline Options parse(int argc, const char *const *argv) {
       if (colon != std::string::npos)
         spec.Path = value.substr(colon + 1);
 
-      if (spec.Kind != "console" && spec.Kind != "junit") {
+      if (spec.Kind != "console" && spec.Kind != "junit" &&
+          spec.Kind != "github" && spec.Kind != "json" && spec.Kind != "tap") {
         opts.Error = "unknown reporter '" + spec.Kind + "'";
         return opts;
       }

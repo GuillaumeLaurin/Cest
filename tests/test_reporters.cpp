@@ -276,8 +276,19 @@ TEST_SUITE("Command line") {
     });
 
     cest::it("rejects an unknown reporter", []() {
-      expectContains(parseArgs({"--reporter=tap"}).Error,
+      expectContains(parseArgs({"--reporter=xml"}).Error,
                      std::string("unknown reporter"));
+    });
+
+    cest::it("accepts github, json and tap, with or without a file", []() {
+      for (const char *kind : {"github", "json", "tap"}) {
+        const auto bare = parseArgs({std::string("--reporter=") + kind});
+        cest::expect(bare.Error).toBe(std::string());
+        cest::expect(bare.Reporters[0].Kind).toBe(std::string(kind));
+        const auto file =
+            parseArgs({std::string("--reporter=") + kind + ":out.txt"});
+        cest::expect(file.Reporters[0].Path).toBe(std::string("out.txt"));
+      }
     });
 
     cest::it("rejects a file on the console reporter", []() {

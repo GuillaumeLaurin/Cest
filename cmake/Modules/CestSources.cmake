@@ -11,6 +11,10 @@ function(cest_sources out_headers)
     cest/reporters/console_reporter.hpp
     cest/reporters/junit_reporter.hpp
     cest/reporters/summary_reporter.hpp
+    cest/reporters/record_reporter.hpp
+    cest/reporters/github_reporter.hpp
+    cest/reporters/json_reporter.hpp
+    cest/reporters/tap_reporter.hpp
     cest/utils/test_path.hpp
     cest/utils/ordering.hpp
     cest/utils/failure_cache.hpp
