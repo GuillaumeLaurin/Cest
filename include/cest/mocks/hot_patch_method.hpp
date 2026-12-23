@@ -1,23 +1,34 @@
 #ifndef CEST_MOCKS_HOT_PATCH_METHOD_HPP
 #define CEST_MOCKS_HOT_PATCH_METHOD_HPP
 
+/**
+ * @file cest/mocks/hot_patch_method.hpp
+ * @brief cest::hotpatchMethod(): replaces a non-virtual member function.
+ */
+
 #include "cest/mocks/hot_patch.hpp"
 
 namespace cest {
 
 namespace detail {
 
-// Extract the raw code address from a non-virtual member function pointer.
-//
-// Non-portable but works on GCC/Clang/MSVC with default ABI settings:
-//  * Itanium ABI (Linux/macOS): non-virtual member pointer is { void* fn,
-//  ptrdiff_t adj }
-//    where fn is a direct code pointer when the method is non-virtual.
-//  * MSVC default (single-inheritance class): member pointer is a single void*.
-//
-// For multiple-inheritance or virtual-inheritance classes under MSVC, the
-// member pointer is larger and this extraction will not work. For virtual
-// methods on either ABI, use VTableGuard instead.
+/**
+ * @brief Extracts the raw code address from a non-virtual member function
+ * pointer.
+ *
+ * Non-portable but works on GCC/Clang/MSVC with default ABI settings:
+ *  - Itanium ABI (Linux/macOS): a non-virtual member pointer is
+ *    `{ void* fn, ptrdiff_t adj }`, where fn is a direct code pointer.
+ *  - MSVC default (single-inheritance class): a member pointer is a single
+ *    `void*`.
+ *
+ * For multiple-inheritance or virtual-inheritance classes under MSVC, the
+ * member pointer is larger and this extraction will not work. For virtual
+ * methods on either ABI, use VTableGuard instead.
+ *
+ * @param mfn A pointer to a non-virtual member function.
+ * @return The address of its code.
+ */
 template <typename MemFn> inline void *memberFnAddress(MemFn mfn) {
   static_assert(sizeof(MemFn) >= sizeof(void *),
                 "unexpected member pointer size");
@@ -28,13 +39,20 @@ template <typename MemFn> inline void *memberFnAddress(MemFn mfn) {
 
 } // namespace detail
 
-// Patch a non-virtual member function. The replacement is a free function
-// whose first parameter is the class pointer (the implicit `this`).
-//
-// Example:
-//   struct Foo { int compute(int x) { return x * 2; } };
-//   int mock(Foo*, int) { return 42; }
-//   auto guard = cest::hotpatchMethod(&Foo::compute, &mock);
+/**
+ * @brief Patches a non-virtual member function. The replacement is a free
+ * function whose first parameter is the class pointer (the implicit `this`).
+ *
+ * @code
+ * struct Foo { int compute(int x) { return x * 2; } };
+ * int mock(Foo*, int) { return 42; }
+ * auto guard = cest::hotpatchMethod(&Foo::compute, &mock);
+ * @endcode
+ *
+ * @param target The member function to replace.
+ * @param replacement The function to run instead.
+ * @return A guard that restores the original code when destroyed.
+ */
 template <typename Class, typename Ret, typename... Args>
 HotpatchGuard hotpatchMethod(Ret (Class::*target)(Args...),
                              Ret (*replacement)(Class *, Args...)) {
@@ -50,7 +68,12 @@ HotpatchGuard hotpatchMethod(Ret (Class::*target)(Args...),
   return HotpatchGuard(t, std::move(saved));
 }
 
-// Const-qualified overload.
+/**
+ * @brief Patches a const non-virtual member function.
+ * @param target The const member function to replace.
+ * @param replacement The function to run instead; it takes `const Class*`.
+ * @return A guard that restores the original code when destroyed.
+ */
 template <typename Class, typename Ret, typename... Args>
 HotpatchGuard hotpatchMethod(Ret (Class::*target)(Args...) const,
                              Ret (*replacement)(const Class *, Args...)) {

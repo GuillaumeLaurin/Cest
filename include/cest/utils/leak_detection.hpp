@@ -130,7 +130,9 @@ inline void *leakAllocateOrThrow(std::size_t size, std::size_t alignment) {
 } // namespace cest::detail
 
 // The replaceable forms of <new>: every allocation and deallocation of the
-// program goes through them.
+// program goes through them, so --detect-leaks can count them.
+
+/// @cond CEST_ALLOCATION_FUNCTIONS
 void *operator new(std::size_t size) {
   return cest::detail::leakAllocateOrThrow(size, 0);
 }
@@ -196,6 +198,7 @@ void operator delete[](void *p, std::align_val_t,
                        const std::nothrow_t &) noexcept {
   cest::detail::leakFree(p);
 }
+/// @endcond
 
 #endif // CEST_UNDER_ALLOCATOR_SANITIZER_
 

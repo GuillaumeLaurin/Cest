@@ -47,6 +47,9 @@
 #define CEST_HAS_TABULATE 0
 #endif
 
+/// @def CEST_HAS_TABULATE
+/// @brief 1 when ConsoleReporter(true) can draw its summary with tabulate.
+
 #if CEST_HAS_TABULATE
 #include <tabulate/table.hpp>
 #endif

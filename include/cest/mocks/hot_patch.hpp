@@ -3,7 +3,8 @@
 // -*-- C++ -*- Header-only
 
 /**
- * @file include/cest/mocks/hot_patch.hpp
+ * @file cest/mocks/hot_patch.hpp
+ * @brief cest::hotpatch(): replaces a free function while a guard lives.
  *
  * Philosophy:
  *  * Overwrites the first instructions of a target function with a jump to a
@@ -14,7 +15,7 @@
  *
  * Windows build notes:
  *  * Build tests with /INCREMENTAL:NO. Incremental linking inserts a thunk
- *    (jmp <real>) at function entry; taking &fn returns the thunk address,
+ *    (`jmp <real>`) at function entry; taking &fn returns the thunk address,
  *    so the patch hits the wrong bytes.
  *  * Build tests with /guard:cf-. Control Flow Guard rejects indirect jumps
  *    to unregistered targets and triggers FAST_FAIL_GUARD_ICALL_CHECK_FAILURE.
@@ -43,7 +44,13 @@
 #define CEST_HOTPATCH_WIN32 0
 #endif
 
+/// @brief 1 when hot-patching works on this platform, else 0.
 #define CEST_HOTPATCH_SUPPORTED (CEST_HOTPATCH_POSIX || CEST_HOTPATCH_WIN32)
+
+/// @def CEST_HOTPATCH_POSIX
+/// @brief 1 on Linux and macOS (mprotect), else 0.
+/// @def CEST_HOTPATCH_WIN32
+/// @brief 1 on Windows (VirtualProtect), else 0.
 
 namespace cest {
 
@@ -57,10 +64,15 @@ namespace detail {
 
 #if defined(__x86_64__) || defined(_M_X64)
 
+/// @brief Bytes overwritten at the start of a patched function.
 constexpr size_t kPatchSize = 12;
 
-// movabs rax, <target>   ; 48 B8 <8 bytes>
-// jmp rax                ; FF E0
+/**
+ * @brief Writes an absolute jump to `target` at `dst`:
+ * `movabs rax, <target>` (48 B8 + 8 bytes), then `jmp rax` (FF E0).
+ * @param dst The start of the patched function; kPatchSize bytes.
+ * @param target Where to jump.
+ */
 inline void writeJump(uint8_t *dst, void *target) {
   dst[0] = 0x48;
   dst[1] = 0xB8;
@@ -72,11 +84,15 @@ inline void writeJump(uint8_t *dst, void *target) {
 
 #elif defined(__aarch64__) || defined(_M_ARM64)
 
+/// @brief Bytes overwritten at the start of a patched function.
 constexpr size_t kPatchSize = 16;
 
-// ldr x16, #8   ; 58000050
-// br  x16       ; D61F0200
-// <8 bytes target address>
+/**
+ * @brief Writes an absolute jump to `target` at `dst`: `ldr x16, #8`
+ * (58000050), `br x16` (D61F0200), then the 8-byte address.
+ * @param dst The start of the patched function; kPatchSize bytes.
+ * @param target Where to jump.
+ */
 inline void writeJump(uint8_t *dst, void *target) {
   const uint32_t ldrX16 = 0x58000050;
   const uint32_t brX16 = 0xD61F0200;
@@ -88,7 +104,10 @@ inline void writeJump(uint8_t *dst, void *target) {
 
 #else
 
+/// @brief No patch on an unsupported architecture.
 constexpr size_t kPatchSize = 0;
+/// @brief Unsupported architecture.
+/// @throws std::runtime_error Always.
 inline void writeJump(uint8_t *, void *) {
   throw std::runtime_error("cest::hotpatch: unsupported architecture");
 }
@@ -101,11 +120,22 @@ inline void writeJump(uint8_t *, void *) {
 
 #if CEST_HOTPATCH_POSIX
 
+/// @brief The size of a memory page.
+/// @return sysconf(_SC_PAGESIZE), read once.
 inline size_t pageSize() {
   static const size_t p = static_cast<size_t>(::sysconf(_SC_PAGESIZE));
   return p;
 }
 
+/**
+ * @brief Makes the pages of [addr, addr + len) writable, runs `fn`, then
+ * makes them executable again. macOS never allows write and execute at
+ * once, so there the pages lose execute while `fn` runs.
+ * @param addr The first byte to write.
+ * @param len The number of bytes.
+ * @param fn Writes the bytes.
+ * @throws std::runtime_error When mprotect fails.
+ */
 template <typename F> inline void withRwx(void *addr, size_t len, F &&fn) {
   const size_t ps = pageSize();
   uintptr_t start = reinterpret_cast<uintptr_t>(addr) & ~(ps - 1);
@@ -134,10 +164,15 @@ template <typename F> inline void withRwx(void *addr, size_t len, F &&fn) {
 }
 
 #if defined(__x86_64__) || defined(_M_X64)
+/// @brief Nothing to do: x86-64's instruction cache is coherent with its
+/// data cache on the same core.
 inline void flushICache(void *, size_t) {
   // x86/x64 instruction cache is coherent with data cache on the same core.
 }
 #else
+/// @brief Flushes the instruction cache for the patched bytes.
+/// @param addr The first patched byte.
+/// @param len The number of bytes.
 inline void flushICache(void *addr, size_t len) {
   __builtin___clear_cache(static_cast<char *>(addr),
                           static_cast<char *>(addr) + len);
@@ -146,6 +181,14 @@ inline void flushICache(void *addr, size_t len) {
 
 #elif CEST_HOTPATCH_WIN32
 
+/**
+ * @brief Makes [addr, addr + len) writable and executable, runs `fn`, then
+ * restores the protection.
+ * @param addr The first byte to write.
+ * @param len The number of bytes.
+ * @param fn Writes the bytes.
+ * @throws std::runtime_error When VirtualProtect fails.
+ */
 template <typename F> inline void withRwx(void *addr, size_t len, F &&fn) {
   DWORD oldProtect = 0;
   if (!::VirtualProtect(addr, len, PAGE_EXECUTE_READWRITE, &oldProtect)) {
@@ -157,6 +200,9 @@ template <typename F> inline void withRwx(void *addr, size_t len, F &&fn) {
   ::VirtualProtect(addr, len, oldProtect, &tmp);
 }
 
+/// @brief Flushes the instruction cache for the patched bytes.
+/// @param addr The first patched byte.
+/// @param len The number of bytes.
 inline void flushICache(void *addr, size_t len) {
   // Required on Windows even on x64: other threads may have prefetched the
   // old bytes, and Microsoft's contract requires the explicit flush.
@@ -171,15 +217,28 @@ inline void flushICache(void *addr, size_t len) {
 // Public API
 // ---------------------------------------------------------------------------
 
+/**
+ * @brief Restores a patched function when destroyed (RAII). Returned by
+ * hotpatch() and hotpatchMethod(); keep it alive while the patch must hold.
+ */
 class HotpatchGuard {
 public:
+  /// @brief A guard that restores nothing.
   HotpatchGuard() = default;
 
+  /// @brief Takes over a patch.
+  /// @param target The patched function.
+  /// @param saved Its original bytes.
   HotpatchGuard(void *target, std::vector<uint8_t> saved)
       : Target(target), Saved(std::move(saved)) {}
 
+  /// @brief Moves the patch into this guard.
+  /// @param o The guard to take it from.
   HotpatchGuard(HotpatchGuard &&o) noexcept { swap(o); }
 
+  /// @brief Swaps the patches of the two guards.
+  /// @param o The other guard.
+  /// @return This guard.
   HotpatchGuard &operator=(HotpatchGuard &&o) noexcept {
     swap(o);
     return *this;
@@ -188,8 +247,10 @@ public:
   HotpatchGuard(const HotpatchGuard &) = delete;
   HotpatchGuard &operator=(const HotpatchGuard &) = delete;
 
+  /// @brief Restores the original code.
   ~HotpatchGuard() { restore(); }
 
+  /// @brief Restores the original code now; later calls do nothing.
   void restore() {
     if (!Target || Saved.empty())
       return;
@@ -213,6 +274,23 @@ private:
   }
 };
 
+/**
+ * @brief Replaces a free function: every call to `target` runs
+ * `replacement` until the guard is destroyed.
+ *
+ * Build with Cest::Mock (or mark `target` with CEST_MOCKABLE under
+ * Cest::MockStrict) so the calls are not inlined.
+ *
+ * @code
+ * int fetchPrice();
+ * int fakePrice() { return 42; }
+ * auto guard = cest::hotpatch(&fetchPrice, &fakePrice);
+ * @endcode
+ *
+ * @param target The function to replace.
+ * @param replacement The function to run instead, with the same signature.
+ * @return A guard that restores `target` when destroyed.
+ */
 template <typename Fn> HotpatchGuard hotpatch(Fn *target, Fn *replacement) {
   void *t = reinterpret_cast<void *>(target);
   void *r = reinterpret_cast<void *>(replacement);
@@ -230,11 +308,16 @@ template <typename Fn> HotpatchGuard hotpatch(Fn *target, Fn *replacement) {
 
 #else // !CEST_HOTPATCH_SUPPORTED
 
+/// @brief Hot-patching is not available on this platform.
 class HotpatchGuard {
 public:
+  /// @brief Does nothing.
   void restore() {}
 };
 
+/// @brief Hot-patching is not available on this platform.
+/// @return Never returns.
+/// @throws std::runtime_error Always.
 template <typename Fn> HotpatchGuard hotpatch(Fn *, Fn *) {
   throw std::runtime_error(
       "cest::hotpatch: runtime patching not compiled in for this platform. "
