@@ -872,6 +872,35 @@ describe("Database", [] {
 - Using it outside a test (for instance in `beforeAll`) throws a clear error.
 - Fixtures nest: an inner `describe` can use its parent's fixture and add its own.
 
+## Global setup and teardown
+
+`beforeAll` and `afterAll` belong to a describe. For work done once for the whole test binary (start a server, create a temporary database, initialise a library), register global hooks at namespace scope, as with Jest's `globalSetup` / `globalTeardown` or GoogleTest's `::testing::Environment`:
+
+```cpp
+CEST_GLOBAL_SETUP([] { gServer = startServer(); });
+CEST_GLOBAL_TEARDOWN([] { gServer.stop(); });
+
+// Or state shared by every test, with its own setUp / tearDown:
+struct Database : cest::GlobalFixture {
+  Connection Db;
+  void setUp() override { Db = connect(":memory:"); }
+  void tearDown() override { Db.close(); }
+};
+CEST_GLOBAL_FIXTURE(Database);
+
+it("reads a row", [] {
+  auto &db = cest::globalFixture<Database>().Db;   // the set-up instance
+  // ...
+});
+```
+
+- **Order:** the setups run in registration order, before the first `beforeAll` or test; the teardowns run after the last test and `afterAll`, in reverse order. A `CEST_GLOBAL_FIXTURE` constructs its object, then calls `setUp`; it calls `tearDown`, then destroys the object. Across source files, the registration order is the order in which C++ initialises them, which the language leaves unspecified: keep hooks that depend on each other in one file.
+- **A setup that throws** fails the run (exit code 3): it prints `cest: global setup at file.cpp:12 failed: <message>` and `cest: no test was run`. The teardowns of the hooks set up before it still run; the others do not.
+- **Teardowns** run even when tests failed or `--bail` stopped the run. A teardown that throws is reported the same way and gives exit code 3 when no test failed.
+- **When they run:** only when a test runs. `--list-tests`, a filter that selects no test, and an empty shard run no global hook. With `--repeat`, they run once per run. `cest::globalFixture<T>()` throws `std::logic_error` outside that window.
+
+**With `--isolate` and `-j`, global hooks run once per process that runs tests, as `beforeAll` does.** The parent process only starts the children and reports, so it runs no hook. With `-j <n>`, each of the `n` workers runs the setups before its first test and the teardowns after its last one. With `--isolate`, every test's child runs them, so a slow setup is paid once per test. State cannot be shared between processes this way: when the children need one server, start it outside the tests (a CTest fixture, a script) and pass its address in the environment.
+
 ## Mocking
  
 There are three paths — they solve different problems and trade portability for power.
