@@ -29,8 +29,8 @@ struct alignas(64) Aligned {
 int *GFromBefore = new int(3); // Allocated before any test.
 // Sizes no allocator can give, opaque so that the compiler does not reject
 // the calls that use them.
-volatile std::size_t GTooLarge = SIZE_MAX - 8;
-volatile std::size_t GHalfMemory = SIZE_MAX / 2;
+[[maybe_unused]] volatile std::size_t GTooLarge = SIZE_MAX - 8;
+[[maybe_unused]] volatile std::size_t GHalfMemory = SIZE_MAX / 2;
 int *GShared = nullptr; // Allocated in beforeEach, freed in afterEach.
 
 } // namespace
