@@ -6571,7 +6571,10 @@ private:
   // Timeouts: the effective timeout of each open suite, and the watchdog.
   std::chrono::milliseconds DefaultTimeout{0};
   std::vector<std::chrono::milliseconds> SuiteTimeouts;
-  std::thread Watchdog;
+  /// Never destroyed while it runs: a test (or a death test's child) that
+  /// calls exit() would otherwise destroy a joinable std::thread, which
+  /// calls std::terminate. Deleted by stopWatchdog, after the join.
+  std::thread *Watchdog = nullptr;
   std::mutex WatchMutex;
   std::condition_variable WatchChanged;
   bool WatchArmed = false;
@@ -6969,7 +6972,7 @@ private:
   void startWatchdog() {
     WatchStop = false;
     WatchArmed = false;
-    Watchdog = std::thread([this]() {
+    Watchdog = new std::thread([this]() {
       std::unique_lock<std::mutex> lock(WatchMutex);
       while (!WatchStop) {
         if (!WatchArmed) {
@@ -6990,7 +6993,9 @@ private:
       WatchStop = true;
     }
     WatchChanged.notify_all();
-    Watchdog.join();
+    Watchdog->join();
+    delete Watchdog;
+    Watchdog = nullptr;
   }
 
   void armWatchdog(std::chrono::steady_clock::time_point start,
