@@ -3,8 +3,10 @@
 #include "cest/core.hpp"
 
 #include <cmath>
+#include <csignal>
 #include <cstdint>
 #include <future>
+#include <iterator>
 #include <limits>
 #include <optional>
 #include <stdexcept>
@@ -196,6 +198,24 @@ TEST_SUITE("edge cases") {
     });
   });
 
+  cest::describe("workspace-relative paths", []() {
+    cest::it("strip the workspace only at a directory boundary", []() {
+      using cest::reporters::GitHubReporter;
+      cest::expect(GitHubReporter::relativeTo("/w/src/a.cpp", "/w//"))
+          .toBe(std::string("src/a.cpp"));
+      cest::expect(GitHubReporter::relativeTo("C:\\w\\a.cpp", "C:\\w"))
+          .toBe(std::string("a.cpp"));
+      cest::expect(GitHubReporter::relativeTo("/wx/a.cpp", "/w"))
+          .toBe(std::string("/wx/a.cpp"));
+      cest::expect(GitHubReporter::relativeTo("/w", "/w"))
+          .toBe(std::string("/w"));
+      cest::expect(GitHubReporter::relativeTo("/v/a.cpp", "/w"))
+          .toBe(std::string("/v/a.cpp"));
+      cest::expect(GitHubReporter::relativeTo("a.cpp", ""))
+          .toBe(std::string("a.cpp"));
+    });
+  });
+
   cest::describe("failure locations", []() {
     using cest::reporters::RecordReporter;
 
@@ -224,6 +244,54 @@ TEST_SUITE("edge cases") {
           RecordReporter::splitLocation("soft\n  at a.cpp:3\nhard failure");
       cest::expect(where.has_value()).toBe(true);
       cest::expect(text).toBe(std::string("soft\n  at a.cpp:3\nhard failure"));
+    });
+  });
+
+  cest::describe("process names", []() {
+    cest::it("name every signal a child can die of", []() {
+      using cest::utils::signalName;
+#if defined(_WIN32)
+      const int signals[] = {2, 4, 8, 11, 15, 22};
+      const char *names[] = {"SIGINT",  "SIGILL",  "SIGFPE",
+                             "SIGSEGV", "SIGTERM", "SIGABRT"};
+#else
+      const int signals[] = {SIGSEGV, SIGABRT, SIGFPE, SIGILL,
+                             SIGBUS,  SIGKILL, SIGTERM, SIGINT};
+      const char *names[] = {"SIGSEGV", "SIGABRT", "SIGFPE",  "SIGILL",
+                             "SIGBUS",  "SIGKILL", "SIGTERM", "SIGINT"};
+#endif
+      for (std::size_t i = 0; i < std::size(signals); ++i)
+        cest::expect(signalName(signals[i])).toBe(std::string(names[i]));
+      cest::expect(signalName(77)).toBe(std::string("signal 77"));
+    });
+
+#if defined(_WIN32)
+    cest::it("name the Windows exceptions", []() {
+      using cest::utils::exceptionName;
+      for (const std::uint32_t code :
+           {0xC0000005u, 0xC00000FDu, 0xC0000094u, 0xC000001Du, 0xC0000409u,
+            0xC0000374u, 0x80000003u})
+        cest::expect(exceptionName(code).find("(0x") != std::string::npos)
+            .toBe(true);
+      cest::expect(exceptionName(0xC0001234u).find('('))
+          .toBe(std::string::npos);
+    });
+#endif
+  });
+
+  cest::describe("more command line errors", []() {
+    cest::it("reject non-numeric counts", []() {
+      const auto parse = [](std::vector<std::string> args) {
+        std::vector<const char *> argv{"cest"};
+        for (const auto &a : args)
+          argv.push_back(a.c_str());
+        return cest::cli::parse(static_cast<int>(argv.size()), argv.data());
+      };
+      cest::expect(parse({"--cest-death-child=x"}).Error.empty()).toBe(false);
+      cest::expect(parse({"--repeat=x"}).Error.empty()).toBe(false);
+      cest::expect(parse({"--exclude", "a"}).Error.empty()).toBe(true);
+      cest::expect(parse({"--reporter=junit", "--output=a.xml"}).Error.empty())
+          .toBe(true);
     });
   });
 
