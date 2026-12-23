@@ -4,6 +4,7 @@
 #include "cest/types.hpp"
 
 #include <chrono>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -26,6 +27,9 @@ struct TestCase {
   bool ExpectFail = false;
   /// Its own tags, then (once the run starts) those of its describes.
   std::vector<std::string> Tags{};
+  /// Check this test for leaks (CEST_LEAK_DETECTION); empty = the
+  /// command line's (--detect-leaks).
+  std::optional<bool> DetectLeaks{};
 };
 
 } // namespace utils

@@ -419,6 +419,29 @@ TEST_SUITE("Command line") {
     });
   });
 
+  cest::describe("--detect-leaks", []() {
+    cest::it("is off by default", []() {
+      cest::expect(parseArgs({}).DetectLeaks).toBe(false);
+      cest::expect(parseArgs({"--detect-leaks"}).DetectLeaks).toBe(true);
+    });
+
+    cest::it("describes leaks with plurals", []() {
+      cest::expect(cest::detail::describeLeaks({1, 1}))
+          .toBe(std::string("leaked 1 allocation, 1 byte, during the test"));
+      cest::expect(cest::detail::describeLeaks({2, 96}))
+          .toBe(std::string("leaked 2 allocations, 96 bytes, during the test"));
+    });
+
+    cest::it("counts nothing without CEST_LEAK_DETECTION", []() {
+      cest::detail::beginLeakWindow();
+      auto *p = new int(1);
+      const auto report = cest::detail::endLeakWindow();
+      delete p;
+      cest::expect(report.Count).toBe(0LL);
+      cest::expect(cest::detail::GLeakCounters.Installed.load()).toBe(false);
+    });
+  });
+
   cest::describe("--property-cases", []() {
     cest::it("reads a count and rejects zero and non-numbers", []() {
       cest::expect(parseArgs({}).PropertyCases).toBe(0LL);

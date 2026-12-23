@@ -969,6 +969,42 @@ it("reads a row", [] {
 
 **With `--isolate` and `-j`, global hooks run once per process that runs tests, as `beforeAll` does.** The parent process only starts the children and reports, so it runs no hook. With `-j <n>`, each of the `n` workers runs the setups before its first test and the teardowns after its last one. With `--isolate`, every test's child runs them, so a slow setup is paid once per test. State cannot be shared between processes this way: when the children need one server, start it outside the tests (a CTest fixture, a script) and pass its address in the environment.
 
+## Leak detection
+
+A test that leaks memory passes unless a sanitizer build runs. As in CppUTest, Cest can count the allocations of each test and fail the ones that do not free them:
+
+```cpp
+#define CEST_MAIN
+#define CEST_LEAK_DETECTION   // in one source file of the test binary, like CEST_MAIN
+#include <cest.hpp>
+```
+
+```
+my_tests --detect-leaks
+```
+
+```text
+✗ parser.keeps no state (3 ms)
+  leaked 2 allocations, 96 bytes, during the test
+```
+
+```cpp
+it("frees its buffers", fn, {.DetectLeaks = true});    // checked even without --detect-leaks
+it("caches on purpose", fn, {.DetectLeaks = false});   // never checked
+```
+
+- **How it counts:** `CEST_LEAK_DETECTION` replaces the global `operator new` and `operator delete`, all forms (array, aligned, nothrow, sized). A test is charged for the blocks allocated during its `beforeEach`, body and `afterEach` and not freed by the end of its `afterEach`. Memory allocated before the test and freed in it does not hide a leak. The summary gives counts and bytes, not where the blocks were allocated.
+- **Off by default, free when off:** without `CEST_LEAK_DETECTION`, nothing is replaced. With it but without `--detect-leaks`, each allocation still carries a small header, and only tests with `{.DetectLeaks = true}` are checked. `--detect-leaks` without `CEST_LEAK_DETECTION` prints a warning and checks nothing.
+- **A failing test** is reported with its failure, not with a leak: its failure message itself is allocated during the test.
+- **With `--isolate` and `-j`,** each child or worker checks its own tests.
+
+**Caveats:**
+
+- **Other threads:** the count is global. A background thread (a logger, a thread pool started by the test) that allocates while a test runs and frees later makes that test look leaky. Join your threads before the test ends, or opt the test out.
+- **First-use caches:** a function-local `static`, a lazily built singleton or a stream buffer created during the test stays allocated, and counts as a leak in the first test that triggers it. Initialise it in a global setup (see "Global setup and teardown") or opt the test out.
+- **Sanitizers:** AddressSanitizer, ThreadSanitizer and MemorySanitizer replace `operator new` themselves, so `CEST_LEAK_DETECTION` does nothing in those builds, and `--detect-leaks` says so. AddressSanitizer's own LeakSanitizer reports leaks there, at exit.
+- **Memory crossing DLLs:** on Windows, a block allocated by a DLL with its own `operator new` and freed by the test binary (or the reverse) does not go through the same functions. Keep allocation and deallocation in the same module, as Windows already requires.
+
 ## Mocking
  
 There are three paths — they solve different problems and trade portability for power.
