@@ -16,6 +16,7 @@ function(cest_sources out_headers)
     cest/reporters/json_reporter.hpp
     cest/reporters/tap_reporter.hpp
     cest/utils/test_path.hpp
+    cest/utils/type_name.hpp
     cest/utils/ordering.hpp
     cest/utils/failure_cache.hpp
     cest/utils/process.hpp

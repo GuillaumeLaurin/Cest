@@ -16,6 +16,8 @@
  * `==`.
  */
 
+#include "cest/utils/type_name.hpp"
+
 #include <functional>
 #include <ostream>
 #include <string>
@@ -34,44 +36,6 @@ struct ArgMatcherBase {};
 template <typename T>
 inline constexpr bool IsArgMatcher =
     std::is_base_of_v<ArgMatcherBase, std::decay_t<T>>;
-
-/// A readable name for `T`, taken from the compiler's function signature:
-/// `int`, `std::string`, `my::Order`.
-template <typename T> std::string typeName() {
-  if constexpr (std::is_same_v<T, std::string>) {
-    return "std::string";
-  } else if constexpr (std::is_same_v<T, std::string_view>) {
-    return "std::string_view";
-  } else {
-#if defined(_MSC_VER) && !defined(__clang__)
-    std::string_view name = __FUNCSIG__;
-    const std::string_view start = "typeName<";
-    const std::string_view end = ">(void)";
-#else
-    std::string_view name = __PRETTY_FUNCTION__;
-    const std::string_view start = "T = ";
-    const std::string_view end = "]";
-#endif
-    const auto from = name.find(start);
-    if (from == std::string_view::npos)
-      return "T";
-    name.remove_prefix(from + start.size());
-    const auto to = name.rfind(end);
-    if (to != std::string_view::npos)
-      name = name.substr(0, to);
-    // GCC: "int; std::string = ..." when the signature has more parameters.
-    const auto semicolon = name.find(';');
-    if (semicolon != std::string_view::npos)
-      name = name.substr(0, semicolon);
-    std::string out(name);
-    for (const char *prefix : {"class ", "struct ", "enum "}) {
-      const std::string p(prefix);
-      if (out.rfind(p, 0) == 0)
-        out.erase(0, p.size());
-    }
-    return out;
-  }
-}
 
 } // namespace detail
 
@@ -99,7 +63,7 @@ public:
   }
 
   std::string description() const {
-    return "any<" + detail::typeName<T>() + ">";
+    return "any<" + ::cest::TypeName<T>::name() + ">";
   }
 
   friend std::ostream &operator<<(std::ostream &os, const AnyMatcher &m) {

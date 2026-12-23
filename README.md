@@ -625,6 +625,34 @@ describe.each<std::string>({"sqlite", "postgres"})
 - **Duplicate names.** Give each row a different name, usually by using its values. Two tests with the same name in the same `describe` both run, but `--filter`, `--exact` and the failure cache cannot tell them apart. Cest prints a warning when that happens, for `it.each` rows and plain `it` alike.
 - `.skip` and `.only` are not available on `it.each` yet. Wrap the table in a `describe.skip` or `describe.only` instead.
 
+### Typed tests
+
+`it.each` takes values. To run the same test for several **types**, as with GoogleTest's `TYPED_TEST` or Catch2's `TEMPLATE_TEST_CASE`, give the types to `forTypes` and write the test as a template lambda:
+
+```cpp
+it.forTypes<int, long, double>("adds zero", []<typename T>() {
+  expect(add(T{1}, T{0})).toBe(T{1});
+});
+
+describe.forTypes<std::vector<int>, std::deque<int>>("container", []<typename C>() {
+  it("starts empty", [] { expect(C{}.size()).toBe(0u); });
+});
+
+using Numbers = std::tuple<int, float>;
+it.forTypes<Numbers>("halves", []<typename T>() { /* ... */ });   // a tuple gives its types
+```
+
+- **Names:** one test (or `describe`) per type, named with it: `adds zero <int>`, `container <std::vector<int>>.starts empty`. A failure therefore names the type.
+- **Readable names:** type names come from the compiler, without the `class ` / `struct ` that MSVC adds. Specialise `cest::TypeName` for a shorter one. The argument matchers (`any<T>()`) use it too:
+
+  ```cpp
+  template <> struct cest::TypeName<Matrix<float, 4>> {
+    static std::string name() { return "Matrix4f"; }
+  };
+  ```
+
+- **Ordinary tests:** the tests registered are like any other. `--filter`, `--list-tests`, `--shard`, `-j` and tags all apply, and `it.forTypes` takes the same options as `it` (`{.Timeout = 500ms}`).
+
 ## Skipping tests and suites
 
 Both `it` and `describe` support a `.skip()` call that marks a test or an entire suite as skipped. Skipped items appear in yellow in the output and are counted separately — they do not affect the pass/fail result.

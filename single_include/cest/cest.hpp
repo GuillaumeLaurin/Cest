@@ -3118,6 +3118,90 @@ inline std::string joinTestPath(const std::string &prefix,
 #endif // CEST_UTILS_TEST_PATH_HPP
 // ---- end include/cest/utils/test_path.hpp ----
 
+// ---- begin include/cest/utils/type_name.hpp ----
+#ifndef CEST_UTILS_TYPE_NAME_HPP
+#define CEST_UTILS_TYPE_NAME_HPP
+
+#include <cctype>
+#include <string>
+#include <string_view>
+#include <type_traits>
+
+namespace cest {
+
+namespace detail {
+
+/// `name` without the `class `, `struct ` and `enum ` that MSVC writes
+/// before every class type, also inside template arguments.
+inline std::string stripTypeKeywords(std::string name) {
+  for (const char *keyword : {"class ", "struct ", "enum "}) {
+    const std::string k(keyword);
+    std::size_t at = 0;
+    while ((at = name.find(k, at)) != std::string::npos) {
+      const bool wordStart =
+          at == 0 || !(std::isalnum(static_cast<unsigned char>(name[at - 1])) ||
+                       name[at - 1] == '_');
+      if (wordStart)
+        name.erase(at, k.size());
+      else
+        at += k.size();
+    }
+  }
+  return name;
+}
+
+/// A readable name for `T`, taken from the compiler's function signature:
+/// `int`, `std::string`, `my::Order`.
+template <typename T> std::string typeName() {
+  if constexpr (std::is_same_v<T, std::string>) {
+    return "std::string";
+  } else if constexpr (std::is_same_v<T, std::string_view>) {
+    return "std::string_view";
+  } else {
+#if defined(_MSC_VER) && !defined(__clang__)
+    std::string_view name = __FUNCSIG__;
+    const std::string_view start = "typeName<";
+    const std::string_view end = ">(void)";
+#else
+    std::string_view name = __PRETTY_FUNCTION__;
+    const std::string_view start = "T = ";
+    const std::string_view end = "]";
+#endif
+    const auto from = name.find(start);
+    if (from == std::string_view::npos)
+      return "T";
+    name.remove_prefix(from + start.size());
+    const auto to = name.rfind(end);
+    if (to != std::string_view::npos)
+      name = name.substr(0, to);
+    // GCC: "int; std::string = ..." when the signature has more parameters.
+    const auto semicolon = name.find(';');
+    if (semicolon != std::string_view::npos)
+      name = name.substr(0, semicolon);
+    return stripTypeKeywords(std::string(name));
+  }
+}
+
+} // namespace detail
+
+/**
+ * @brief The name of `T` in typed test names (`it.forTypes`) and in
+ *        argument matcher descriptions. Specialise it for a shorter or
+ *        more readable name:
+ *
+ *     template <> struct cest::TypeName<my::Matrix<float, 4>> {
+ *       static std::string name() { return "Matrix4f"; }
+ *     };
+ */
+template <typename T> struct TypeName {
+  static std::string name() { return detail::typeName<T>(); }
+};
+
+} // namespace cest
+
+#endif // CEST_UTILS_TYPE_NAME_HPP
+// ---- end include/cest/utils/type_name.hpp ----
+
 // ---- begin include/cest/utils/ordering.hpp ----
 #ifndef CEST_UTILS_ORDERING_HPP
 #define CEST_UTILS_ORDERING_HPP
@@ -7427,6 +7511,33 @@ void invokeRow(const Fn &fn, const Row &row) {
 
 } // namespace detail
 
+namespace detail {
+
+/// A typed test's name: `adds zero <int>`.
+template <typename T> std::string typedName(const std::string &name) {
+  return name + " <" + ::cest::TypeName<T>::name() + ">";
+}
+
+/// Call `visit.template operator()<T>()` for each of Ts, or for each type
+/// of a single std::tuple<...>.
+template <typename... Ts> struct TypeVisitor {
+  template <typename Visit> static void run(Visit &visit) {
+    (visit.template operator()<Ts>(), ...);
+  }
+};
+template <typename... Ts> struct TypeVisitor<std::tuple<Ts...>> {
+  template <typename Visit> static void run(Visit &visit) {
+    (visit.template operator()<Ts>(), ...);
+  }
+};
+
+template <typename... Ts, typename Visit> void forEachType(Visit visit) {
+  static_assert(sizeof...(Ts) > 0, "forTypes needs at least one type");
+  TypeVisitor<Ts...>::run(visit);
+}
+
+} // namespace detail
+
 /// The options of one test: `it(name, fn, {.Timeout = 500ms})`.
 struct TestOptions {
   /// Fail the test when it (with its beforeEach / afterEach) runs longer.
@@ -7513,6 +7624,22 @@ public:
     Runner::instance().expectLastTestToFail();
   }
 
+  /**
+   * @brief One test per type: `it.forTypes<int, double>("adds zero",
+   *        []<typename T>() { ... })` registers "adds zero <int>" and
+   *        "adds zero <double>". A single `std::tuple<...>` gives its types.
+   *        See README, "Typed tests".
+   */
+  template <typename... Ts, typename Fn>
+  void forTypes(const std::string &name, Fn fn,
+                const TestOptions &options = {}) {
+    detail::forEachType<Ts...>([&]<typename T>() {
+      (*this)(
+          detail::typedName<T>(name), [fn]() { fn.template operator()<T>(); },
+          options);
+    });
+  }
+
   /// One test per row: `it.each<Row>({...})("name {0}", fn)`. See README,
   /// "Parameterized tests".
   template <typename Row> Each<Row, false> each(std::vector<Row> rows) const {
@@ -7536,6 +7663,17 @@ public:
 
 class Describe : public cest::methods::Block {
 public:
+  /// One describe block per type, like It::forTypes: `describe.forTypes<
+  /// std::vector<int>, std::deque<int>>("container", []<typename C>() {
+  /// ... })`.
+  template <typename... Ts, typename Fn>
+  void forTypes(const std::string &name, Fn fn) {
+    detail::forEachType<Ts...>([&]<typename T>() {
+      (*this)(detail::typedName<T>(name),
+              [fn]() { fn.template operator()<T>(); });
+    });
+  }
+
   /// One describe block per row: `describe.each<Row>({...})("{0}", fn)`.
   template <typename Row> Each<Row, true> each(std::vector<Row> rows) const {
     return Each<Row, true>(std::move(rows));
@@ -8129,6 +8267,7 @@ Fixture<T> fixture(typename Fixture<T>::Factory factory,
  * `==`.
  */
 
+
 #include <functional>
 #include <ostream>
 #include <string>
@@ -8147,44 +8286,6 @@ struct ArgMatcherBase {};
 template <typename T>
 inline constexpr bool IsArgMatcher =
     std::is_base_of_v<ArgMatcherBase, std::decay_t<T>>;
-
-/// A readable name for `T`, taken from the compiler's function signature:
-/// `int`, `std::string`, `my::Order`.
-template <typename T> std::string typeName() {
-  if constexpr (std::is_same_v<T, std::string>) {
-    return "std::string";
-  } else if constexpr (std::is_same_v<T, std::string_view>) {
-    return "std::string_view";
-  } else {
-#if defined(_MSC_VER) && !defined(__clang__)
-    std::string_view name = __FUNCSIG__;
-    const std::string_view start = "typeName<";
-    const std::string_view end = ">(void)";
-#else
-    std::string_view name = __PRETTY_FUNCTION__;
-    const std::string_view start = "T = ";
-    const std::string_view end = "]";
-#endif
-    const auto from = name.find(start);
-    if (from == std::string_view::npos)
-      return "T";
-    name.remove_prefix(from + start.size());
-    const auto to = name.rfind(end);
-    if (to != std::string_view::npos)
-      name = name.substr(0, to);
-    // GCC: "int; std::string = ..." when the signature has more parameters.
-    const auto semicolon = name.find(';');
-    if (semicolon != std::string_view::npos)
-      name = name.substr(0, semicolon);
-    std::string out(name);
-    for (const char *prefix : {"class ", "struct ", "enum "}) {
-      const std::string p(prefix);
-      if (out.rfind(p, 0) == 0)
-        out.erase(0, p.size());
-    }
-    return out;
-  }
-}
 
 } // namespace detail
 
@@ -8212,7 +8313,7 @@ public:
   }
 
   std::string description() const {
-    return "any<" + detail::typeName<T>() + ">";
+    return "any<" + ::cest::TypeName<T>::name() + ">";
   }
 
   friend std::ostream &operator<<(std::ostream &os, const AnyMatcher &m) {
