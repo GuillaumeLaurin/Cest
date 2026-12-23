@@ -41,6 +41,9 @@ and Windows, found by new CI jobs.
   hot-patching works).
 - `hotpatch()` reports an unsupported architecture as such, instead of
   "VirtualProtect RWX failed" or "mprotect RWX failed".
+- `Cest::Cest` links `Threads::Threads` (and the installed package finds
+  it): timeouts, asynchronous tests and `-j` workers use threads, which do
+  not link without `-pthread` on FreeBSD.
 - The root `vcpkg.json` said 0.9.0; it follows the project version.
 
 ## [1.0.0] - 2026-12-23

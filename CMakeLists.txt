@@ -103,6 +103,12 @@ if(CEST_WITH_TABULATE)
   cest_find_package(tabulate CONFIG REQUIRED)
 endif()
 
+# Timeouts, asynchronous tests and -j workers use threads. libc holds them on
+# Windows, macOS and recent glibc, but not everywhere (FreeBSD needs
+# -pthread).
+set(THREADS_PREFER_PTHREAD_FLAG ON)
+cest_find_package(Threads REQUIRED)
+
 # ---
 
 add_library(${Cest_target} INTERFACE)
@@ -115,6 +121,8 @@ add_library(${MockStrict_target} INTERFACE)
 add_library(${Cest_ns}::${MockStrict_target} ALIAS ${MockStrict_target})
 
 # ---
+
+target_link_libraries(${Cest_target} INTERFACE Threads::Threads)
 
 # Always say which: the headers otherwise look for tabulate on the include
 # path (see console_reporter.hpp).
