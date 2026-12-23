@@ -159,6 +159,7 @@ typedef struct Regex {
 
 #include <chrono>
 #include <string>
+#include <vector>
 
 namespace cest {
 
@@ -177,6 +178,8 @@ struct TestCase {
   bool Todo = false;
   /// `it.failing`: expected to fail. A failure passes it, a pass fails it.
   bool ExpectFail = false;
+  /// Its own tags, then (once the run starts) those of its describes.
+  std::vector<std::string> Tags{};
 };
 
 } // namespace utils
@@ -210,6 +213,8 @@ struct Suite {
   bool IsTestSuiteRoot = false;
   /// Default timeout of its tests and nested describes; 0 = inherited.
   std::chrono::milliseconds Timeout{0};
+  /// cest::setTags: inherited by its tests and nested describes.
+  std::vector<std::string> Tags{};
 };
 
 } // namespace utils
@@ -1918,8 +1923,11 @@ struct Options {
   std::string Output;            ///< `--output=<file>` (junit default path).
   long long SlowThresholdMs = 0; ///< `--slow-threshold=<ms>`, 0 = disabled.
   std::string Filter;            ///< `--filter=<pattern>`, empty = no filter.
-  bool Regex = false;            ///< `-e` / `--regex`: Filter is a regex.
-  std::string Exact;             ///< `--exact=<path>`, empty = not given.
+  std::string Exclude;           ///< `--exclude=<pattern>`, empty = none.
+  std::vector<std::string> Tags; ///< `--tag=<tag>`, repeatable.
+  std::vector<std::string> ExcludedTags; ///< `--exclude-tag=<tag>`.
+  bool Regex = false;                 ///< `-e` / `--regex`: Filter is a regex.
+  std::string Exact;                  ///< `--exact=<path>`, empty = not given.
   ListFormat List = ListFormat::None; ///< `--list-tests[=text|json]`.
   /// `--shard=<index>/<total>`, or CEST_SHARD_INDEX and CEST_TOTAL_SHARDS.
   /// 0 / 0 = no sharding; otherwise 1 <= ShardIndex <= ShardTotal.
@@ -1976,8 +1984,14 @@ inline const char *usage() {
          "  --filter=<pattern>          Run only tests whose full path\n"
          "                              (describe.describe.it) contains "
          "<pattern>\n"
-         "  -e, --regex                 Treat --filter as a regular "
-         "expression\n"
+         "  --exclude=<pattern>         Leave out the tests whose full path "
+         "contains <pattern>\n"
+         "  -e, --regex                 Treat --filter and --exclude as "
+         "regular expressions\n"
+         "  --tag=<tag>                 Run only the tests with this tag "
+         "(repeatable)\n"
+         "  --exclude-tag=<tag>         Leave out the tests with this tag "
+         "(repeatable)\n"
          "  --exact=<path>              Run only the test whose full path is\n"
          "                              exactly <path> (no pattern, no regex)\n"
          "  --list-tests[=text|json]    Print the tests that would run, one\n"
@@ -2274,7 +2288,8 @@ inline Options parse(int argc, const char *const *argv) {
     } else if (name == "reporter" || name == "output" ||
                name == "slow-threshold" || name == "filter" || name == "seed" ||
                name == "cache-path" || name == "exact" || name == "jobs" ||
-               name == "snapshot-dir") {
+               name == "snapshot-dir" || name == "exclude" || name == "tag" ||
+               name == "exclude-tag") {
       if (i + 1 >= argc) {
         opts.Error = "option '--" + name + "' requires a value";
         return opts;
@@ -2316,6 +2331,18 @@ inline Options parse(int argc, const char *const *argv) {
                      value + "'";
         return opts;
       }
+    } else if (name == "exclude") {
+      if (value.empty()) {
+        opts.Error = "'--exclude' requires a pattern";
+        return opts;
+      }
+      opts.Exclude = value;
+    } else if (name == "tag" || name == "exclude-tag") {
+      if (value.empty()) {
+        opts.Error = "'--" + name + "' requires a tag";
+        return opts;
+      }
+      (name == "tag" ? opts.Tags : opts.ExcludedTags).push_back(value);
     } else if (name == "filter") {
       if (value.empty()) {
         opts.Error = "'--filter' requires a pattern";
@@ -2428,8 +2455,8 @@ inline Options parse(int argc, const char *const *argv) {
     }
   }
 
-  if (opts.Regex && opts.Filter.empty()) {
-    opts.Error = "'--regex' requires '--filter'";
+  if (opts.Regex && opts.Filter.empty() && opts.Exclude.empty()) {
+    opts.Error = "'--regex' requires '--filter' or '--exclude'";
     return opts;
   }
 
@@ -5529,12 +5556,13 @@ public:
 
   /// One test that would run, as listTests() reports it.
   struct ListedTest {
-    std::string Path;     ///< Full path: "describe.describe.it".
-    std::string File;     ///< Source file of its TEST_SUITE.
-    bool Skipped = false; ///< `.skip`, or inside a skipped describe.
-    bool Focused = false; ///< Selected by focus mode (`.only`).
-    bool Todo = false;    ///< `it.todo`.
-    bool Failing = false; ///< `it.failing`.
+    std::string Path;                ///< Full path: "describe.describe.it".
+    std::string File;                ///< Source file of its TEST_SUITE.
+    bool Skipped = false;            ///< `.skip`, or inside a skipped describe.
+    bool Focused = false;            ///< Selected by focus mode (`.only`).
+    bool Todo = false;               ///< `it.todo`.
+    bool Failing = false;            ///< `it.failing`.
+    std::vector<std::string> Tags{}; ///< Its own and inherited tags.
   };
 
   /**
@@ -5570,7 +5598,11 @@ public:
          << "\", \"skipped\": " << (t.Skipped ? "true" : "false")
          << ", \"focused\": " << (t.Focused ? "true" : "false")
          << ", \"todo\": " << (t.Todo ? "true" : "false")
-         << ", \"failing\": " << (t.Failing ? "true" : "false") << "}";
+         << ", \"failing\": " << (t.Failing ? "true" : "false")
+         << ", \"tags\": [";
+      for (std::size_t j = 0; j < t.Tags.size(); ++j)
+        os << (j == 0 ? "\"" : ", \"") << detail::jsonEscape(t.Tags[j]) << '"';
+      os << "]}";
     }
     os << (tests.empty() ? "" : "\n") << "]}\n";
   }
@@ -5715,6 +5747,36 @@ public:
     DefaultTimeout = timeout;
   }
 
+  /**
+   * @brief Leave out the tests whose full path matches `pattern`, with the
+   *        same matching as setFilter. Applied after the filter.
+   * @throws std::regex_error if `useRegex` is set and `pattern` is invalid.
+   */
+  void setExclude(const std::string &pattern, bool useRegex = false) {
+    ExcludePattern = pattern;
+    ExcludeRegex = useRegex ? std::regex(pattern) : std::regex();
+    ExcludeIsRegex = useRegex;
+  }
+
+  /// --tag / --exclude-tag: run only the tests with one of `included`
+  /// (when not empty), and none of `excluded`.
+  void setTagFilter(std::vector<std::string> included,
+                    std::vector<std::string> excluded) {
+    IncludedTags = std::move(included);
+    ExcludedTags = std::move(excluded);
+  }
+
+  /// cest::setTags: tags of the describe being registered.
+  void addSuiteTags(const std::vector<std::string> &tags) {
+    auto &own = currentSuite().Tags;
+    own.insert(own.end(), tags.begin(), tags.end());
+  }
+
+  void setLastTestTags(const std::vector<std::string> &tags) {
+    auto &own = currentSuite().Tests.back().Tags;
+    own.insert(own.end(), tags.begin(), tags.end());
+  }
+
   /// cest::setTimeout: the default timeout of the describe being registered.
   void setSuiteTimeout(std::chrono::milliseconds timeout) {
     currentSuite().Timeout = timeout;
@@ -5764,9 +5826,21 @@ public:
         return ExitNothingRan;
       }
     }
+    if (!opts.Exclude.empty()) {
+      try {
+        setExclude(opts.Exclude, opts.Regex);
+      } catch (const std::regex_error &e) {
+        std::cerr << "cest: invalid regular expression '" << opts.Exclude
+                  << "': " << e.what() << "\n";
+        return ExitNothingRan;
+      }
+    }
+    setTagFilter(opts.Tags, opts.ExcludedTags);
 
     if (opts.List != cli::ListFormat::None) {
-      const bool narrowed = !opts.Filter.empty() || !opts.Exact.empty();
+      const bool narrowed = !opts.Filter.empty() || !opts.Exact.empty() ||
+                            !opts.Exclude.empty() || !opts.Tags.empty() ||
+                            !opts.ExcludedTags.empty();
       const auto tests = listTests();
       printTests(std::cout, tests, opts.List);
       if (EmptyShard)
@@ -6052,6 +6126,11 @@ private:
   bool EmptyShard = false;
   bool FilterIsRegex = false;
   std::regex FilterRegex;
+  std::string ExcludePattern; ///< --exclude.
+  bool ExcludeIsRegex = false;
+  std::regex ExcludeRegex;
+  std::vector<std::string> IncludedTags; ///< --tag.
+  std::vector<std::string> ExcludedTags; ///< --exclude-tag.
 
   utils::Suite Root;
   std::vector<utils::Suite> Stack;
@@ -6980,11 +7059,38 @@ private:
   /// exclude. `filtering` is set when any of them applies.
   void narrowTree(const std::set<std::string> &failedBefore, bool &filtering,
                   int &excluded) {
+    resolveTags(Root, {});
+
     if (!FilterPattern.empty()) {
       filtering = true;
       excluded += applyFilter(Root, "", [this](const std::string &path) {
         return matchesFilter(path);
       });
+    }
+
+    if (!ExcludePattern.empty()) {
+      filtering = true;
+      excluded += applyFilter(Root, "", [this](const std::string &path) {
+        return ExcludeIsRegex ? !std::regex_search(path, ExcludeRegex)
+                              : path.find(ExcludePattern) == std::string::npos;
+      });
+    }
+
+    if (!IncludedTags.empty() || !ExcludedTags.empty()) {
+      filtering = true;
+      excluded += applyTestFilter(
+          Root, "", [this](const std::string &, const utils::TestCase &t) {
+            const auto has = [&t](const std::vector<std::string> &tags) {
+              for (const auto &tag : tags)
+                if (std::find(t.Tags.begin(), t.Tags.end(), tag) !=
+                    t.Tags.end())
+                  return true;
+              return false;
+            };
+            // --exclude-tag wins over --tag.
+            return !has(ExcludedTags) &&
+                   (IncludedTags.empty() || has(IncludedTags));
+          });
     }
 
     if (!WorkerPaths.empty()) {
@@ -7032,10 +7138,27 @@ private:
       if (HasFocus && !s.Skipped && !s.Focussed && !t.Focussed)
         continue;
       out.push_back({utils::joinTestPath(path, t.Name), suiteFile, t.Skipped,
-                     HasFocus, t.Todo, t.ExpectFail});
+                     HasFocus, t.Todo, t.ExpectFail, t.Tags});
     }
     for (const auto &c : s.Children)
       collectTests(c, path, suiteFile, out);
+  }
+
+  /// Give each test the tags of its describes, after its own, once each.
+  static void resolveTags(utils::Suite &s,
+                          const std::vector<std::string> &inherited) {
+    std::vector<std::string> tags = inherited;
+    const auto merge = [](std::vector<std::string> &into,
+                          const std::vector<std::string> &from) {
+      for (const auto &tag : from)
+        if (std::find(into.begin(), into.end(), tag) == into.end())
+          into.push_back(tag);
+    };
+    merge(tags, s.Tags);
+    for (auto &t : s.Tests)
+      merge(t.Tags, tags);
+    for (auto &c : s.Children)
+      resolveTags(c, tags);
   }
 
   bool matchesFilter(const std::string &path) const {
@@ -7049,12 +7172,23 @@ private:
   /// so that focus (`.only`) is resolved among the surviving tests only.
   int applyFilter(utils::Suite &s, const std::string &prefix,
                   const std::function<bool(const std::string &)> &keep) {
+    return applyTestFilter(
+        s, prefix, [&keep](const std::string &path, const utils::TestCase &) {
+          return keep(path);
+        });
+  }
+
+  /// applyFilter with the test too, for its tags.
+  int applyTestFilter(
+      utils::Suite &s, const std::string &prefix,
+      const std::function<bool(const std::string &, const utils::TestCase &)>
+          &keep) {
     const std::string path = utils::joinTestPath(prefix, s.Name);
     int excluded = 0;
 
     std::vector<utils::TestCase> keptTests;
     for (auto &t : s.Tests) {
-      if (keep(utils::joinTestPath(path, t.Name)))
+      if (keep(utils::joinTestPath(path, t.Name), t))
         keptTests.push_back(std::move(t));
       else
         ++excluded;
@@ -7063,7 +7197,7 @@ private:
 
     std::vector<utils::Suite> keptChildren;
     for (auto &c : s.Children) {
-      excluded += applyFilter(c, path, keep);
+      excluded += applyTestFilter(c, path, keep);
       if (!c.Tests.empty() || !c.Children.empty())
         keptChildren.push_back(std::move(c));
     }
@@ -7301,6 +7435,9 @@ struct TestOptions {
   /// Run a failing test again up to this many times; it passes if a run
   /// passes, and is reported as flaky. -1 = the command line's (--retries).
   int Retries = -1;
+  /// Tags, for --tag / --exclude-tag and CTest labels. Added to those of
+  /// the enclosing describes (cest::setTags).
+  std::vector<std::string> Tags{};
 };
 
 namespace methods {
@@ -7346,6 +7483,7 @@ public:
     (*this)(name, body);
     Runner::instance().setLastTestTimeout(options.Timeout);
     Runner::instance().setLastTestRetries(options.Retries);
+    Runner::instance().setLastTestTags(options.Tags);
   }
 
   void skip(const std::string &name, const Void &body,
@@ -7353,6 +7491,7 @@ public:
     skip(name, body);
     Runner::instance().setLastTestTimeout(options.Timeout);
     Runner::instance().setLastTestRetries(options.Retries);
+    Runner::instance().setLastTestTags(options.Tags);
   }
 
   void only(const std::string &name, const Void &body,
@@ -7360,6 +7499,7 @@ public:
     only(name, body);
     Runner::instance().setLastTestTimeout(options.Timeout);
     Runner::instance().setLastTestRetries(options.Retries);
+    Runner::instance().setLastTestTags(options.Tags);
   }
 
   /// A planned test, without a body: reported as todo, never run.
@@ -7625,6 +7765,12 @@ inline void afterEach(Void function) {
 /// this wins over `--timeout`.
 inline void setTimeout(std::chrono::milliseconds timeout) {
   Runner::instance().setSuiteTimeout(timeout);
+}
+
+/// Tags of the describe (or TEST_SUITE) being defined: every test in it,
+/// nested describes included, has them. See --tag and --exclude-tag.
+inline void setTags(const std::vector<std::string> &tags) {
+  Runner::instance().addSuiteTags(tags);
 }
 
 #define CEST_CAT_(a, b) a##b

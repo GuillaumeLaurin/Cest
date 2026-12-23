@@ -5,6 +5,7 @@
 
 #include <chrono>
 #include <string>
+#include <vector>
 
 namespace cest {
 
@@ -23,6 +24,8 @@ struct TestCase {
   bool Todo = false;
   /// `it.failing`: expected to fail. A failure passes it, a pass fails it.
   bool ExpectFail = false;
+  /// Its own tags, then (once the run starts) those of its describes.
+  std::vector<std::string> Tags{};
 };
 
 } // namespace utils
