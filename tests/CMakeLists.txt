@@ -29,6 +29,7 @@ add_executable(cest_tests
     test_async.cpp
     test_global.cpp
     test_property.cpp
+    test_edge_cases.cpp
     test_bench.cpp
     test_float_tolerance.cpp
 )
@@ -341,6 +342,16 @@ cest_add_exit_code_test(failing_passes_isolate cest_todo_failing_fixture 1
   "this test was expected to fail, but it passed" "--filter=fixed bugs" --isolate)
 cest_add_exit_code_test(todo_list_json cest_todo_failing_fixture 0
   "leap years[^}]*\"todo\": true, \"failing\": false.*half to even[^}]*\"todo\": false, \"failing\": true" --list-tests=json)
+
+# Colours: every other test runs with NO_COLOR. Here the console output of a
+# run with a pass, a failure, a skip and a todo must contain escape codes.
+string(ASCII 27 CEST_ESC)
+add_test(NAME console_colors
+         COMMAND ${CMAKE_COMMAND} -E env --unset=NO_COLOR
+                 $<TARGET_FILE:cest_reporters_fixture> --no-cache --no-random
+                 --filter=report)
+set_tests_properties(console_colors PROPERTIES
+  PASS_REGULAR_EXPRESSION "${CEST_ESC}\\[32m.*${CEST_ESC}\\[31m")
 
 # The github, json and tap reporters, on stdout or in a file, alone or with
 # the console reporter, in process, with --isolate and with -j.

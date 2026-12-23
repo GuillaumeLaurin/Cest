@@ -2,6 +2,8 @@
 // toMatchSnapshot is checked by CheckSnapshots.cmake.
 #include "cest/core.hpp"
 
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -76,6 +78,57 @@ TEST_SUITE("snapshots") {
           .toBe(false);
       cest::expect(parses("garbage\n", error)).toBe(false);
       cest::expect(parses("", error)).toBe(true);
+    });
+
+    cest::it("report each other malformed layout", []() {
+      std::string error;
+      // A value line after 'test:' but before 'name:'.
+      cest::expect(parses("test: t\n| v\n", error)).toBe(false);
+      cest::expect(error).toBe(
+          std::string("line 2: a value line outside a snapshot"));
+      // 'name:' without 'test:', and inside a value.
+      cest::expect(parses("name: 1\n", error)).toBe(false);
+      cest::expect(error).toBe(
+          std::string("line 1: 'name:' must follow 'test:'"));
+      cest::expect(parses("test: t\nname: 1\n| v\nname: 2\n", error))
+          .toBe(false);
+      cest::expect(error).toBe(
+          std::string("line 4: 'name:' must follow 'test:'"));
+      // A comment ends a value; the next snapshot starts cleanly.
+      cest::expect(
+          parses("test: t\nname: 1\n| v\n# note\ntest: u\nname: 2\n| w\n",
+                 error))
+          .toBe(true);
+    });
+
+    cest::it("remove an emptied file and its empty directory", []() {
+      const auto dir = std::filesystem::temp_directory_path() /
+                       "cest_snapshot_edge" / "__snapshots__";
+      const auto file = dir / "a.snap";
+      std::string error;
+      cest::expect(
+          cest::utils::writeSnapshotFile(file, {{{"t", "1"}, "value"}}, error))
+          .toBe(true);
+      cest::expect(std::filesystem::exists(file)).toBe(true);
+      cest::expect(cest::utils::writeSnapshotFile(file, {}, error)).toBe(true);
+      cest::expect(std::filesystem::exists(file)).toBe(false);
+      cest::expect(std::filesystem::exists(dir)).toBe(false);
+      std::filesystem::remove_all(dir.parent_path());
+    });
+
+    cest::it("report a file that cannot be written", []() {
+      const auto base =
+          std::filesystem::temp_directory_path() / "cest_snapshot_blocked";
+      std::filesystem::remove_all(base);
+      {
+        std::ofstream(base) << "a file, not a directory";
+      }
+      std::string error;
+      cest::expect(cest::utils::writeSnapshotFile(
+                       base / "a.snap", {{{"t", "1"}, "value"}}, error))
+          .toBe(false);
+      cest::expect(error.rfind("cannot write '", 0)).toBe(size_t(0));
+      std::filesystem::remove_all(base);
     });
 
     cest::it("live in __snapshots__ next to the test file", []() {

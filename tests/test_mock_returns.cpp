@@ -21,6 +21,63 @@ std::string failureOf(const cest::Void &check) {
 } // namespace
 
 TEST_SUITE("MockFn: returns") {
+  cest::describe("edge cases", []() {
+    cest::it("go back to R{} when the implementation is cleared", []() {
+      cest::MockFn<int()> fn;
+      fn.mockImplementation([] { return 4; });
+      cest::expect(fn()).toBe(4);
+      fn.mockImplementation(nullptr);
+      cest::expect(fn()).toBe(0);
+    });
+
+    cest::it("describe a pending result while the call runs", []() {
+      cest::MockFn<int()> fn;
+      std::string during;
+      fn.mockImplementation([&fn, &during] {
+        during = failureOf([&fn] { cest::expect(fn).toHaveReturnedTimes(5); });
+        return 1;
+      });
+      fn();
+      cest::expect(during.find("pending") != std::string::npos).toBe(true);
+    });
+
+    cest::it("fail a negated last-returned check that holds", []() {
+      cest::MockFn<int()> fn;
+      fn.mockReturnValue(3);
+      fn();
+      cest::expect(fn).Not().toHaveLastReturnedWith(4);
+      const std::string message = failureOf(
+          [&fn] { cest::expect(fn).Not().toHaveLastReturnedWith(3); });
+      cest::expect(message.find(".not.toHaveLastReturnedWith(3)") !=
+                   std::string::npos)
+          .toBe(true);
+    });
+
+    cest::it("describe void results as returned", []() {
+      cest::MockFn<void()> fn;
+      fn();
+      const std::string message =
+          failureOf([&fn] { cest::expect(fn).toHaveReturnedTimes(2); });
+      cest::expect(message.find("returned") != std::string::npos).toBe(true);
+    });
+
+    cest::it("fail a negated call order that matches", []() {
+      cest::CallOrder order;
+      cest::MockFn<void()> a{order, "a"};
+      cest::MockFn<void()> b{order, "b"};
+      a();
+      b();
+      const std::string message = failureOf(
+          [&] { cest::expect(order).Not().toHaveCalledInOrder(a, b); });
+      cest::expect(
+          message.find("expect(callOrder).not.toHaveCalledInOrder(a, b)") !=
+          std::string::npos)
+          .toBe(true);
+      cest::expect(message.find("stopped matching") == std::string::npos)
+          .toBe(true);
+    });
+  });
+
   cest::describe("once implementations", []() {
     cest::it("are used in order, before the implementation", []() {
       cest::MockFn<int(int)> fn;
