@@ -8868,270 +8868,376 @@ private:
 #include <mutex>
 #include <optional>
 #include <sstream>
+#include <stdexcept>
+#include <string>
 #include <tuple>
 #include <type_traits>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace cest {
 
 template <typename Signature> class MockFn;
 
-template <typename R, typename... Args> class MockFn<R(Args...)> {
+namespace detail {
+
+/// What one call of a mock gave back: a value (`Returned`), or an
+/// exception. `Value` holds a copy of the value when it can be copied.
+template <typename R> struct MockResult {
+  using Stored =
+      std::conditional_t<std::is_copy_constructible_v<std::decay_t<R>>,
+                         std::decay_t<R>, std::monostate>;
+  bool Returned = false;
+  bool Pending = true; ///< The call has not finished yet.
+  std::optional<Stored> Value;
+};
+
+template <> struct MockResult<void> {
+  bool Returned = false;
+  bool Pending = true;
+};
+
+/// "unexpected call (1, \"a\") of a strict mock".
+template <typename Tuple>
+std::string unexpectedCall(const std::string &name, const Tuple &call) {
+  return "unexpected call " + printArguments(call) + " of strict mock " +
+         (name.empty() ? std::string("<unnamed>") : name) +
+         ": it has no implementation, return value or once entry";
+}
+
+/// The common part of MockFn<R(Args...)> and MockFn<void(Args...)>.
+template <typename R, typename... Args> class MockCore {
 public:
   using ArgsTuple = std::tuple<std::decay_t<Args>...>;
   using ImplType = std::function<R(Args...)>;
-
-  MockFn() : Value(std::make_shared<State>()) {}
-
-  /// A mock whose calls are also recorded in `order` (see CallOrder).
-  explicit MockFn(CallOrder &order, std::string name = std::string())
-      : Value(std::make_shared<State>()) {
-    order.registerMock(identity(), std::move(name));
-    Value->Order = order;
-  }
+  using Result = MockResult<R>;
 
   /// Identifies this mock (and every copy of it) in a CallOrder.
   const void *identity() const { return Value.get(); }
 
+  std::vector<ArgsTuple> calls() const {
+    std::lock_guard<std::mutex> g(Value->Mutex);
+    return Value->Calls;
+  }
+
+  /// What each call gave back, in call order (see MockResult).
+  std::vector<Result> results() const {
+    std::lock_guard<std::mutex> g(Value->Mutex);
+    return Value->Results;
+  }
+
+  size_t callCount() const {
+    std::lock_guard<std::mutex> g(Value->Mutex);
+    return Value->Calls.size();
+  }
+
+  bool wasCalled() const { return callCount() > 0; }
+  bool wasCalledTimes(size_t n) const { return callCount() == n; }
+
+  bool wasCalledWith(const std::decay_t<Args> &...expected) const {
+    auto want = std::make_tuple(expected...);
+    std::lock_guard<std::mutex> g(Value->Mutex);
+    for (const auto &c : Value->Calls) {
+      if (c == want)
+        return true;
+    }
+    return false;
+  }
+
+  /// Same, with argument matchers (cest::any, cest::anything, cest::that)
+  /// in some positions. The other arguments are compared with ==.
+  template <typename... Expected>
+    requires(detail::IsArgMatcher<Expected> || ...)
+  bool wasCalledWith(const Expected &...expected) const {
+    static_assert(sizeof...(Expected) == sizeof...(Args),
+                  "toHaveBeenCalledWith: one expected value per argument");
+    const std::tuple<const Expected &...> want(expected...);
+    std::lock_guard<std::mutex> g(Value->Mutex);
+    for (const auto &c : Value->Calls) {
+      if (detail::callMatches(c, want, std::index_sequence_for<Expected...>{}))
+        return true;
+    }
+    return false;
+  }
+
+  /// `[2 call(s): (1, "a"), (2, "b")]`, arguments printed like values in
+  /// failure messages (see cest::Printer). The first 10 calls are listed.
+  std::string describeCalls() const {
+    std::lock_guard<std::mutex> g(Value->Mutex);
+    return detail::describeCallList(Value->Calls);
+  }
+
+  /// Whether calls with nothing configured fail the test (see strict()).
+  bool isStrict() const { return Value->Strict; }
+
+protected:
+  struct State {
+    mutable std::mutex Mutex;
+    std::vector<ArgsTuple> Calls;
+    std::vector<Result> Results;
+    std::deque<ImplType> Once; ///< ...Once entries, consumed in order.
+    /// Shared, not copied per call, so that a mutable lambda keeps its
+    /// state.
+    std::shared_ptr<ImplType> Impl;
+    std::optional<CallOrder> Order;
+    bool Strict = false;
+    std::string Name;
+  };
+
+  MockCore() : Value(std::make_shared<State>()) {}
+
+  MockCore(CallOrder &order, std::string name)
+      : Value(std::make_shared<State>()) {
+    order.registerMock(identity(), name);
+    Value->Order = order;
+    Value->Name = std::move(name);
+  }
+
+  void makeStrict(std::string name) {
+    Value->Strict = true;
+    if (!name.empty())
+      Value->Name = std::move(name);
+  }
+
+  void setImpl(ImplType impl) {
+    std::lock_guard<std::mutex> g(Value->Mutex);
+    Value->Impl = impl ? std::make_shared<ImplType>(std::move(impl)) : nullptr;
+  }
+
+  void addOnce(ImplType impl) {
+    std::lock_guard<std::mutex> g(Value->Mutex);
+    Value->Once.push_back(std::move(impl));
+  }
+
+  void reset() {
+    std::lock_guard<std::mutex> g(Value->Mutex);
+    Value->Calls.clear();
+    Value->Results.clear();
+    Value->Once.clear();
+    Value->Impl = nullptr;
+  }
+
+  void clear() {
+    std::lock_guard<std::mutex> g(Value->Mutex);
+    Value->Calls.clear();
+    Value->Results.clear();
+  }
+
+  /// Record the call; returns its index and what to run for it (a once
+  /// entry, or the implementation; null when none).
+  std::pair<std::size_t, std::shared_ptr<ImplType>>
+  begin(const ArgsTuple &captured) {
+    std::lock_guard<std::mutex> g(Value->Mutex);
+    Value->Calls.push_back(captured);
+    Value->Results.emplace_back();
+    if (Value->Order)
+      Value->Order->record(identity());
+    std::shared_ptr<ImplType> impl;
+    if (!Value->Once.empty()) {
+      impl = std::make_shared<ImplType>(std::move(Value->Once.front()));
+      Value->Once.pop_front();
+    } else {
+      impl = Value->Impl;
+    }
+    return {Value->Calls.size() - 1, std::move(impl)};
+  }
+
+  void threw(std::size_t index) {
+    std::lock_guard<std::mutex> g(Value->Mutex);
+    if (index < Value->Results.size())
+      Value->Results[index].Pending = false;
+  }
+
+  /// A call of a strict mock with nothing configured.
+  void unexpected(const ArgsTuple &captured) const {
+    detail::raiseFailure(AssertionError(unexpectedCall(Value->Name, captured)),
+                         false);
+  }
+
+  std::shared_ptr<State> Value;
+};
+
+} // namespace detail
+
+template <typename R, typename... Args>
+class MockFn<R(Args...)> : public detail::MockCore<R, Args...> {
+  using Core = detail::MockCore<R, Args...>;
+
+public:
+  using typename Core::ArgsTuple;
+  using typename Core::ImplType;
+
+  MockFn() = default;
+
+  /// A mock whose calls are also recorded in `order` (see CallOrder).
+  explicit MockFn(CallOrder &order, std::string name = std::string())
+      : Core(order, std::move(name)) {}
+
+  /// A mock that fails the running test when it is called with no
+  /// implementation, return value or once entry, like gmock's StrictMock.
+  static MockFn strict(std::string name = std::string()) {
+    MockFn mock;
+    mock.makeStrict(std::move(name));
+    return mock;
+  }
+
   MockFn &mockImplementation(ImplType impl) {
-    std::lock_guard<std::mutex> g(Value->Mutex);
-    Value->Impl = std::move(impl);
+    this->setImpl(std::move(impl));
     return *this;
   }
 
-  template <typename U = R, std::enable_if_t<!std::is_void_v<U>, int> = 0>
-  MockFn &mockReturnValue(U value) {
-    std::lock_guard<std::mutex> g(Value->Mutex);
-    Value->DefaultReturn = std::move(value);
+  /// Used for the next call only; ...Once entries are used in order,
+  /// before the implementation or the return value.
+  MockFn &mockImplementationOnce(ImplType impl) {
+    this->addOnce(std::move(impl));
     return *this;
   }
 
-  template <typename U = R, std::enable_if_t<!std::is_void_v<U>, int> = 0>
-  MockFn &mockReturnValueOnce(U value) {
-    std::lock_guard<std::mutex> g(Value->Mutex);
-    Value->OnceQueue.push_back(std::move(value));
+  MockFn &mockReturnValue(R value) {
+    auto shared = std::make_shared<R>(std::move(value));
+    this->setImpl([shared](Args...) -> R { return *shared; });
+    return *this;
+  }
+
+  MockFn &mockReturnValueOnce(R value) {
+    auto shared = std::make_shared<std::optional<R>>(std::move(value));
+    this->addOnce([shared](Args...) -> R {
+      R v = std::move(**shared);
+      return v;
+    });
+    return *this;
+  }
+
+  /// Every call throws `error` (a copy of it).
+  template <typename E> MockFn &mockThrow(E error) {
+    this->setImpl([error](Args...) -> R { throw error; });
+    return *this;
+  }
+
+  /// The next call throws `error`.
+  template <typename E> MockFn &mockThrowOnce(E error) {
+    this->addOnce([error](Args...) -> R { throw error; });
     return *this;
   }
 
   MockFn &mockReset() {
-    std::lock_guard<std::mutex> g(Value->Mutex);
-    Value->Calls.clear();
-    Value->OnceQueue.clear();
-    Value->DefaultReturn.reset();
-    Value->Impl = nullptr;
+    this->reset();
     return *this;
   }
 
   MockFn &mockClear() {
-    std::lock_guard<std::mutex> g(Value->Mutex);
-    Value->Calls.clear();
+    this->clear();
     return *this;
   }
 
   R operator()(Args... args) {
     ArgsTuple captured(std::forward<Args>(args)...);
-    {
-      std::lock_guard<std::mutex> g(Value->Mutex);
-      Value->Calls.push_back(captured);
-      if (Value->Order)
-        Value->Order->record(identity());
-    }
-    if constexpr (std::is_void_v<R>) {
-      if (Value->Impl) {
-        std::apply(Value->Impl, std::move(captured));
-      }
-      return;
-    } else {
-      {
-        std::lock_guard<std::mutex> g(Value->Mutex);
-        if (!Value->OnceQueue.empty()) {
-          R v = std::move(Value->OnceQueue.front());
-          Value->OnceQueue.pop_front();
-          return v;
-        }
-      }
-      if (Value->Impl) {
-        return std::apply(Value->Impl, std::move(captured));
-      }
-      {
-        std::lock_guard<std::mutex> g(Value->Mutex);
-        if (Value->DefaultReturn.has_value()) {
-          return *Value->DefaultReturn;
-        }
-      }
+    auto [index, impl] = this->begin(captured);
+    if (!impl) {
+      if (this->isStrict())
+        this->unexpected(captured);
       if constexpr (std::is_default_constructible_v<R>) {
-        return R{};
+        return finish(index, R{});
       } else {
+        this->threw(index);
         throw std::runtime_error(
             "MockFn: no return configured for non-default-constructible R");
       }
     }
-  }
-
-  std::vector<ArgsTuple> calls() const {
-    std::lock_guard<std::mutex> g(Value->Mutex);
-    return Value->Calls;
-  }
-
-  size_t callCount() const {
-    std::lock_guard<std::mutex> g(Value->Mutex);
-    return Value->Calls.size();
-  }
-
-  bool wasCalled() const { return callCount() > 0; }
-  bool wasCalledTimes(size_t n) const { return callCount() == n; }
-
-  bool wasCalledWith(const std::decay_t<Args> &...expected) const {
-    auto want = std::make_tuple(expected...);
-    std::lock_guard<std::mutex> g(Value->Mutex);
-    for (const auto &c : Value->Calls) {
-      if (c == want)
-        return true;
+    try {
+      return finish(index, std::apply(*impl, std::move(captured)));
+    } catch (...) {
+      this->threw(index);
+      throw;
     }
-    return false;
-  }
-
-  /// Same, with argument matchers (cest::any, cest::anything, cest::that)
-  /// in some positions. The other arguments are compared with ==.
-  template <typename... Expected>
-    requires(detail::IsArgMatcher<Expected> || ...)
-  bool wasCalledWith(const Expected &...expected) const {
-    static_assert(sizeof...(Expected) == sizeof...(Args),
-                  "toHaveBeenCalledWith: one expected value per argument");
-    const std::tuple<const Expected &...> want(expected...);
-    std::lock_guard<std::mutex> g(Value->Mutex);
-    for (const auto &c : Value->Calls) {
-      if (detail::callMatches(c, want, std::index_sequence_for<Expected...>{}))
-        return true;
-    }
-    return false;
-  }
-
-  /// `[2 call(s): (1, "a"), (2, "b")]`, arguments printed like values in
-  /// failure messages (see cest::Printer). The first 10 calls are listed.
-  std::string describeCalls() const {
-    std::lock_guard<std::mutex> g(Value->Mutex);
-    return detail::describeCallList(Value->Calls);
   }
 
 private:
-  struct State {
-    mutable std::mutex Mutex;
-    std::vector<ArgsTuple> Calls;
-    std::optional<R> DefaultReturn;
-    std::deque<R> OnceQueue;
-    ImplType Impl;
-    std::optional<CallOrder> Order;
-  };
-
-  std::shared_ptr<State> Value;
+  R finish(std::size_t index, R value) {
+    std::lock_guard<std::mutex> g(this->Value->Mutex);
+    auto &result = this->Value->Results[index];
+    result.Pending = false;
+    result.Returned = true;
+    if constexpr (!std::is_same_v<typename Core::Result::Stored,
+                                  std::monostate>)
+      result.Value = value;
+    return value;
+  }
 };
 
-template <typename... Args> class MockFn<void(Args...)> {
-public:
-  using ArgsTuple = std::tuple<std::decay_t<Args>...>;
-  using ImplType = std::function<void(Args...)>;
+template <typename... Args>
+class MockFn<void(Args...)> : public detail::MockCore<void, Args...> {
+  using Core = detail::MockCore<void, Args...>;
 
-  MockFn() : Value(std::make_shared<State>()) {}
+public:
+  using typename Core::ArgsTuple;
+  using typename Core::ImplType;
+
+  MockFn() = default;
 
   /// A mock whose calls are also recorded in `order` (see CallOrder).
   explicit MockFn(CallOrder &order, std::string name = std::string())
-      : Value(std::make_shared<State>()) {
-    order.registerMock(identity(), std::move(name));
-    Value->Order = order;
+      : Core(order, std::move(name)) {}
+
+  /// A mock that fails the running test when it is called with no
+  /// implementation or once entry, like gmock's StrictMock.
+  static MockFn strict(std::string name = std::string()) {
+    MockFn mock;
+    mock.makeStrict(std::move(name));
+    return mock;
   }
 
-  /// Identifies this mock (and every copy of it) in a CallOrder.
-  const void *identity() const { return Value.get(); }
-
   MockFn &mockImplementation(ImplType impl) {
-    std::lock_guard<std::mutex> g(Value->Mutex);
-    Value->Impl = std::move(impl);
+    this->setImpl(std::move(impl));
+    return *this;
+  }
+
+  MockFn &mockImplementationOnce(ImplType impl) {
+    this->addOnce(std::move(impl));
+    return *this;
+  }
+
+  /// Every call throws `error`.
+  template <typename E> MockFn &mockThrow(E error) {
+    this->setImpl([error](Args...) { throw error; });
+    return *this;
+  }
+
+  /// The next call throws `error`.
+  template <typename E> MockFn &mockThrowOnce(E error) {
+    this->addOnce([error](Args...) { throw error; });
     return *this;
   }
 
   MockFn &mockReset() {
-    std::lock_guard<std::mutex> g(Value->Mutex);
-    Value->Calls.clear();
-    Value->Impl = nullptr;
+    this->reset();
     return *this;
   }
 
   MockFn &mockClear() {
-    std::lock_guard<std::mutex> g(Value->Mutex);
-    Value->Calls.clear();
+    this->clear();
     return *this;
   }
 
   void operator()(Args... args) {
     ArgsTuple captured(std::forward<Args>(args)...);
-    {
-      std::lock_guard<std::mutex> g(Value->Mutex);
-      Value->Calls.push_back(captured);
-      if (Value->Order)
-        Value->Order->record(identity());
+    auto [index, impl] = this->begin(captured);
+    if (!impl) {
+      if (this->isStrict())
+        this->unexpected(captured);
+    } else {
+      try {
+        std::apply(*impl, std::move(captured));
+      } catch (...) {
+        this->threw(index);
+        throw;
+      }
     }
-    if (Value->Impl) {
-      std::apply(Value->Impl, std::move(captured));
-    }
+    std::lock_guard<std::mutex> g(this->Value->Mutex);
+    this->Value->Results[index].Pending = false;
+    this->Value->Results[index].Returned = true;
   }
-
-  std::vector<ArgsTuple> calls() const {
-    std::lock_guard<std::mutex> g(Value->Mutex);
-    return Value->Calls;
-  }
-
-  size_t callCount() const {
-    std::lock_guard<std::mutex> g(Value->Mutex);
-    return Value->Calls.size();
-  }
-
-  bool wasCalled() const { return callCount() > 0; }
-  bool wasCalledTimes(size_t n) const { return callCount() == n; }
-
-  bool wasCalledWith(const std::decay_t<Args> &...expected) const {
-    auto want = std::make_tuple(expected...);
-    std::lock_guard<std::mutex> g(Value->Mutex);
-    for (const auto &c : Value->Calls) {
-      if (c == want)
-        return true;
-    }
-    return false;
-  }
-
-  /// Same, with argument matchers (cest::any, cest::anything, cest::that)
-  /// in some positions. The other arguments are compared with ==.
-  template <typename... Expected>
-    requires(detail::IsArgMatcher<Expected> || ...)
-  bool wasCalledWith(const Expected &...expected) const {
-    static_assert(sizeof...(Expected) == sizeof...(Args),
-                  "toHaveBeenCalledWith: one expected value per argument");
-    const std::tuple<const Expected &...> want(expected...);
-    std::lock_guard<std::mutex> g(Value->Mutex);
-    for (const auto &c : Value->Calls) {
-      if (detail::callMatches(c, want, std::index_sequence_for<Expected...>{}))
-        return true;
-    }
-    return false;
-  }
-
-  /// `[2 call(s): (1, "a"), (2, "b")]`, arguments printed like values in
-  /// failure messages (see cest::Printer). The first 10 calls are listed.
-  std::string describeCalls() const {
-    std::lock_guard<std::mutex> g(Value->Mutex);
-    return detail::describeCallList(Value->Calls);
-  }
-
-private:
-  struct State {
-    mutable std::mutex Mutex;
-    std::vector<ArgsTuple> Calls;
-    ImplType Impl;
-    std::optional<CallOrder> Order;
-  };
-
-  std::shared_ptr<State> Value;
 };
 
 template <typename Sig>
@@ -9210,7 +9316,109 @@ public:
     }
   }
 
+  /// Passes when at least one call returned (did not throw).
+  void toHaveReturned() const {
+    const std::size_t n = returnedCount();
+    if ((n > 0) == this->Negated)
+      fail("toHaveReturned", "", describeResults());
+  }
+
+  /// Passes when exactly `n` calls returned (calls that threw do not
+  /// count).
+  void toHaveReturnedTimes(std::size_t n) const {
+    const std::size_t got = returnedCount();
+    if ((got == n) == this->Negated)
+      fail("toHaveReturnedTimes", std::to_string(n), describeResults());
+  }
+
+  /// Passes when one call returned `expected`: a value, compared with ==,
+  /// or an argument matcher (cest::any, cest::that, ...).
+  template <typename Expected>
+  void toHaveReturnedWith(const Expected &expected) const {
+    const auto results = this->Value.results();
+    bool r = false;
+    for (const auto &result : results)
+      r = r || returnedMatches(result, expected);
+    if (r == this->Negated)
+      fail("toHaveReturnedWith", detail::toStringSafe(expected),
+           describeResults());
+  }
+
+  /// Passes when the last call returned `expected` (a value or a matcher).
+  /// Fails on a mock that was never called, or whose last call threw.
+  template <typename Expected>
+  void toHaveLastReturnedWith(const Expected &expected) const {
+    const auto results = this->Value.results();
+    const bool r =
+        !results.empty() && returnedMatches(results.back(), expected);
+    if (r == this->Negated)
+      fail("toHaveLastReturnedWith", detail::toStringSafe(expected),
+           describeResults());
+  }
+
 private:
+  std::size_t returnedCount() const {
+    std::size_t n = 0;
+    for (const auto &result : this->Value.results())
+      n += result.Returned ? 1 : 0;
+    return n;
+  }
+
+  template <typename Result, typename Expected>
+  static bool returnedMatches(const Result &result, const Expected &expected) {
+    if constexpr (!requires { result.Value; }) {
+      static_assert(sizeof(Expected) == 0,
+                    "toHaveReturnedWith: a void mock returns no value");
+      return false;
+    } else {
+      using Stored = typename Result::Stored;
+      if constexpr (std::is_same_v<Stored, std::monostate>) {
+        static_assert(sizeof(Expected) == 0,
+                      "toHaveReturnedWith: the mock's return type cannot be "
+                      "copied, so its values are not recorded");
+        return false;
+      } else {
+        return result.Returned && result.Value.has_value() &&
+               detail::argumentMatches(*result.Value, expected);
+      }
+    }
+  }
+
+  /// `[2 result(s): 4, threw]`: what each call gave back. The first 10 are
+  /// listed.
+  std::string describeResults() const {
+    const auto results = this->Value.results();
+    std::string out = "[" + std::to_string(results.size()) + " result(s)";
+    std::size_t shown = 0;
+    for (const auto &result : results) {
+      if (shown == 10) {
+        out += ", ...";
+        break;
+      }
+      out += shown++ == 0 ? ": " : ", ";
+      if (result.Pending)
+        out += "pending";
+      else if (!result.Returned)
+        out += "threw";
+      else
+        out += describeValue(result);
+    }
+    return out + "]";
+  }
+
+  template <typename Result>
+  static std::string describeValue(const Result &result) {
+    if constexpr (!requires { result.Value; }) {
+      return "returned";
+    } else if constexpr (std::is_same_v<typename Result::Stored,
+                                        std::monostate>) {
+      return "returned";
+    } else {
+      return result.Value ? detail::toStringSafe(*result.Value)
+                          : std::string("returned");
+    }
+  }
+
   /// Whether one recorded call has the expected arguments.
   template <typename Call, typename... Expected>
   static bool callMatches(const Call &call, const Expected &...expected) {

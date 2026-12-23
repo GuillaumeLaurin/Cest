@@ -39,7 +39,7 @@ target_link_libraries(cest_runner_order_fixture PRIVATE Cest::Cest)
 add_executable(cest_focus_tests test_focus.cpp)
 target_link_libraries(cest_focus_tests PRIVATE Cest::Cest)
 
-add_executable(cest_mock_tests test_mock.cpp)
+add_executable(cest_mock_tests test_mock.cpp test_mock_returns.cpp)
 target_link_libraries(cest_mock_tests PRIVATE Cest::Mock)
 
 # VTableGuard edits virtual tables, not code, so it runs everywhere and in
