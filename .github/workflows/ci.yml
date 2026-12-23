@@ -323,3 +323,43 @@ jobs:
           name: coverage-report
           path: build/coverage/
           if-no-files-found: error
+
+  # ---------------------------------------------------------------------------
+  # Branch coverage — Clang + llvm-cov. gcov also counts, as branches, the
+  # edges to exception cleanups that every call which may throw gets; llvm-cov
+  # counts the conditions of the source only, so the branch threshold is
+  # checked here.
+  # ---------------------------------------------------------------------------
+  coverage-clang:
+    name: Coverage (Clang + llvm-cov)
+    runs-on: ubuntu-latest
+    env:
+      CC: clang
+      CXX: clang++
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: >
+          cmake -B build
+          -DCMAKE_BUILD_TYPE=Debug
+          -DBUILD_TESTS=ON
+          -DCEST_ENABLE_COVERAGE=ON
+          -DCEST_COVERAGE_INCLUDE_FRAMEWORK=ON
+          -DCEST_COVERAGE_FAIL_UNDER=90
+
+      - name: Build
+        run: cmake --build build --parallel 4
+
+      - name: Run the tests and collect coverage
+        run: cmake --build build --target coverage
+        env:
+          NO_COLOR: "1"
+
+      - name: Upload the coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report-clang
+          path: build/coverage/coverage.lcov
+          if-no-files-found: error
