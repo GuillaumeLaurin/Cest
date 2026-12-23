@@ -289,6 +289,11 @@ namespace detail {
  * @throws std::runtime_error When the code cannot be made writable.
  */
 inline HotpatchGuard patchAt(void *target, void *replacement) {
+  if constexpr (kPatchSize == 0) {
+    // No jump encoding for this architecture: say so before touching any
+    // page protection, whose failure on an empty range would hide it.
+    writeJump(static_cast<uint8_t *>(target), replacement);
+  }
   std::vector<uint8_t> saved(kPatchSize);
 
   withRwx(target, kPatchSize, [&] {
