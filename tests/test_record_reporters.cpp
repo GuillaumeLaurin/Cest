@@ -169,7 +169,39 @@ TEST_SUITE("record reporters") {
               Prefix + "afterAll\", " + File +
               "\"status\": \"hookError\", \"durationMs\": 0.000, "
               "\"attempts\": 1, \"message\": \"afterAll threw: boom, 100%\", "
-              "\"location\": null}\n  ]\n}\n");
+              "\"location\": null}\n  ],\n  \"benchmarks\": []\n}\n");
+    });
+
+    cest::it("writes the benchmarks", []() {
+      std::ostringstream out;
+      cest::reporters::JsonReporter r(out);
+      r.onRunStart(0, true);
+      cest::utils::BenchmarkResult measured;
+      measured.Name = "sort \"10k\"";
+      measured.TestPath = "s.t";
+      measured.Samples = 5;
+      measured.Iterations = 2;
+      measured.MeanNs = 1.5;
+      measured.StdDevNs = 0.25;
+      measured.MinNs = 1;
+      measured.MedianNs = 1.5;
+      cest::utils::BenchmarkResult skipped;
+      skipped.Name = "later";
+      skipped.TestPath = "s.u";
+      skipped.Skipped = true;
+      r.onBenchmark(measured);
+      r.onBenchmark(skipped);
+      r.onRunEnd(0, 0, 0);
+      const std::string text = out.str();
+      cest::expect(text.substr(text.find("  \"benchmarks\"")))
+          .toBe(std::string(
+              "  \"benchmarks\": [\n    {\"name\": \"sort \\\"10k\\\"\", "
+              "\"test\": "
+              "\"s.t\", \"skipped\": false, \"samples\": 5, \"iterations\": 2, "
+              "\"meanNs\": 1.500, \"stdDevNs\": 0.250, \"minNs\": 1.000, "
+              "\"medianNs\": 1.500},\n    {\"name\": \"later\", \"test\": "
+              "\"s.u\", "
+              "\"skipped\": true}\n  ]\n}\n"));
     });
 
     cest::it("has a null seed and empty lists for an empty run", []() {
@@ -182,7 +214,8 @@ TEST_SUITE("record reporters") {
                             "  \"seed\": null,\n  \"totals\": {\"passed\": 0, "
                             "\"failed\": 0, \"skipped\": 0, \"todo\": 0, "
                             "\"total\": 0},\n  \"tests\": [],\n"
-                            "  \"hookErrors\": []\n}\n"));
+                            "  \"hookErrors\": [],\n"
+                            "  \"benchmarks\": []\n}\n"));
     });
 
     cest::it("names every status", []() {

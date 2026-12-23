@@ -419,6 +419,20 @@ TEST_SUITE("Command line") {
     });
   });
 
+  cest::describe("--benchmark", []() {
+    cest::it("is off by default; --benchmark-samples implies it", []() {
+      cest::expect(parseArgs({}).Benchmark).toBe(false);
+      cest::expect(parseArgs({"--benchmark"}).Benchmark).toBe(true);
+      const auto o = parseArgs({"--benchmark-samples=7"});
+      cest::expect(o.Benchmark).toBe(true);
+      cest::expect(o.BenchmarkSamples).toBe(7LL);
+      expectContains(parseArgs({"--benchmark-samples=0"}).Error,
+                     "'--benchmark-samples' expects");
+      expectContains(parseArgs({"--benchmark-samples=x"}).Error,
+                     "'--benchmark-samples' expects");
+    });
+  });
+
   cest::describe("--detect-leaks", []() {
     cest::it("is off by default", []() {
       cest::expect(parseArgs({}).DetectLeaks).toBe(false);

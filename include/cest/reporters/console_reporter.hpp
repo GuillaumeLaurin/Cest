@@ -124,8 +124,13 @@ public:
               << utils::reset() << "\n";
   }
 
+  void onBenchmark(const utils::BenchmarkResult &result) override {
+    Benchmarks.push_back(result);
+  }
+
   void onRunStart(uint64_t /*seed*/, bool /*passed*/) override {
     StartTime = std::chrono::steady_clock::now();
+    Benchmarks.clear();
     FilesPassed = FilesFailed = 0;
     FilterActive = false;
     Excluded = 0;
@@ -326,6 +331,8 @@ public:
 
     std::cout << "Ran all test suites." << std::endl;
 
+    printBenchmarks();
+
     if (Slowest > 0 && !Durations.empty()) {
       std::vector<detail::SlowRecord> records;
       records.reserve(Durations.size());
@@ -387,6 +394,29 @@ private:
   bool AutoCompact = true;
   std::chrono::milliseconds SlowThreshold{0};
   std::size_t Slowest = 0;
+  std::vector<utils::BenchmarkResult> Benchmarks;
+
+  void printBenchmarks() {
+    if (Benchmarks.empty())
+      return;
+    std::size_t skipped = 0;
+    std::cout << "\n"
+              << utils::bold() << "Benchmarks:" << utils::reset() << "\n";
+    for (const auto &b : Benchmarks) {
+      if (b.Skipped) {
+        ++skipped;
+        std::cout << "  " << utils::gray() << "\xE2\x97\x8B " << b.Name << " ("
+                  << b.TestPath << ")" << utils::reset() << "\n";
+      } else {
+        std::cout << "  " << utils::formatBenchmark(b) << "\n";
+      }
+    }
+    if (skipped > 0)
+      std::cout << "  " << utils::gray() << skipped
+                << " skipped; run with --benchmark to measure "
+                << (skipped == 1 ? "it" : "them") << utils::reset() << "\n";
+    std::cout << std::flush;
+  }
   /// For --slowest: each test's slowest duration, by file and path. Kept
   /// across the runs of --repeat.
   std::map<std::pair<std::string, std::string>, cest::detail::SlowRecord>

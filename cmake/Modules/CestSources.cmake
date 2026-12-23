@@ -6,6 +6,7 @@ function(cest_sources out_headers)
   list(APPEND headers
     cest/macros/stringify.hpp
     cest/macros/compiler_detect.hpp
+    cest/bench.hpp
     cest/cli.hpp
     cest/property.hpp
     cest/reporters/i_reporter.hpp
@@ -17,6 +18,7 @@ function(cest_sources out_headers)
     cest/reporters/json_reporter.hpp
     cest/reporters/tap_reporter.hpp
     cest/utils/test_path.hpp
+    cest/utils/benchmark.hpp
     cest/utils/float_compare.hpp
     cest/utils/leak_detection.hpp
     cest/utils/type_name.hpp

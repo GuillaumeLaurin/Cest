@@ -1,6 +1,7 @@
 #ifndef CEST_REPORTERS_I_REPORTER_HPP
 #define CEST_REPORTERS_I_REPORTER_HPP
 
+#include "cest/utils/benchmark.hpp"
 #include "cest/utils/snapshot.hpp"
 #include "cest/utils/suite.hpp"
 
@@ -120,6 +121,14 @@ public:
 
   virtual void onSnapshots(const utils::SnapshotSummary &summary) {
     (void)summary;
+  }
+
+  /**
+   * @brief Called for each cest::bench, while its test runs: measured with
+   *        --benchmark, else with `result.Skipped` set.
+   */
+  virtual void onBenchmark(const utils::BenchmarkResult &result) {
+    (void)result;
   }
 
   virtual void onRunEnd(int passed, int failed, int skipped) = 0;

@@ -29,6 +29,7 @@ add_executable(cest_tests
     test_async.cpp
     test_global.cpp
     test_property.cpp
+    test_bench.cpp
     test_float_tolerance.cpp
 )
 target_link_libraries(cest_tests PRIVATE Cest::Cest)
@@ -504,6 +505,30 @@ endif()
 cest_add_exit_code_test(leaks_not_installed cest_runner_cli_fixture 0
   "leak detection is off: define CEST_LEAK_DETECTION in one source file"
   --detect-leaks --filter=pass)
+
+# Benchmarks: skipped and listed without --benchmark, measured with it, in
+# process, with --isolate and -j, and in the JSON report.
+add_executable(cest_bench_fixture test_bench_fixture.cpp)
+target_link_libraries(cest_bench_fixture PRIVATE Cest::Cest)
+set(CEST_BENCH_LINE
+  "Benchmarks:\n  bench sum 1000   mean [0-9.]+ [^ ]+   [^ ]+ [0-9.]+ [^ ]+   min [0-9.]+ [^ ]+   median [0-9.]+ [^ ]+   [(]5 samples [^ ]+ [0-9]+ iterations?[)]\n")
+cest_add_exit_code_test(bench_skipped cest_bench_fixture 0
+  "Benchmarks:\n  [^ ]+ sum 1000 [(]benchmarks[.]measures[)]\n  1 skipped; run with --benchmark to measure it\n")
+cest_add_exit_code_test(bench_run cest_bench_fixture 0
+  "${CEST_BENCH_LINE}" --benchmark-samples=5)
+cest_add_exit_code_test(bench_isolate cest_bench_fixture 0
+  "${CEST_BENCH_LINE}" --benchmark-samples=5 --isolate)
+cest_add_exit_code_test(bench_parallel cest_bench_fixture 0
+  "${CEST_BENCH_LINE}" --benchmark-samples=5 -j 2)
+cest_add_exit_code_test(bench_json cest_bench_fixture 0
+  "\"benchmarks\": [[]\n    {\"name\": \"sum 1000\", \"test\": \"benchmarks.measures\", \"skipped\": false, \"samples\": 5, \"iterations\": [0-9]+, \"meanNs\": [0-9.]+"
+  --benchmark-samples=5 --reporter=json)
+cest_add_exit_code_test(bench_json_skipped cest_bench_fixture 0
+  "\"benchmarks\": [[]\n    {\"name\": \"sum 1000\", \"test\": \"benchmarks.measures\", \"skipped\": true}"
+  --reporter=json)
+cest_add_exit_code_test(bench_bad_samples cest_bench_fixture 2
+  "'--benchmark-samples' expects a positive number of samples"
+  --benchmark-samples=0)
 
 # Asynchronous tests: a cest::Done test passes, fails from another thread
 # or with done(error), and times out, in process, with --isolate and -j.
