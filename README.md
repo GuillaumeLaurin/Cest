@@ -19,6 +19,8 @@ cmake -B build -DCEST_BUILD_DOCS=ON
 cmake --build build --target docs   # then open build/docs/html/index.html
 ```
 
+What changed in each release is in [CHANGELOG.md](CHANGELOG.md).
+
 ## Overview
 
 ```cpp
