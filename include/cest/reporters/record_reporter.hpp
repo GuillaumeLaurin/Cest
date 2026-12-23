@@ -1,6 +1,12 @@
 #ifndef CEST_REPORTERS_RECORD_REPORTER_HPP
 #define CEST_REPORTERS_RECORD_REPORTER_HPP
 
+/**
+ * @file cest/reporters/record_reporter.hpp
+ * @brief RecordReporter: the base of the reporters that write their report
+ * at the end of the run.
+ */
+
 #include "cest/reporters/i_reporter.hpp"
 
 #include "cest/utils/suite.hpp"
@@ -24,7 +30,9 @@ namespace cest {
 
 namespace detail {
 
-/// `text` as the inside of a JSON string literal.
+/// @brief Escapes `text` for the inside of a JSON string literal.
+/// @param text Any text.
+/// @return It with quotes, backslashes and control characters escaped.
 inline std::string jsonEscape(const std::string &text) {
   static const char Hex[] = "0123456789abcdef";
   std::string out;
@@ -64,29 +72,40 @@ namespace reporters {
  */
 class RecordReporter : public IReporter {
 public:
-  enum class Status { Passed, Failed, Skipped, Todo, Crashed, HookError };
-
-  /// Where an assertion failed: the last `at <file>:<line>` line of a
-  /// failure message.
-  struct Location {
-    std::string File;
-    long Line = 0;
+  /// @brief How a recorded test (or hook) ended.
+  enum class Status {
+    Passed,   ///< The test passed.
+    Failed,   ///< The test failed.
+    Skipped,  ///< The test did not run.
+    Todo,     ///< An `it.todo` test.
+    Crashed,  ///< The test crashed.
+    HookError ///< A hook threw; recorded as a test of its own.
   };
 
+  /// @brief Where an assertion failed: the last `at <file>:<line>` line of a
+  /// failure message.
+  struct Location {
+    std::string File; ///< The source file.
+    long Line = 0;    ///< The line in it.
+  };
+
+  /// @brief One test, or one hook error, as it ended.
   struct Record {
     std::string Path; ///< "describe.it", or "describe.beforeAll" for a hook.
     std::string File; ///< The TEST_SUITE's source file; may be empty.
-    Status Kind = Status::Passed;
-    std::chrono::nanoseconds Duration{0};
-    std::string Message; ///< Without its `at` line; empty for a pass.
-    std::optional<Location> Where;
-    int Attempts = 1; ///< > 1: passed when retried (flaky).
+    Status Kind = Status::Passed;         ///< How it ended.
+    std::chrono::nanoseconds Duration{0}; ///< Its time.
+    std::string Message;           ///< Without its `at` line; empty for a pass.
+    std::optional<Location> Where; ///< Where it failed, when known.
+    int Attempts = 1;              ///< > 1: passed when retried (flaky).
   };
 
-  /// Write to `path`, or to standard output when it is empty.
+  /// @brief Writes to `path`, or to standard output when it is empty.
+  /// @param path The report file; its directories are created.
   explicit RecordReporter(std::string path) : Path(std::move(path)) {}
 
-  /// Write to a given stream (used by tests).
+  /// @brief Writes to a given stream (used by tests).
+  /// @param stream The stream; it must outlive the reporter.
   explicit RecordReporter(std::ostream &stream) : Out(&stream) {}
 
   ~RecordReporter() override = default;
@@ -95,6 +114,9 @@ public:
    * @brief Split the `at <file>:<line>` line off a failure message. The
    *        last such line wins: a soft failure list has one per entry, and
    *        the last is the hard failure, or the last soft one.
+   * @param message A failure message.
+   * @return The message without a trailing location line, and the location
+   *         when there is one.
    */
   static std::pair<std::string, std::optional<Location>>
   splitLocation(const std::string &message) {
@@ -238,17 +260,33 @@ public:
   }
 
 protected:
-  /// The report's name, for error messages ("json", ...).
+  /// @brief The report's name, for error messages.
+  /// @return E.g. "json".
   virtual const char *kind() const = 0;
 
-  /// Write the whole report. Records() holds every test, in run order.
+  /**
+   * @brief Writes the whole report. records() holds every test, in run
+   * order.
+   * @param os Where to write it.
+   * @param passed The tests that passed.
+   * @param failed The tests that failed.
+   * @param skipped The tests that did not run.
+   */
   virtual void write(std::ostream &os, int passed, int failed, int skipped) = 0;
 
+  /// @brief Every test and hook error of the run, in run order.
+  /// @return The records.
   const std::vector<Record> &records() const { return Records; }
+  /// @brief Every cest::bench of the run.
+  /// @return The benchmarks, measured or skipped.
   const std::vector<utils::BenchmarkResult> &benchmarks() const {
     return Benchmarks;
   }
+  /// @brief The seed of a randomized run.
+  /// @return It, or empty when the order was not randomized.
   std::optional<uint64_t> seed() const { return Seed; }
+  /// @brief The time from onRunStart to onRunEnd.
+  /// @return The run's duration.
   std::chrono::nanoseconds elapsed() const { return Elapsed; }
 
 private:

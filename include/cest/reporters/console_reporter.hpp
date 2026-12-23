@@ -1,6 +1,11 @@
 #ifndef CEST_REPORTERS_CONSOLE_REPORTER_HPP
 #define CEST_REPORTERS_CONSOLE_REPORTER_HPP
 
+/**
+ * @file cest/reporters/console_reporter.hpp
+ * @brief ConsoleReporter: the default, Jest-style output.
+ */
+
 #include "cest/reporters/i_reporter.hpp"
 
 #include "cest/utils/colors.hpp"
@@ -50,15 +55,19 @@ namespace cest {
 
 namespace detail {
 
-/// One test's duration, for --slowest.
+/// @brief One test's duration, for --slowest.
 struct SlowRecord {
-  std::chrono::nanoseconds Duration{0};
-  std::string Path; ///< describe.describe.it
-  std::string File;
+  std::chrono::nanoseconds Duration{0}; ///< Its slowest run.
+  std::string Path;                     ///< describe.describe.it
+  std::string File;                     ///< The source file of its TEST_SUITE.
 };
 
-/// The `count` slowest of `records`, slowest first; ties by file, then
-/// path.
+/**
+ * @brief The slowest tests, slowest first; ties by file, then path.
+ * @param records Every test's duration.
+ * @param count How many to keep.
+ * @return The `count` slowest of `records`.
+ */
 inline std::vector<SlowRecord> rankSlowest(std::vector<SlowRecord> records,
                                            std::size_t count) {
   std::sort(records.begin(), records.end(),
@@ -74,8 +83,11 @@ inline std::vector<SlowRecord> rankSlowest(std::vector<SlowRecord> records,
   return records;
 }
 
-/// `   1.204 s  network.downloads the index  tests/test_network.cpp`, one
-/// line per test, the paths aligned.
+/**
+ * @brief The --slowest list, one line per test, the paths aligned.
+ * @param ranked The tests, from rankSlowest().
+ * @return E.g. `   1.204 s  network.downloads the index  tests/net.cpp`.
+ */
 inline std::string formatSlowest(const std::vector<SlowRecord> &ranked) {
   std::size_t width = 0;
   for (const auto &r : ranked)
@@ -95,9 +107,17 @@ inline std::string formatSlowest(const std::vector<SlowRecord> &ranked) {
 
 namespace reporters {
 
+/**
+ * @brief The default reporter: a Jest-style tree of each file's tests with
+ * their durations, the failures, then the totals.
+ *
+ * With more than one file, passing tests are left out of the tree
+ * (autoCompact). NO_COLOR turns the colors off.
+ */
 class ConsoleReporter : public IReporter {
 public:
   /**
+   * @brief Prints to standard output.
    * @param useTable    If true, the final summary block is rendered as a
    *                    tabulate table with borders. Otherwise, or when Cest
    *                    is built without tabulate (CEST_HAS_TABULATE is 0),
@@ -114,6 +134,7 @@ public:
   /**
    * @brief Highlight in yellow the duration of every test slower than this
    *        threshold. A threshold of 0 (the default) disables highlighting.
+   * @param threshold The duration above which a test is slow.
    */
   void setSlowThreshold(std::chrono::milliseconds threshold) {
     SlowThreshold = threshold;
@@ -123,6 +144,7 @@ public:
    * @brief After the summary, list the `count` slowest tests (0, the
    *        default, lists none). With --repeat, a test counts with its
    *        slowest run so far.
+   * @param count How many tests (and beforeAll / afterAll hooks) to list.
    */
   void setSlowest(std::size_t count) { Slowest = count; }
 

@@ -1,6 +1,12 @@
 #ifndef CEST_FIXTURE_HPP
 #define CEST_FIXTURE_HPP
 
+/**
+ * @file cest/fixture.hpp
+ * @brief cest::fixture(): a value created fresh for every test, without
+ * inheritance.
+ */
+
 #include "cest/core.hpp"
 
 #include <functional>
@@ -22,10 +28,14 @@ namespace cest {
  */
 template <typename T> class Fixture {
 public:
+  /// @brief Creates the instance of a test.
   using Factory = std::function<T()>;
+  /// @brief Cleans an instance up after its test.
   using Teardown = std::function<void(T &)>;
 
-  /// The current test's instance. Throws when used outside a test.
+  /// @brief The current test's instance.
+  /// @return A reference to it.
+  /// @throws std::logic_error When used outside a test.
   T &get() const {
     if (!State->Slot)
       throw std::logic_error("cest: fixture used outside of a test (it is only "
@@ -33,21 +43,32 @@ public:
     return State->Slot->Value;
   }
 
+  /// @brief Member access on the current test's instance.
+  /// @return A pointer to it.
   T *operator->() const { return &get(); }
+  /// @brief The current test's instance.
+  /// @return A reference to it.
   T &operator*() const { return get(); }
 
-  /// True while a test is running, i.e. when get() may be called.
+  /// @brief Whether get() may be called.
+  /// @return True while a test is running.
   bool alive() const { return State->Slot.has_value(); }
 
-  /// Implementation detail, shared by the fixture() hooks and every copy.
+  /// @brief Implementation detail, shared by the fixture() hooks and every
+  /// copy: holds the instance, built in place by the factory.
   struct Holder {
+    /// @brief Builds the instance.
+    /// @param factory The fixture's factory.
     template <typename F> explicit Holder(F &factory) : Value(factory()) {}
-    T Value;
+    T Value; ///< The instance.
   };
+  /// @brief Implementation detail: the current test's instance, if any.
   struct SharedState {
-    std::optional<Holder> Slot;
+    std::optional<Holder> Slot; ///< Empty between tests.
   };
 
+  /// @brief A handle onto the shared state. Use fixture() instead.
+  /// @param state The state shared with the hooks.
   explicit Fixture(std::shared_ptr<SharedState> state)
       : State(std::move(state)) {}
 
@@ -64,6 +85,8 @@ private:
  *
  * Must be called in a describe() body or at the top of a TEST_SUITE, like the
  * hooks it wraps.
+ *
+ * @return A handle to the current test's instance, to capture by value.
  */
 template <typename T>
 Fixture<T> fixture(typename Fixture<T>::Factory factory,

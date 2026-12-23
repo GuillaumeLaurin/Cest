@@ -1,6 +1,11 @@
 #ifndef CEST_REPORTERS_JUNIT_REPORTER_HPP
 #define CEST_REPORTERS_JUNIT_REPORTER_HPP
 
+/**
+ * @file cest/reporters/junit_reporter.hpp
+ * @brief JUnitReporter: the run as JUnit XML (`--reporter=junit`).
+ */
+
 #include "cest/reporters/i_reporter.hpp"
 
 #include "cest/utils/suite.hpp"
@@ -27,28 +32,35 @@ namespace reporters {
 /**
  * @brief Writes the run as a JUnit XML report.
  *
- * One <testsuite> is emitted per TEST_SUITE file. Nested describe blocks are
- * flattened into dotted names ("outer.inner.test name"). The file path is the
- * testsuite name and the testcase `file` attribute; the file name without
+ * One `<testsuite>` is emitted per TEST_SUITE file. Nested describe blocks
+ * are flattened into dotted names ("outer.inner.test name"). The file path is
+ * the testsuite name and the testcase `file` attribute; the file name without
  * its extension ("test_core") is the testcase classname. Failing tests
- * become <failure>, hook errors become <error>, skipped tests become
- * <skipped/>.
+ * become `<failure>`, hook errors become `<error>`, skipped tests become
+ * `<skipped/>`.
  *
  * The report is written once, in onRunEnd.
  */
 class JUnitReporter : public IReporter {
 public:
-  /// Write the report to a file. Missing parent directories are created.
+  /// @brief Writes the report to a file. Missing parent directories are
+  /// created.
+  /// @param path The report file.
   explicit JUnitReporter(std::string path) : Path(std::move(path)) {}
 
-  /// Write the report to an existing stream (used by tests).
+  /// @brief Writes the report to an existing stream (used by tests).
+  /// @param stream The stream; it must outlive the reporter.
   explicit JUnitReporter(std::ostream &stream) : Out(&stream) {}
 
   ~JUnitReporter() override = default;
 
-  /// Escape a string for use in XML attribute values and text nodes.
-  /// Characters that are illegal in XML 1.0 (most control characters) are
-  /// replaced with '?'.
+  /**
+   * @brief Escapes a string for use in XML attribute values and text nodes.
+   * Characters that are illegal in XML 1.0 (most control characters) are
+   * replaced with '?'.
+   * @param text Any text.
+   * @return It escaped.
+   */
   static std::string escape(const std::string &text) {
     std::string out;
     out.reserve(text.size());

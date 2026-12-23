@@ -2,9 +2,8 @@
 #define CEST_BENCH_HPP
 
 /**
- * @file include/cest/bench.hpp
- *
- * Micro-benchmarks inside tests: cest::bench(name, fn) measures the part
+ * @file cest/bench.hpp
+ * @brief Micro-benchmarks inside tests: cest::bench(name, fn) measures the part
  * of fn passed to state.measure(), with a warm-up, adaptive iterations and
  * statistics, when the run has --benchmark. Included by core.hpp, after
  * the Runner.
@@ -25,6 +24,7 @@ namespace cest {
 /**
  * @brief Make the compiler believe `value` is used, so that the work that
  *        computes it is not optimised away.
+ * @param value The result to keep.
  */
 template <typename T> inline void doNotOptimize(const T &value) {
 #if defined(__GNUC__) || defined(__clang__)
@@ -36,11 +36,17 @@ template <typename T> inline void doNotOptimize(const T &value) {
 #endif
 }
 
-/// Given to a cest::bench function: pass the part to measure to measure().
+/// @brief Given to a cest::bench function: pass the part to measure to
+/// measure().
 class BenchState {
 public:
-  /// Run `work` as many times as the sample needs, timed. Call it once per
-  /// call of the benchmark function; the code around it is setup.
+  /**
+   * @brief Runs `work` as many times as the sample needs, timed. Call it
+   * once per call of the benchmark function; the code around it is setup.
+   * @param work The code to measure. A result it returns is kept alive with
+   *        doNotOptimize().
+   * @throws std::logic_error When called twice in one call.
+   */
   template <typename Work> void measure(Work &&work) {
     if (Measured)
       throw std::logic_error(
@@ -58,7 +64,8 @@ public:
     Elapsed = std::chrono::steady_clock::now() - start;
   }
 
-  /// Times the measured part runs in this sample.
+  /// @brief Times the measured part runs in this sample.
+  /// @return The iteration count.
   std::uint64_t iterations() const { return Iterations; }
 
 private:
@@ -72,8 +79,9 @@ private:
 
 namespace detail {
 
-/// Shortest sample, and the warm-up before the samples.
+/// @brief The shortest sample, in ns: iterations grow until one lasts this.
 inline constexpr long long BenchMinSampleNs = 1'000'000;
+/// @brief The warm-up before the samples, in ns.
 inline constexpr long long BenchWarmUpNs = 10'000'000;
 
 } // namespace detail
@@ -89,6 +97,12 @@ inline constexpr long long BenchWarmUpNs = 10'000'000;
  *   state.measure([&] { std::sort(copy.begin(), copy.end()); });
  * });
  * @endcode
+ *
+ * @param name The benchmark's name in the reports.
+ * @param fn Called with a BenchState once per sample; it must call
+ *        BenchState::measure() once.
+ * @return The result, also given to the reporters.
+ * @throws std::logic_error When `fn` does not call measure().
  */
 template <typename Fn>
 utils::BenchmarkResult bench(const std::string &name, Fn &&fn) {

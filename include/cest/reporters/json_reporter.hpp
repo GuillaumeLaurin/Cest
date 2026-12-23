@@ -1,6 +1,11 @@
 #ifndef CEST_REPORTERS_JSON_REPORTER_HPP
 #define CEST_REPORTERS_JSON_REPORTER_HPP
 
+/**
+ * @file cest/reporters/json_reporter.hpp
+ * @brief JsonReporter: the run as one JSON document (`--reporter=json`).
+ */
+
 #include "cest/reporters/record_reporter.hpp"
 
 #include <chrono>
@@ -20,6 +25,10 @@ class JsonReporter : public RecordReporter {
 public:
   using RecordReporter::RecordReporter;
 
+  /// @brief The name of a status in the report.
+  /// @param status How a test ended.
+  /// @return "passed", "failed", "skipped", "todo", "crashed" or
+  ///         "hookError".
   static const char *statusName(Status status) {
     switch (status) {
     case Status::Passed:

@@ -1,6 +1,11 @@
 #ifndef CEST_REPORTERS_TAP_REPORTER_HPP
 #define CEST_REPORTERS_TAP_REPORTER_HPP
 
+/**
+ * @file cest/reporters/tap_reporter.hpp
+ * @brief TapReporter: the run in the Test Anything Protocol (`--reporter=tap`).
+ */
+
 #include "cest/reporters/record_reporter.hpp"
 
 #include <ostream>
@@ -22,8 +27,12 @@ class TapReporter : public RecordReporter {
 public:
   using RecordReporter::RecordReporter;
 
-  /// A test point description: `#` would start a directive, so it is
-  /// escaped, as is `\`.
+  /**
+   * @brief Escapes a test point description: `#` would start a directive,
+   * so it is escaped, as is `\\`. A newline becomes a space.
+   * @param text The test path.
+   * @return The description to write after `ok N - `.
+   */
   static std::string escapeDescription(const std::string &text) {
     std::string out;
     for (const char c : text) {

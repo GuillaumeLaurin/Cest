@@ -1,6 +1,12 @@
 #ifndef CEST_REPORTERS_GITHUB_REPORTER_HPP
 #define CEST_REPORTERS_GITHUB_REPORTER_HPP
 
+/**
+ * @file cest/reporters/github_reporter.hpp
+ * @brief GitHubReporter: failures as GitHub Actions annotations
+ * (`--reporter=github`).
+ */
+
 #include "cest/cli.hpp"
 
 #include "cest/reporters/record_reporter.hpp"
@@ -26,7 +32,9 @@ class GitHubReporter : public RecordReporter {
 public:
   using RecordReporter::RecordReporter;
 
-  /// The `data` part of a workflow command: `%`, CR and LF escaped.
+  /// @brief Escapes the `data` part of a workflow command: `%`, CR and LF.
+  /// @param text The message.
+  /// @return It escaped.
   static std::string escapeData(const std::string &text) {
     std::string out;
     for (const char c : text) {
@@ -42,7 +50,10 @@ public:
     return out;
   }
 
-  /// A property value (`file=`, `title=`): also `:` and `,`.
+  /// @brief Escapes a property value (`file=`, `title=`): like escapeData,
+  /// and also `:` and `,`.
+  /// @param text The value.
+  /// @return It escaped.
   static std::string escapeProperty(const std::string &text) {
     std::string out;
     for (const char c : escapeData(text)) {
@@ -56,7 +67,11 @@ public:
     return out;
   }
 
-  /// `file` relative to `workspace` when it is inside it, with `/`.
+  /// @brief Makes a path relative to the workspace, as GitHub expects.
+  /// @param file A source file.
+  /// @param workspace The workspace directory.
+  /// @return `file` relative to `workspace` when it is inside it, with `/`;
+  ///         else `file` unchanged.
   static std::string relativeTo(const std::string &file,
                                 const std::string &workspace) {
     std::string f = file;
@@ -73,7 +88,8 @@ public:
     return f;
   }
 
-  /// Use this workspace instead of $GITHUB_WORKSPACE (used by tests).
+  /// @brief Uses this workspace instead of $GITHUB_WORKSPACE (used by tests).
+  /// @param workspace The workspace directory.
   void setWorkspace(std::string workspace) { Workspace = std::move(workspace); }
 
 protected:
