@@ -9,12 +9,16 @@
 
 #include "cest/utils/test_case.hpp"
 
+#include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <iomanip>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 // tabulate is optional: it only draws the bordered summary of
@@ -34,6 +38,51 @@
 #endif
 
 namespace cest {
+
+namespace detail {
+
+/// One test's duration, for --slowest.
+struct SlowRecord {
+  std::chrono::nanoseconds Duration{0};
+  std::string Path; ///< describe.describe.it
+  std::string File;
+};
+
+/// The `count` slowest of `records`, slowest first; ties by file, then
+/// path.
+inline std::vector<SlowRecord> rankSlowest(std::vector<SlowRecord> records,
+                                           std::size_t count) {
+  std::sort(records.begin(), records.end(),
+            [](const SlowRecord &a, const SlowRecord &b) {
+              if (a.Duration != b.Duration)
+                return a.Duration > b.Duration;
+              if (a.File != b.File)
+                return a.File < b.File;
+              return a.Path < b.Path;
+            });
+  if (records.size() > count)
+    records.resize(count);
+  return records;
+}
+
+/// `   1.204 s  network.downloads the index  tests/test_network.cpp`, one
+/// line per test, the paths aligned.
+inline std::string formatSlowest(const std::vector<SlowRecord> &ranked) {
+  std::size_t width = 0;
+  for (const auto &r : ranked)
+    width = std::max(width, r.Path.size());
+  std::string out;
+  for (const auto &r : ranked) {
+    char seconds[32];
+    std::snprintf(seconds, sizeof seconds, "%8.3f s",
+                  std::chrono::duration<double>(r.Duration).count());
+    out += std::string("  ") + seconds + "  " + r.Path +
+           std::string(width - r.Path.size(), ' ') + "  " + r.File + "\n";
+  }
+  return out;
+}
+
+} // namespace detail
 
 namespace reporters {
 
@@ -60,6 +109,13 @@ public:
   void setSlowThreshold(std::chrono::milliseconds threshold) {
     SlowThreshold = threshold;
   }
+
+  /**
+   * @brief After the summary, list the `count` slowest tests (0, the
+   *        default, lists none). With --repeat, a test counts with its
+   *        slowest run so far.
+   */
+  void setSlowest(std::size_t count) { Slowest = count; }
 
   void onFocussed() override {
     std::cout << "\n"
@@ -139,6 +195,7 @@ public:
     leaf->Attempts = attempts;
     NodeStack.back()->Children.push_back(std::move(leaf));
     ++Files.back().PassedCount;
+    recordDuration(test, duration);
   }
 
   void onTestFail(const utils::TestCase &test, const std::string &err,
@@ -152,6 +209,7 @@ public:
     leaf->Duration = duration;
     NodeStack.back()->Children.push_back(std::move(leaf));
     ++Files.back().FailedCount;
+    recordDuration(test, duration);
 
     Failures.push_back({Files.back().Path, test.Name, err});
   }
@@ -267,6 +325,19 @@ public:
     }
 
     std::cout << "Ran all test suites." << std::endl;
+
+    if (Slowest > 0 && !Durations.empty()) {
+      std::vector<detail::SlowRecord> records;
+      records.reserve(Durations.size());
+      for (const auto &entry : Durations)
+        records.push_back(entry.second);
+      const auto ranked = detail::rankSlowest(std::move(records), Slowest);
+      std::cout << "\n"
+                << utils::bold() << "Slowest " << ranked.size() << " test"
+                << (ranked.size() == 1 ? "" : "s") << ":" << utils::reset()
+                << "\n"
+                << detail::formatSlowest(ranked) << std::flush;
+    }
   }
 
 private:
@@ -315,6 +386,24 @@ private:
   bool UseTable = false;
   bool AutoCompact = true;
   std::chrono::milliseconds SlowThreshold{0};
+  std::size_t Slowest = 0;
+  /// For --slowest: each test's slowest duration, by file and path. Kept
+  /// across the runs of --repeat.
+  std::map<std::pair<std::string, std::string>, cest::detail::SlowRecord>
+      Durations;
+
+  void recordDuration(const utils::TestCase &test,
+                      std::chrono::nanoseconds duration) {
+    if (Slowest == 0)
+      return;
+    std::string path;
+    for (std::size_t i = 1; i < NodeStack.size(); ++i)
+      path += NodeStack[i]->Name + ".";
+    path += test.Name;
+    auto &slot = Durations[{Files.back().Path, path}];
+    if (slot.Path.empty() || duration > slot.Duration)
+      slot = {duration, path, Files.back().Path};
+  }
 
   std::vector<FileRecord> Files;
   std::vector<Node *> NodeStack;

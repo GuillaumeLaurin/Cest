@@ -54,6 +54,7 @@ struct Options {
   long long Bail = 0;           ///< `--bail[=<n>]`: stop after n failed tests.
   long long Repeat = 1;         ///< `--repeat=<n>`: run the tests n times.
   long long Retries = 0;        ///< `--retries=<n>`: run a failing test again.
+  long long Slowest = 0; ///< `--slowest[=<n>]`: list the n slowest tests.
   bool UpdateSnapshots = false; ///< `-u` / `--update-snapshots`.
   bool Ci = false; ///< `--ci`: a missing snapshot fails, not written.
   /// `--snapshot-dir=<dir>`: the snapshot files go there, not next to the
@@ -127,6 +128,9 @@ inline const char *usage() {
          "own)\n"
          "  --bail[=<n>]                Stop after <n> failed tests "
          "(default 1)\n"
+         "  --slowest[=<n>]             List the <n> slowest tests after the "
+         "summary\n"
+         "                              (default 10)\n"
          "  --repeat=<n>                Run the tests <n> times\n"
          "  --retries=<n>               Run a failing test up to <n> more "
          "times\n"
@@ -492,6 +496,15 @@ inline Options parse(int argc, const char *const *argv) {
       } else if (!detail::parseMilliseconds(value, opts.Bail) ||
                  opts.Bail == 0) {
         opts.Error = "'--bail' expects a positive number of failures, got '" +
+                     value + "'";
+        return opts;
+      }
+    } else if (name == "slowest") {
+      if (value.empty()) {
+        opts.Slowest = 10;
+      } else if (!detail::parseMilliseconds(value, opts.Slowest) ||
+                 opts.Slowest == 0) {
+        opts.Error = "'--slowest' expects a positive number of tests, got '" +
                      value + "'";
         return opts;
       }

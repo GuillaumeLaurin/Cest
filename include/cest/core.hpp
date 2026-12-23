@@ -2297,6 +2297,7 @@ public:
       auto console = std::make_shared<reporters::ConsoleReporter>();
       console->setSlowThreshold(
           std::chrono::milliseconds(opts.SlowThresholdMs));
+      console->setSlowest(static_cast<std::size_t>(opts.Slowest));
       addReporter(console);
     }
     if (opts.SummaryOnly && !hasSummary)

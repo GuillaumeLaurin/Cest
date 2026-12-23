@@ -411,6 +411,24 @@ cest_add_exit_code_test(typed_filter cest_typed_fixture 0
 cest_add_exit_code_test(typed_parallel cest_typed_fixture 1
   "halves <float>.*Tests: +1 failed, 6 passed, 7 total" --no-random -j 2)
 
+# --slowest: the slowest tests after the summary, in order, in process,
+# with -j and with --repeat (each test with its slowest run).
+add_executable(cest_slowest_fixture test_slowest_fixture.cpp)
+target_link_libraries(cest_slowest_fixture PRIVATE Cest::Cest)
+set(CEST_SLOWEST_3
+  "Ran all test suites[.]\n\nSlowest 3 tests:\n +[0-9.]+ s  timing[.]sleeps 300 ms +[^\n]*test_slowest_fixture[.]cpp\n +[0-9.]+ s  timing[.]sleeps 100 ms and fails +[^\n]*test_slowest_fixture[.]cpp\n +[0-9.]+ s  timing[.]is fast +[^\n]*test_slowest_fixture[.]cpp\n")
+cest_add_exit_code_test(slowest_default cest_slowest_fixture 1
+  "${CEST_SLOWEST_3}" --no-random --slowest)
+cest_add_exit_code_test(slowest_count cest_slowest_fixture 1
+  "Slowest 1 test:\n +[0-9.]+ s  timing[.]sleeps 300 ms +[^\n]*test_slowest_fixture[.]cpp\n$"
+  --no-random --slowest=1)
+cest_add_exit_code_test(slowest_parallel cest_slowest_fixture 1
+  "${CEST_SLOWEST_3}" --slowest -j 2)
+cest_add_exit_code_test(slowest_repeat cest_slowest_fixture 1
+  "cest: run 2 of 2.*${CEST_SLOWEST_3}" --slowest --repeat=2)
+cest_add_exit_code_test(slowest_off cest_slowest_fixture 1
+  "Ran all test suites[.]\n$" --no-random)
+
 # Asynchronous tests: a cest::Done test passes, fails from another thread
 # or with done(error), and times out, in process, with --isolate and -j.
 add_executable(cest_async_fixture test_async_fixture.cpp)
