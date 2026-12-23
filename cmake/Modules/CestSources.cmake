@@ -28,7 +28,6 @@ function(cest_sources out_headers)
     cest/utils/snapshot.hpp
     cest/utils/coverage_flush.hpp
     cest/utils/crash_handler.hpp
-    cest/utils/math.hpp
     cest/utils/suite.hpp
     cest/utils/test_case.hpp
     cest/utils/colors.hpp
