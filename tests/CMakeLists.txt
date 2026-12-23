@@ -57,18 +57,21 @@ target_link_libraries(cest_vtable_guard_tests PRIVATE Cest::Mock)
 add_test(NAME cest_vtable_guard_tests
          COMMAND cest_vtable_guard_tests --no-cache)
 
-# Hot-patch tests are only built and run where hot-patching actually works.
+# Hot-patch tests are built everywhere, so that the hot-patching headers are
+# known to compile on every platform, but only run where hot-patching works:
+# Linux and Windows, on x86_64 and ARM64. Elsewhere hotpatch() throws:
 # - macOS: blocked by W^X enforcement on the __TEXT segment.
+# - other systems (FreeBSD, ...) and 32-bit targets: not implemented.
 # - Release builds: optimizer can bypass patches (constant propagation,
 #   IPA cloning) even with CEST_MOCKABLE on MSVC (no equivalent of GCC's
 #   noipa available).
-if(NOT APPLE)
-  add_executable(cest_hotpatch_tests test_hotpatch.cpp)
-  target_link_libraries(cest_hotpatch_tests PRIVATE Cest::Mock)
+add_executable(cest_hotpatch_tests test_hotpatch.cpp)
+target_link_libraries(cest_hotpatch_tests PRIVATE Cest::Mock)
 
-  add_executable(cest_strict_hotpatch_tests test_strict_hotpatch.cpp)
-  target_link_libraries(cest_strict_hotpatch_tests PRIVATE Cest::MockStrict)
+add_executable(cest_strict_hotpatch_tests test_strict_hotpatch.cpp)
+target_link_libraries(cest_strict_hotpatch_tests PRIVATE Cest::MockStrict)
 
+if((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR WIN32) AND CMAKE_SIZEOF_VOID_P EQUAL 8)
   add_test(NAME cest_hotpatch_tests
            COMMAND cest_hotpatch_tests --no-cache
            CONFIGURATIONS Debug)
