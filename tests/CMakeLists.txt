@@ -485,7 +485,7 @@ add_executable(cest_leak_fixture test_leak_fixture.cpp)
 target_link_libraries(cest_leak_fixture PRIVATE Cest::Cest)
 if("${CMAKE_CXX_FLAGS}" MATCHES "-fsanitize=[^ ]*(address|thread|memory)")
   cest_add_exit_code_test(leaks_under_sanitizer cest_leak_fixture 1
-    "leak detection is off: built with a sanitizer.*Tests: +1 failed, 6 passed, 7 total"
+    "Tests: +1 failed, 6 passed, 7 total.*leak detection is off: built with a sanitizer"
     --no-random --detect-leaks)
 else()
   set(CEST_LEAKS_FOUND
