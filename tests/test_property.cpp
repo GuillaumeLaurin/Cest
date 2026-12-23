@@ -217,7 +217,9 @@ TEST_SUITE("property") {
     cest::it("shrinks tuples and pairs", []() {
       cest::expect(counterexample(failureOf([] {
         cest::forAll([](const std::pair<int, int> &p) {
-          cest::expect(p.first + p.second).toBeLessThan(1);
+          // In long long: two ints can overflow an int.
+          cest::expect(static_cast<long long>(p.first) + p.second)
+              .toBeLessThan(1LL);
         });
       }))).toMatch("1");
     });
