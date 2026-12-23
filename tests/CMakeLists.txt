@@ -380,12 +380,18 @@ cest_add_exit_code_test(tags_parallel cest_tags_fixture 0
   "Tests: +3 passed, 3 total" --tag=slow -j 2)
 cest_add_exit_code_test(tags_list_json cest_tags_fixture 0
   "\"path\": \"network[.]uploads\"[^}]*\"tags\": [[]\"slow\", \"fixture\", \"network\"[]]" --list-tests=json)
+# Multi-config generators (Visual Studio) list a configuration's tests only
+# with -C.
 add_test(NAME tags_ctest_labels
-  COMMAND ${CMAKE_CTEST_COMMAND} --test-dir ${CMAKE_BINARY_DIR} -N -L "^legacy$")
+  COMMAND ${CMAKE_CTEST_COMMAND} --test-dir ${CMAKE_BINARY_DIR} -N -L "^legacy$"
+    "$<$<BOOL:$<CONFIG>>:-C;$<CONFIG>>"
+  COMMAND_EXPAND_LISTS)
 set_tests_properties(tags_ctest_labels PROPERTIES
   PASS_REGULAR_EXPRESSION "tags: parser[.]legacy[.]reads old files.*Total Tests: 1")
 add_test(NAME tags_ctest_property_labels
-  COMMAND ${CMAKE_CTEST_COMMAND} --test-dir ${CMAKE_BINARY_DIR} -N -L "^tagged$")
+  COMMAND ${CMAKE_CTEST_COMMAND} --test-dir ${CMAKE_BINARY_DIR} -N -L "^tagged$"
+    "$<$<BOOL:$<CONFIG>>:-C;$<CONFIG>>"
+  COMMAND_EXPAND_LISTS)
 set_tests_properties(tags_ctest_property_labels PROPERTIES
   PASS_REGULAR_EXPRESSION "Total Tests: 5")
 
