@@ -3152,8 +3152,54 @@ inline std::string stripTypeKeywords(std::string name) {
 
 /// A readable name for `T`, taken from the compiler's function signature:
 /// `int`, `std::string`, `my::Order`.
+/// The fundamental types, with the same name on every compiler (GCC writes
+/// `long int` for `long`).
+template <typename T> constexpr const char *fundamentalName() {
+  if constexpr (std::is_same_v<T, bool>)
+    return "bool";
+  if constexpr (std::is_same_v<T, char>)
+    return "char";
+  if constexpr (std::is_same_v<T, signed char>)
+    return "signed char";
+  if constexpr (std::is_same_v<T, unsigned char>)
+    return "unsigned char";
+  if constexpr (std::is_same_v<T, wchar_t>)
+    return "wchar_t";
+  if constexpr (std::is_same_v<T, char8_t>)
+    return "char8_t";
+  if constexpr (std::is_same_v<T, char16_t>)
+    return "char16_t";
+  if constexpr (std::is_same_v<T, char32_t>)
+    return "char32_t";
+  if constexpr (std::is_same_v<T, short>)
+    return "short";
+  if constexpr (std::is_same_v<T, unsigned short>)
+    return "unsigned short";
+  if constexpr (std::is_same_v<T, int>)
+    return "int";
+  if constexpr (std::is_same_v<T, unsigned int>)
+    return "unsigned int";
+  if constexpr (std::is_same_v<T, long>)
+    return "long";
+  if constexpr (std::is_same_v<T, unsigned long>)
+    return "unsigned long";
+  if constexpr (std::is_same_v<T, long long>)
+    return "long long";
+  if constexpr (std::is_same_v<T, unsigned long long>)
+    return "unsigned long long";
+  if constexpr (std::is_same_v<T, float>)
+    return "float";
+  if constexpr (std::is_same_v<T, double>)
+    return "double";
+  if constexpr (std::is_same_v<T, long double>)
+    return "long double";
+  return nullptr;
+}
+
 template <typename T> std::string typeName() {
-  if constexpr (std::is_same_v<T, std::string>) {
+  if constexpr (fundamentalName<T>() != nullptr) {
+    return fundamentalName<T>();
+  } else if constexpr (std::is_same_v<T, std::string>) {
     return "std::string";
   } else if constexpr (std::is_same_v<T, std::string_view>) {
     return "std::string_view";

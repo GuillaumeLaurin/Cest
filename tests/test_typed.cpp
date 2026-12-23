@@ -27,6 +27,9 @@ TEST_SUITE("typed tests") {
   cest::describe("type names", []() {
     cest::it("names built-in and standard types", []() {
       cest::expect(cest::TypeName<int>::name()).toBe(std::string("int"));
+      cest::expect(cest::TypeName<long>::name()).toBe(std::string("long"));
+      cest::expect(cest::TypeName<unsigned long long>::name())
+          .toBe(std::string("unsigned long long"));
       cest::expect(cest::TypeName<std::string>::name())
           .toBe(std::string("std::string"));
     });
