@@ -37,10 +37,12 @@
  *   inheritance, pass a pointer to the base sub-object that declares the
  *   method.
  * - The replacement is a free function taking the instance pointer first.
- *   That matches the member calling convention on the 64-bit ABIs Cest
- *   supports, except for methods that return a class by value through a
- *   hidden pointer on MSVC: replace those with a method of a derived class
- *   (see the README).
+ *   Prefer passing it as a template argument (forInstance<&fake>(...)):
+ *   VTableGuard then puts a member function in the table that calls it, so
+ *   the call follows the member calling convention on every ABI. Passed as
+ *   an argument, the function itself goes in the table. That works on the
+ *   64-bit ABIs, except for methods that return a class by value on MSVC,
+ *   and does not compile on 32-bit Windows (__thiscall).
  * - The compiler may call a virtual method directly when it can prove the
  *   target (devirtualization): when it knows the dynamic type, or when the
  *   class is `final` or has internal linkage (an anonymous namespace), or
@@ -72,10 +74,20 @@
 #define CEST_VTABLE_MSVC_ABI 0
 #endif
 
+#if defined(_WIN32) && (defined(_M_IX86) || defined(__i386__))
+#define CEST_VTABLE_THISCALL 1
+#else
+#define CEST_VTABLE_THISCALL 0
+#endif
+
 /// @def CEST_VTABLE_WIN32
 /// @brief 1 on Windows (VirtualProtect), 0 elsewhere (mprotect).
 /// @def CEST_VTABLE_MSVC_ABI
 /// @brief 1 with the MSVC ABI, where the slot of a method must be given.
+/// @def CEST_VTABLE_THISCALL
+/// @brief 1 on 32-bit Windows, where methods are called with `__thiscall`
+/// (`this` in a register): a free function cannot go in a table there, and
+/// the replacement must be passed as a template argument.
 
 // The copy of a table reads past its end (its length is unknown), which
 // AddressSanitizer would report: the copy is not instrumented.
@@ -221,16 +233,70 @@ template <typename MemFn> std::size_t virtualSlot(MemFn method) {
   return static_cast<std::size_t>(offset / sizeof(void *));
 }
 
-/// @brief The replacement as a table entry.
+/// @brief The replacement as a table entry. Does not compile on 32-bit
+/// Windows, where a free function does not follow the member calling
+/// convention: use the template forms there.
 /// @param function A plain function pointer.
 /// @return Its address.
 template <typename Fn> void *entryOf(Fn function) {
   static_assert(sizeof(Fn) == sizeof(void *),
                 "the replacement must be a plain function pointer");
+  static_assert(!CEST_VTABLE_THISCALL || sizeof(Fn) == 0,
+                "on 32-bit Windows methods are called with __thiscall, which "
+                "a free function does not follow: pass the replacement as a "
+                "template argument, as in "
+                "VTableGuard::forInstance<&replacement>(instance, method)");
   void *entry = nullptr;
   std::memcpy(&entry, &function, sizeof(entry));
   return entry;
 }
+
+/// @brief False for any replacement: delays a static_assert until the
+/// template is used.
+template <auto> inline constexpr bool AlwaysFalse = false;
+
+/**
+ * @brief A member function that calls `Replacement`, to put in a virtual
+ * table. Being a member function, it follows the member calling convention
+ * (`__thiscall` on 32-bit Windows, the hidden return pointer after `this`
+ * on MSVC), whatever the replacement's.
+ * @tparam Replacement A free function taking the instance pointer first.
+ */
+template <auto Replacement> struct MemberThunk {
+  static_assert(AlwaysFalse<Replacement>,
+                "the replacement must be a plain function taking the "
+                "instance pointer first");
+};
+
+/// @cond CEST_SPECIALIZATIONS
+template <typename Self, typename Ret, typename... Args,
+          Ret (*Replacement)(Self *, Args...)>
+struct MemberThunk<Replacement> {
+  using Instance = Self;
+  Ret call(Args... args) {
+    return Replacement(reinterpret_cast<Self *>(this),
+                       static_cast<Args &&>(args)...);
+  }
+};
+/// @endcond
+
+/// @brief The address of the code of `MemberThunk<Replacement>::call`.
+/// @tparam Replacement A free function taking the instance pointer first.
+/// @return A table entry that calls `Replacement`.
+template <auto Replacement> void *thunkEntry() {
+  auto method = &MemberThunk<Replacement>::call;
+  // A pointer to a non-virtual member of a class without bases holds the
+  // code address first (alone with MSVC, followed by an adjustment of 0 on
+  // Itanium).
+  static_assert(sizeof(method) >= sizeof(void *));
+  void *entry = nullptr;
+  std::memcpy(&entry, &method, sizeof(entry));
+  return entry;
+}
+
+/// @brief The type `Replacement` takes as its instance, `const` included.
+template <auto Replacement>
+using ThunkInstance = typename MemberThunk<Replacement>::Instance;
 
 } // namespace detail
 
@@ -279,33 +345,71 @@ public:
   /// @param slot The index of the virtual function.
   /// @param replacement A free function taking the object pointer first.
   /// @return The guard; the change lasts while it lives.
+  /// Does not compile on 32-bit Windows: use the template form there.
   template <typename Class, typename Fn>
   [[nodiscard]] static VTableGuard
   forInstanceSlot(Class *instance, std::size_t slot, Fn replacement) {
-    static_assert(std::is_polymorphic_v<std::remove_cv_t<Class>>,
-                  "VTableGuard needs a class with virtual methods");
-    VTableGuard guard;
-    void *object = const_cast<std::remove_cv_t<Class> *>(instance);
-    void **original = nullptr;
-    std::memcpy(&original, object, sizeof(original));
+    return installInInstance(instance, slot, detail::entryOf(replacement));
+  }
 
-    const std::size_t entries =
-        detail::readableEntries(original - detail::VTablePrefix) -
-        detail::VTablePrefix;
-    if (slot >= entries)
-      throw std::out_of_range("cest::VTableGuard: slot out of range");
+  /**
+   * @brief forInstance() with the replacement as a template argument. The
+   * table gets a member function that calls it, so it works on every ABI,
+   * 32-bit Windows included, and for methods returning a class by value.
+   * @code
+   * auto guard = cest::VTableGuard::forInstance<&fakeFetch>(&service,
+   *                                                       &Service::fetch);
+   * @endcode
+   * @tparam Replacement A free function taking the object pointer first.
+   * @param instance The object to change.
+   * @param method The virtual method to replace.
+   * @return The guard; the change lasts while it lives.
+   */
+  template <auto Replacement, typename Class, typename Base, typename Ret,
+            typename... Args>
+  [[nodiscard]] static VTableGuard forInstance(Class *instance,
+                                               Ret (Base::*method)(Args...)) {
+    static_assert(std::is_base_of_v<Base, Class>);
+    static_assert(
+        std::is_same_v<decltype(Replacement), Ret (*)(Base *, Args...)>,
+        "the replacement must be Ret (*)(Base *, Args...)");
+    return forInstanceSlot<Replacement>(static_cast<Base *>(instance),
+                                        slotOf(method));
+  }
 
-    guard.Copy = std::make_unique<void *[]>(detail::VTablePrefix + entries);
-    detail::copyEntries(guard.Copy.get(), original - detail::VTablePrefix,
-                        detail::VTablePrefix + entries);
-    void **copied = guard.Copy.get() + detail::VTablePrefix;
-    copied[slot] = detail::entryOf(replacement);
+  /**
+   * @brief forInstance<Replacement>() for a const virtual method.
+   * @tparam Replacement A free function taking the const object pointer
+   * first.
+   * @param instance The object to change.
+   * @param method The const virtual method to replace.
+   * @return The guard; the change lasts while it lives.
+   */
+  template <auto Replacement, typename Class, typename Base, typename Ret,
+            typename... Args>
+  [[nodiscard]] static VTableGuard
+  forInstance(Class *instance, Ret (Base::*method)(Args...) const) {
+    static_assert(std::is_base_of_v<Base, Class>);
+    static_assert(
+        std::is_same_v<decltype(Replacement), Ret (*)(const Base *, Args...)>,
+        "the replacement must be Ret (*)(const Base *, Args...)");
+    return forInstanceSlot<Replacement>(static_cast<const Base *>(instance),
+                                        slotOf(method));
+  }
 
-    std::memcpy(object, &copied, sizeof(copied));
-    guard.Object = object;
-    guard.Original = original;
-    guard.Installed = copied;
-    return guard;
+  /// @brief forInstanceSlot() with the replacement as a template argument:
+  /// works on every ABI (see forInstance<Replacement>()).
+  /// @tparam Replacement A free function taking the object pointer first.
+  /// @param instance The object to change.
+  /// @param slot The index of the virtual function.
+  /// @return The guard; the change lasts while it lives.
+  template <auto Replacement, typename Class>
+  [[nodiscard]] static VTableGuard forInstanceSlot(Class *instance,
+                                                   std::size_t slot) {
+    static_assert(
+        std::is_convertible_v<Class *, detail::ThunkInstance<Replacement> *>,
+        "the replacement must take the instance pointer first");
+    return installInInstance(instance, slot, detail::thunkEntry<Replacement>());
   }
 
   /**
@@ -347,21 +451,62 @@ public:
   /// @param slot The index of the virtual function.
   /// @param replacement A free function taking the object pointer first.
   /// @return The guard; the change lasts while it lives.
+  /// Does not compile on 32-bit Windows: use the template form there.
   template <typename Class, typename Fn>
   [[nodiscard]] static VTableGuard
   forClassSlot(Class *anyInstance, std::size_t slot, Fn replacement) {
-    static_assert(std::is_polymorphic_v<std::remove_cv_t<Class>>,
-                  "VTableGuard needs a class with virtual methods");
-    VTableGuard guard;
-    const void *object = anyInstance;
-    void **table = nullptr;
-    std::memcpy(&table, object, sizeof(table));
-    void **entry = table + slot;
-    guard.Slot = entry;
-    guard.SavedEntry = *entry;
-    void *const replacementEntry = detail::entryOf(replacement);
-    detail::withWritableTable(entry, [&] { *entry = replacementEntry; });
-    return guard;
+    return installInClass(anyInstance, slot, detail::entryOf(replacement));
+  }
+
+  /// @brief forClass() with the replacement as a template argument: works
+  /// on every ABI (see forInstance<Replacement>()).
+  /// @tparam Replacement A free function taking the object pointer first.
+  /// @param anyInstance An object of the class, to find its table.
+  /// @param method The virtual method to replace.
+  /// @return The guard; the change lasts while it lives.
+  template <auto Replacement, typename Class, typename Base, typename Ret,
+            typename... Args>
+  [[nodiscard]] static VTableGuard forClass(Class *anyInstance,
+                                            Ret (Base::*method)(Args...)) {
+    static_assert(std::is_base_of_v<Base, Class>);
+    static_assert(
+        std::is_same_v<decltype(Replacement), Ret (*)(Base *, Args...)>,
+        "the replacement must be Ret (*)(Base *, Args...)");
+    return forClassSlot<Replacement>(static_cast<Base *>(anyInstance),
+                                     slotOf(method));
+  }
+
+  /// @brief forClass<Replacement>() for a const virtual method.
+  /// @tparam Replacement A free function taking the const object pointer
+  /// first.
+  /// @param anyInstance An object of the class, to find its table.
+  /// @param method The const virtual method to replace.
+  /// @return The guard; the change lasts while it lives.
+  template <auto Replacement, typename Class, typename Base, typename Ret,
+            typename... Args>
+  [[nodiscard]] static VTableGuard
+  forClass(Class *anyInstance, Ret (Base::*method)(Args...) const) {
+    static_assert(std::is_base_of_v<Base, Class>);
+    static_assert(
+        std::is_same_v<decltype(Replacement), Ret (*)(const Base *, Args...)>,
+        "the replacement must be Ret (*)(const Base *, Args...)");
+    return forClassSlot<Replacement>(static_cast<const Base *>(anyInstance),
+                                     slotOf(method));
+  }
+
+  /// @brief forClassSlot() with the replacement as a template argument:
+  /// works on every ABI (see forInstance<Replacement>()).
+  /// @tparam Replacement A free function taking the object pointer first.
+  /// @param anyInstance An object of the class, to find its table.
+  /// @param slot The index of the virtual function.
+  /// @return The guard; the change lasts while it lives.
+  template <auto Replacement, typename Class>
+  [[nodiscard]] static VTableGuard forClassSlot(Class *anyInstance,
+                                                std::size_t slot) {
+    static_assert(
+        std::is_convertible_v<Class *, detail::ThunkInstance<Replacement> *>,
+        "the replacement must take the instance pointer first");
+    return installInClass(anyInstance, slot, detail::thunkEntry<Replacement>());
   }
 
   /// @brief Moves the change into this guard.
@@ -414,6 +559,53 @@ public:
 
 private:
   VTableGuard() = default;
+
+  // Points instance's vptr at a copy of its table whose slot is `entry`.
+  template <typename Class>
+  static VTableGuard installInInstance(Class *instance, std::size_t slot,
+                                       void *entry) {
+    static_assert(std::is_polymorphic_v<std::remove_cv_t<Class>>,
+                  "VTableGuard needs a class with virtual methods");
+    VTableGuard guard;
+    void *object = const_cast<std::remove_cv_t<Class> *>(instance);
+    void **original = nullptr;
+    std::memcpy(&original, object, sizeof(original));
+
+    const std::size_t entries =
+        detail::readableEntries(original - detail::VTablePrefix) -
+        detail::VTablePrefix;
+    if (slot >= entries)
+      throw std::out_of_range("cest::VTableGuard: slot out of range");
+
+    guard.Copy = std::make_unique<void *[]>(detail::VTablePrefix + entries);
+    detail::copyEntries(guard.Copy.get(), original - detail::VTablePrefix,
+                        detail::VTablePrefix + entries);
+    void **copied = guard.Copy.get() + detail::VTablePrefix;
+    copied[slot] = entry;
+
+    std::memcpy(object, &copied, sizeof(copied));
+    guard.Object = object;
+    guard.Original = original;
+    guard.Installed = copied;
+    return guard;
+  }
+
+  // Sets slot `slot` of the table of anyInstance's class to `entry`.
+  template <typename Class>
+  static VTableGuard installInClass(Class *anyInstance, std::size_t slot,
+                                    void *entry) {
+    static_assert(std::is_polymorphic_v<std::remove_cv_t<Class>>,
+                  "VTableGuard needs a class with virtual methods");
+    VTableGuard guard;
+    const void *object = anyInstance;
+    void **table = nullptr;
+    std::memcpy(&table, object, sizeof(table));
+    void **slotEntry = table + slot;
+    guard.Slot = slotEntry;
+    guard.SavedEntry = *slotEntry;
+    detail::withWritableTable(slotEntry, [&] { *slotEntry = entry; });
+    return guard;
+  }
 
   template <typename MemFn> static std::size_t slotOf(MemFn method) {
 #if CEST_VTABLE_MSVC_ABI

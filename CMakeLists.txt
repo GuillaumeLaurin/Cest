@@ -14,7 +14,7 @@ cest_init_cest_variables_pre()
 project(${Cest_ns}
   DESCRIPTION "A header-only C++20 test library inspired by Jest"
   LANGUAGES CXX
-  VERSION 1.0.0
+  VERSION 1.1.0
 )
 
 include(CestVersion)

@@ -330,9 +330,19 @@ template <typename Fn> HotpatchGuard hotpatch(Fn *target, Fn *replacement) {
 
 #else // !CEST_HOTPATCH_SUPPORTED
 
-/// @brief Hot-patching is not available on this platform.
+/// @brief Hot-patching is not available on this platform. Move-only, with
+/// a destructor, like the real guard: `auto guard = hotpatch(...)` is not an
+/// unused variable here either.
 class HotpatchGuard {
 public:
+  HotpatchGuard() = default;
+  HotpatchGuard(HotpatchGuard &&) noexcept = default;
+  HotpatchGuard &operator=(HotpatchGuard &&) noexcept = default;
+  HotpatchGuard(const HotpatchGuard &) = delete;
+  HotpatchGuard &operator=(const HotpatchGuard &) = delete;
+  /// @brief Does nothing.
+  ~HotpatchGuard() {}
+
   /// @brief Does nothing.
   void restore() {}
 };

@@ -7,6 +7,42 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-23
+
+Fixes for the platforms the vcpkg port supports beyond 64-bit Linux, macOS
+and Windows, found by new CI jobs.
+
+### Added
+
+- `VTableGuard` takes the replacement as a template argument:
+  `forInstance<&fake>(instance, &Class::method)`, and the same for
+  `forInstanceSlot`, `forClass` and `forClassSlot`. The table then gets a
+  member function that calls the replacement, so it follows the member
+  calling convention on every ABI.
+- CI jobs on Windows x86 (MSVC), Linux x86 (GCC `-m32`) and FreeBSD (Clang),
+  each running the whole test suite.
+
+### Changed
+
+- On 32-bit Windows, the `VTableGuard` forms that take the replacement as an
+  argument no longer compile, with a message pointing to the template form:
+  they put a free function in the table, which `__thiscall` methods cannot
+  call.
+- The hot-patch tests are built on every platform and run on 64-bit Linux
+  and Windows only, where hot-patching works.
+
+### Fixed
+
+- `VTableGuard` crashed on 32-bit Windows; the template form works there.
+- `VTableGuard` can replace a method that returns a class by value on MSVC,
+  with the template form.
+- `mocks.hpp` did not compile on platforms without hot-patching, such as
+  FreeBSD (`hotpatchMethod()` used internals that only exist where
+  hot-patching works).
+- `hotpatch()` reports an unsupported architecture as such, instead of
+  "VirtualProtect RWX failed" or "mprotect RWX failed".
+- The root `vcpkg.json` said 0.9.0; it follows the project version.
+
 ## [1.0.0] - 2026-12-23
 
 The first stable release. From here on, the public API (everything outside
@@ -170,6 +206,7 @@ First preview.
 - Jest-style console output.
 - A modular CMake build.
 
-[Unreleased]: https://github.com/GuillaumeLaurin/Cest/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/GuillaumeLaurin/Cest/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/GuillaumeLaurin/Cest/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/GuillaumeLaurin/Cest/compare/v0.1.0...v1.0.0
 [0.1.0]: https://github.com/GuillaumeLaurin/Cest/releases/tag/v0.1.0
