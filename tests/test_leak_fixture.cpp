@@ -6,6 +6,7 @@
 #define CEST_LEAK_DETECTION
 #include <cest.hpp>
 
+#include <cstdint>
 #include <memory>
 #include <new>
 #include <string>
@@ -26,7 +27,11 @@ struct alignas(64) Aligned {
 };
 
 int *GFromBefore = new int(3); // Allocated before any test.
-int *GShared = nullptr;        // Allocated in beforeEach, freed in afterEach.
+// Sizes no allocator can give, opaque so that the compiler does not reject
+// the calls that use them.
+[[maybe_unused]] volatile std::size_t GTooLarge = SIZE_MAX - 8;
+[[maybe_unused]] volatile std::size_t GHalfMemory = SIZE_MAX / 2;
+int *GShared = nullptr; // Allocated in beforeEach, freed in afterEach.
 
 } // namespace
 
@@ -57,7 +62,45 @@ TEST_SUITE("leak fixture") {
       delete[] new int[7];
       delete new (std::nothrow) int(1);
       ::operator delete(::operator new(24), std::size_t(24));
+      // Every other replaceable form, called directly.
+      const auto a64 = std::align_val_t(64);
+      ::operator delete[](::operator new[](24), std::size_t(24));
+      ::operator delete(::operator new(8), std::nothrow);
+      ::operator delete[](::operator new[](8, std::nothrow), std::nothrow);
+      delete[] new Aligned[2];
+      ::operator delete(::operator new(16, a64), std::size_t(16), a64);
+      ::operator delete[](::operator new[](16, a64), std::size_t(16), a64);
+      ::operator delete(::operator new(16, a64, std::nothrow), a64,
+                        std::nothrow);
+      ::operator delete[](::operator new[](16, a64, std::nothrow), a64,
+                          std::nothrow);
       cest::expect(*GShared).toBe(5);
+    });
+
+    cest::it("fails cleanly out of memory", []() {
+#ifndef CEST_UNDER_ALLOCATOR_SANITIZER_
+      // Too large for the header: refused before malloc.
+      cest::expect(::operator new(GTooLarge, std::nothrow) == nullptr)
+          .toBe(true);
+      cest::expect(cest::Void([] {
+        ::operator delete(::operator new(GTooLarge));
+      })).toThrowType<std::bad_alloc>();
+      // malloc fails: the new_handler runs, and may give up...
+      static int calls = 0;
+      std::set_new_handler([] {
+        ++calls;
+        std::set_new_handler(nullptr);
+      });
+      cest::expect(::operator new[](GHalfMemory, std::nothrow) == nullptr)
+          .toBe(true);
+      cest::expect(calls).toBe(1);
+      // ...or throw, which a nothrow form turns into nullptr.
+      std::set_new_handler([] { throw std::bad_alloc(); });
+      cest::expect(::operator new(GHalfMemory, std::align_val_t(64),
+                                  std::nothrow) == nullptr)
+          .toBe(true);
+      std::set_new_handler(nullptr);
+#endif
     });
 
     cest::it("frees memory allocated before the test", []() {

@@ -486,19 +486,19 @@ add_executable(cest_leak_fixture test_leak_fixture.cpp)
 target_link_libraries(cest_leak_fixture PRIVATE Cest::Cest)
 if("${CMAKE_CXX_FLAGS}" MATCHES "-fsanitize=[^ ]*(address|thread|memory)")
   cest_add_exit_code_test(leaks_under_sanitizer cest_leak_fixture 1
-    "Tests: +1 failed, 6 passed, 7 total.*leak detection is off: built with a sanitizer"
+    "Tests: +1 failed, 7 passed, 8 total.*leak detection is off: built with a sanitizer"
     --no-random --detect-leaks)
 else()
   set(CEST_LEAKS_FOUND
-    "keeps one int[^\n]*\n *leaked 1 allocation, 4 bytes, during the test\n.*keeps an array, a nothrow and an aligned block[^\n]*\n *leaked 3 allocations, 80 bytes, during the test\n.*is checked without --detect-leaks[^\n]*\n *leaked 1 allocation, 4 bytes, during the test\n.*reports its failure, not a leak[^\n]*\n *expect[(]1[)][.]toBe[(]2[)].*Tests: +4 failed, 3 passed, 7 total")
+    "keeps one int[^\n]*\n *leaked 1 allocation, 4 bytes, during the test\n.*keeps an array, a nothrow and an aligned block[^\n]*\n *leaked 3 allocations, 80 bytes, during the test\n.*is checked without --detect-leaks[^\n]*\n *leaked 1 allocation, 4 bytes, during the test\n.*reports its failure, not a leak[^\n]*\n *expect[(]1[)][.]toBe[(]2[)].*Tests: +4 failed, 4 passed, 8 total")
   cest_add_exit_code_test(leaks_detect cest_leak_fixture 1
     "${CEST_LEAKS_FOUND}" --no-random --detect-leaks)
   cest_add_exit_code_test(leaks_detect_isolate cest_leak_fixture 1
     "${CEST_LEAKS_FOUND}" --no-random --detect-leaks --isolate)
   cest_add_exit_code_test(leaks_detect_parallel cest_leak_fixture 1
-    "Tests: +4 failed, 3 passed, 7 total" --detect-leaks -j 2)
+    "Tests: +4 failed, 4 passed, 8 total" --detect-leaks -j 2)
   cest_add_exit_code_test(leaks_off cest_leak_fixture 1
-    "is checked without --detect-leaks[^\n]*\n *leaked 1 allocation, 4 bytes.*Tests: +2 failed, 5 passed, 7 total"
+    "is checked without --detect-leaks[^\n]*\n *leaked 1 allocation, 4 bytes.*Tests: +2 failed, 6 passed, 8 total"
     --no-random)
 endif()
 # Without CEST_LEAK_DETECTION, --detect-leaks warns and checks nothing.

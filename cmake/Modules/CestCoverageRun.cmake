@@ -14,8 +14,12 @@
 #   OBJECTS         test executables, '|' separated (clang only)
 #   LCOV GENHTML GCOV              (gcc)
 #   LLVM_COV LLVM_PROFDATA         (clang)
+#   BRANCHES        ON: collect branch coverage (gcc; llvm-cov always does)
+#   FAIL_UNDER FAIL_UNDER_BRANCHES  thresholds, see CestCoverageCheck.cmake
 
 cmake_minimum_required(VERSION 3.25)
+
+include("${CMAKE_CURRENT_LIST_DIR}/CestCoverageCheck.cmake")
 
 string(REPLACE "|" ";" EXCLUDE "${EXCLUDE}")
 string(REPLACE "|" ";" OBJECTS "${OBJECTS}")
@@ -71,6 +75,18 @@ if(KIND STREQUAL "gcc")
     set(remove_flags --ignore-errors unused,inconsistent)
     set(html_flags --ignore-errors inconsistent,category)
   endif()
+  if(BRANCHES)
+    if(lcov_version VERSION_GREATER_EQUAL 2.0)
+      set(branch_rc --rc branch_coverage=1)
+      # Drop the branches gcc adds on lines without a condition.
+      list(APPEND capture_flags --filter branch)
+    else()
+      set(branch_rc --rc lcov_branch_coverage=1)
+    endif()
+    list(APPEND capture_flags ${branch_rc})
+    list(APPEND remove_flags ${branch_rc})
+    list(APPEND html_flags --branch-coverage)
+  endif()
 
   run_checked("${LCOV}" --capture --directory "${BINARY_DIR}"
               --gcov-tool "${GCOV}"
@@ -87,7 +103,11 @@ else()
   if(NOT profraws)
     message(FATAL_ERROR "No profile data was produced; did the tests run?")
   endif()
-  run_checked("${LLVM_PROFDATA}" merge -sparse ${profraws}
+  # One profile per test process: passed in a file, since hundreds of paths
+  # exceed the Windows command line.
+  list(JOIN profraws "\n" profraw_list)
+  file(WRITE "${OUT_DIR}/profraws.txt" "${profraw_list}\n")
+  run_checked("${LLVM_PROFDATA}" merge -sparse -f "${OUT_DIR}/profraws.txt"
               -o "${OUT_DIR}/coverage.profdata")
 
   # llvm-cov takes the first binary positionally and the rest after -object.
@@ -107,6 +127,8 @@ else()
   foreach(glob IN LISTS EXCLUDE)
     string(REPLACE "." "\\." re "${glob}")
     string(REPLACE "*" ".*" re "${re}")
+    # llvm-cov sees the paths as the compiler wrote them: '\' on Windows.
+    string(REPLACE "/" "[/\\]" re "${re}")
     list(APPEND ignore_args "-ignore-filename-regex=${re}")
   endforeach()
 
@@ -128,6 +150,11 @@ else()
 endif()
 
 message(STATUS "Coverage report: ${OUT_DIR}/coverage.lcov, ${OUT_DIR}/html/index.html")
+
+# The totals cest prints, and its threshold. They count each function of
+# the source once, unlike the lcov and llvm-cov summaries above.
+cest_coverage_check("${OUT_DIR}/coverage.lcov" "${FAIL_UNDER}"
+                    "${FAIL_UNDER_BRANCHES}")
 
 if(NOT tests_rc EQUAL 0)
   message(FATAL_ERROR "Some tests failed (ctest exit code ${tests_rc})")

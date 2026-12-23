@@ -19,6 +19,11 @@
 # Cache variables:
 #
 #   CEST_COVERAGE_EXCLUDE            Glob patterns left out of the report.
+#   CEST_COVERAGE_FAIL_UNDER         A whole percentage: the coverage target
+#                                    fails when the lines or the functions
+#                                    are under it. Empty (default): no check.
+#   CEST_COVERAGE_FAIL_UNDER_BRANCHES The same, for branches.
+#   CEST_COVERAGE_BRANCHES           ON (default): collect branch coverage.
 #   CEST_COVERAGE_INCLUDE_FRAMEWORK  OFF (default): the framework headers under
 #                                    include/cest/ are excluded, so a project's
 #                                    percentage is not inflated by framework
@@ -33,6 +38,12 @@ set(CEST_COVERAGE_EXCLUDE
   "*/examples/*"
   "*/tests/*"
   CACHE STRING "Glob patterns excluded from coverage reports")
+
+set(CEST_COVERAGE_FAIL_UNDER "" CACHE STRING
+  "Fail the coverage target under this percentage of lines or functions")
+set(CEST_COVERAGE_FAIL_UNDER_BRANCHES "" CACHE STRING
+  "Fail the coverage target under this percentage of branches")
+option(CEST_COVERAGE_BRANCHES "Collect branch coverage" ON)
 
 option(CEST_COVERAGE_INCLUDE_FRAMEWORK
   "Include the cest framework headers (include/cest/) in coverage reports" OFF)
@@ -58,9 +69,12 @@ function(cest_enable_coverage_flags)
   if(kind STREQUAL "gcc")
     add_compile_options(--coverage -O0 -g)
     add_link_options(--coverage)
+    # cest writes the counters before _Exit (utils/coverage_flush.hpp).
+    add_compile_definitions(CEST_COVERAGE_GCOV)
   elseif(kind STREQUAL "clang")
     add_compile_options(-fprofile-instr-generate -fcoverage-mapping -O0 -g)
     add_link_options(-fprofile-instr-generate)
+    add_compile_definitions(CEST_COVERAGE_LLVM)
   else()
     message(WARNING
       "CEST_ENABLE_COVERAGE: ${CMAKE_CXX_COMPILER_ID} is not supported "
@@ -163,6 +177,9 @@ function(cest_add_coverage_target name)
       "-DGCOV=${CEST_GCOV}"
       "-DLLVM_COV=${CEST_LLVM_COV}"
       "-DLLVM_PROFDATA=${CEST_LLVM_PROFDATA}"
+      "-DFAIL_UNDER=${CEST_COVERAGE_FAIL_UNDER}"
+      "-DFAIL_UNDER_BRANCHES=${CEST_COVERAGE_FAIL_UNDER_BRANCHES}"
+      "-DBRANCHES=${CEST_COVERAGE_BRANCHES}"
       ${config_arg}
       -P "${_CEST_COVERAGE_RUN_SCRIPT}"
     DEPENDS ${ARG_DEPENDS}

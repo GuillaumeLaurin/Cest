@@ -325,13 +325,13 @@ inline std::string escapeForDiff(const std::string &text) {
   for (char c : text) {
     switch (c) {
     case '\n':
-      out += "\n";
+      out += "\\n";
       break;
     case '\r':
-      out += "\r";
+      out += "\\r";
       break;
     case '\t':
-      out += "\t";
+      out += "\\t";
       break;
     default:
       out += c;
@@ -4044,6 +4044,42 @@ private:
 #include <cstdlib>
 #include <string>
 
+// ---- begin include/cest/utils/coverage_flush.hpp ----
+#ifndef CEST_UTILS_COVERAGE_FLUSH_HPP
+#define CEST_UTILS_COVERAGE_FLUSH_HPP
+
+/**
+ * @file include/cest/utils/coverage_flush.hpp
+ *
+ * In a coverage build, write the coverage counters before the process ends
+ * with std::_Exit or TerminateProcess, which skip the writer that gcov and
+ * the LLVM profile runtime register with atexit: without it, a crashing,
+ * timed-out or death-test child would count nothing. cest_enable_coverage_
+ * flags() (cmake/Modules/CestCoverage.cmake) defines CEST_COVERAGE_GCOV or
+ * CEST_COVERAGE_LLVM; any other build compiles this to nothing.
+ */
+
+#if defined(CEST_COVERAGE_GCOV)
+extern "C" void __gcov_dump(void);
+#elif defined(CEST_COVERAGE_LLVM)
+extern "C" int __llvm_profile_write_file(void);
+#endif
+
+namespace cest::detail {
+
+/// Write the coverage counters now, in a coverage build.
+inline void flushCoverage() noexcept {
+#if defined(CEST_COVERAGE_GCOV)
+  __gcov_dump();
+#elif defined(CEST_COVERAGE_LLVM)
+  (void)__llvm_profile_write_file();
+#endif
+}
+
+} // namespace cest::detail
+
+#endif // CEST_UTILS_COVERAGE_FLUSH_HPP
+// ---- end include/cest/utils/coverage_flush.hpp ----
 // ---- begin include/cest/utils/process.hpp ----
 #ifndef CEST_UTILS_PROCESS_HPP
 #define CEST_UTILS_PROCESS_HPP
@@ -4546,6 +4582,7 @@ private:
     }
     std::fflush(stdout);
     std::fflush(stderr);
+    ::cest::detail::flushCoverage();
 #if defined(_WIN32)
     ::TerminateProcess(::GetCurrentProcess(), ExitCode);
 #endif
@@ -7990,6 +8027,7 @@ private:
     }
     std::fflush(stdout);
     std::fflush(stderr);
+    detail::flushCoverage();
     std::_Exit(ExitCrashed);
   }
 
@@ -9085,12 +9123,15 @@ inline void readDeathOutput(const std::string &output, DeathResult &result) {
     callable();
   } catch (const std::exception &e) {
     std::cout << childMarker("threw", e.what()) << std::flush;
+    flushCoverage();
     std::_Exit(0);
   } catch (...) {
     std::cout << childMarker("threw", "unknown exception") << std::flush;
+    flushCoverage();
     std::_Exit(0);
   }
   std::cout << childMarker("returned") << std::flush;
+  flushCoverage();
   std::_Exit(0);
 }
 
@@ -9099,6 +9140,7 @@ inline void onDeathChildAbort(int) {
   const std::string line = childMarker("aborted");
   std::fwrite(line.data(), 1, line.size(), stdout);
   std::fflush(stdout);
+  flushCoverage();
   std::_Exit(3);
 }
 #endif
@@ -10384,8 +10426,13 @@ struct alignas(std::max_align_t) LeakHeader {
 inline void *leakAllocate(std::size_t size, std::size_t alignment) {
   if (alignment < alignof(LeakHeader))
     alignment = alignof(LeakHeader);
+  // The block, its header and the alignment slack: a size this close to
+  // SIZE_MAX cannot be allocated, as with the default operator new.
+  const std::size_t extra = alignment + sizeof(LeakHeader);
+  if (size > SIZE_MAX - extra)
+    return nullptr;
   for (;;) {
-    void *raw = std::malloc(size + alignment + sizeof(LeakHeader));
+    void *raw = std::malloc(size + extra);
     if (raw != nullptr) {
       const auto start =
           reinterpret_cast<std::uintptr_t>(raw) + sizeof(LeakHeader);
@@ -10425,6 +10472,16 @@ inline void leakFree(void *pointer) noexcept {
   std::free(header->Raw);
 }
 
+/// For the nothrow forms: a new_handler may throw std::bad_alloc.
+inline void *leakAllocateNoThrow(std::size_t size,
+                                 std::size_t alignment) noexcept {
+  try {
+    return leakAllocate(size, alignment);
+  } catch (...) {
+    return nullptr;
+  }
+}
+
 inline void *leakAllocateOrThrow(std::size_t size, std::size_t alignment) {
   void *p = leakAllocate(size, alignment);
   if (p == nullptr)
@@ -10446,10 +10503,10 @@ void *operator new[](std::size_t size) {
   return cest::detail::leakAllocateOrThrow(size, 0);
 }
 void *operator new(std::size_t size, const std::nothrow_t &) noexcept {
-  return cest::detail::leakAllocate(size, 0);
+  return cest::detail::leakAllocateNoThrow(size, 0);
 }
 void *operator new[](std::size_t size, const std::nothrow_t &) noexcept {
-  return cest::detail::leakAllocate(size, 0);
+  return cest::detail::leakAllocateNoThrow(size, 0);
 }
 void *operator new(std::size_t size, std::align_val_t alignment) {
   return cest::detail::leakAllocateOrThrow(size,
@@ -10461,11 +10518,13 @@ void *operator new[](std::size_t size, std::align_val_t alignment) {
 }
 void *operator new(std::size_t size, std::align_val_t alignment,
                    const std::nothrow_t &) noexcept {
-  return cest::detail::leakAllocate(size, static_cast<std::size_t>(alignment));
+  return cest::detail::leakAllocateNoThrow(size,
+                                           static_cast<std::size_t>(alignment));
 }
 void *operator new[](std::size_t size, std::align_val_t alignment,
                      const std::nothrow_t &) noexcept {
-  return cest::detail::leakAllocate(size, static_cast<std::size_t>(alignment));
+  return cest::detail::leakAllocateNoThrow(size,
+                                           static_cast<std::size_t>(alignment));
 }
 
 void operator delete(void *p) noexcept { cest::detail::leakFree(p); }

@@ -306,6 +306,7 @@ jobs:
           -DBUILD_TESTS=ON
           -DCEST_ENABLE_COVERAGE=ON
           -DCEST_COVERAGE_INCLUDE_FRAMEWORK=ON
+          -DCEST_COVERAGE_FAIL_UNDER=90
 
       - name: Build
         run: cmake --build build --parallel 4

@@ -20,6 +20,7 @@
 #include <cstdlib>
 #include <string>
 
+#include "cest/utils/coverage_flush.hpp"
 #include "cest/utils/process.hpp"
 
 #if defined(_WIN32)
@@ -84,6 +85,7 @@ private:
     }
     std::fflush(stdout);
     std::fflush(stderr);
+    ::cest::detail::flushCoverage();
 #if defined(_WIN32)
     ::TerminateProcess(::GetCurrentProcess(), ExitCode);
 #endif
