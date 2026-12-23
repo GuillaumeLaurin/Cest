@@ -1,6 +1,12 @@
 #ifndef CEST_CLI_HPP
 #define CEST_CLI_HPP
 
+/**
+ * @file cest/cli.hpp
+ * @brief The command line of a test executable: its options, their parsing
+ * and the --help text.
+ */
+
 #include <cstdint>
 #include <cstdlib>
 #include <limits>
@@ -12,24 +18,28 @@
 
 namespace cest {
 
+/**
+ * @namespace cest::cli
+ * @brief The command line: Options, parse() and usage().
+ */
 namespace cli {
 
-/// One `--reporter=<kind>[:<path>]` occurrence.
+/// @brief One `--reporter=<kind>[:<path>]` occurrence.
 struct ReporterSpec {
   std::string Kind; ///< "console", "junit", "github", "json" or "tap".
   std::string Path; ///< Output file (junit only). May be empty.
 };
 
-/// What `--list-tests` prints.
+/// @brief What `--list-tests` prints.
 enum class ListFormat {
   None, ///< Run the tests (no `--list-tests`).
   Text, ///< `--list-tests`: one full test path (and its tags) per line.
   Json, ///< `--list-tests=json`: path, file, skipped and focused per test.
 };
 
-/// Result of parsing the command line.
+/// @brief Result of parsing the command line: one field per option.
 struct Options {
-  std::vector<ReporterSpec> Reporters;
+  std::vector<ReporterSpec> Reporters; ///< `--reporter`, repeatable.
   std::string Output;            ///< `--output=<file>` (junit default path).
   long long SlowThresholdMs = 0; ///< `--slow-threshold=<ms>`, 0 = disabled.
   std::string Filter;            ///< `--filter=<pattern>`, empty = no filter.
@@ -39,9 +49,11 @@ struct Options {
   bool Regex = false;                 ///< `-e` / `--regex`: Filter is a regex.
   std::string Exact;                  ///< `--exact=<path>`, empty = not given.
   ListFormat List = ListFormat::None; ///< `--list-tests[=text|json]`.
-  /// `--shard=<index>/<total>`, or CEST_SHARD_INDEX and CEST_TOTAL_SHARDS.
-  /// 0 / 0 = no sharding; otherwise 1 <= ShardIndex <= ShardTotal.
+  /// @brief `--shard=<index>/<total>`, or CEST_SHARD_INDEX: the shard to
+  /// run. 0 / 0 = no sharding; otherwise 1 <= ShardIndex <= ShardTotal.
   std::uint64_t ShardIndex = 0;
+  /// @brief `--shard=<index>/<total>`, or CEST_TOTAL_SHARDS: the number of
+  /// shards.
   std::uint64_t ShardTotal = 0;
   bool SummaryOnly = false;     ///< `--summary-only`: one summary line.
   bool Randomize = true;        ///< Cleared by `--no-random`.
@@ -62,28 +74,30 @@ struct Options {
   long long BenchmarkSamples = 0; ///< `--benchmark-samples=<n>`, 0 = 100.
   bool UpdateSnapshots = false;   ///< `-u` / `--update-snapshots`.
   bool Ci = false; ///< `--ci`: a missing snapshot fails, not written.
-  /// `--snapshot-dir=<dir>`: the snapshot files go there, not next to the
-  /// test files.
+  /// @brief `--snapshot-dir=<dir>`: the snapshot files go there, not next to
+  /// the test files.
   std::string SnapshotDir;
-  /// `-j N` / `--jobs=N`: worker processes; 0 = one per hardware thread.
+  /// @brief `-j N` / `--jobs=N`: worker processes; 0 = one per hardware thread.
   long long Jobs = 1;
-  /// `--cest-worker`: this process runs, for a `-j` parent, the tests
+  /// @brief `--cest-worker`: this process runs, for a `-j` parent, the tests
   /// whose paths it reads on stdin. Internal.
   bool Worker = false;
-  /// `--cest-isolated-child`: this process runs one test for an
+  /// @brief `--cest-isolated-child`: this process runs one test for an
   /// `--isolate` parent and reports to it on stdout. Internal.
   bool IsolatedChild = false;
-  /// `--cest-death-child=<n>`: on Windows, this process runs the n-th death
-  /// expectation of the --exact test for its parent. Internal.
+  /// @brief `--cest-death-child=<n>`: on Windows, this process runs the n-th
+  /// death expectation of the --exact test for its parent. Internal.
   long long DeathChild = 0;
-  /// `--cest-property-seed=<n>`: the cest::forAll seed of an --isolate
+  /// @brief `--cest-property-seed=<n>`: the cest::forAll seed of an --isolate
   /// child or a -j worker, the parent's (they run with --no-random).
   std::optional<std::uint64_t> PropertySeed;
   std::string CachePath = ".cest-cache"; ///< `--cache-path <dir>`.
-  bool Help = false;
+  bool Help = false;                     ///< `-h` / `--help`.
   std::string Error; ///< Non-empty when the command line is invalid.
 };
 
+/// @brief The --help text.
+/// @return Every option, with a line on what it does.
 inline const char *usage() {
   return "Usage: <test-binary> [options]\n"
          "\n"
@@ -175,6 +189,12 @@ inline const char *usage() {
 
 namespace detail {
 
+/**
+ * @brief Reads a non-negative decimal number of at most 12 digits.
+ * @param text The option's value.
+ * @param out Receives the number.
+ * @return False when `text` is empty, too long or not only digits.
+ */
 inline bool parseMilliseconds(const std::string &text, long long &out) {
   if (text.empty() || text.size() > 12)
     return false;
@@ -186,7 +206,9 @@ inline bool parseMilliseconds(const std::string &text, long long &out) {
   return true;
 }
 
-/// The value of an environment variable, or nothing when it is not set.
+/// @brief Reads an environment variable.
+/// @param name Its name.
+/// @return Its value, or nothing when it is not set.
 inline std::optional<std::string> environment(const char *name) {
 #if defined(_WIN32)
   char *value = nullptr;
@@ -204,8 +226,14 @@ inline std::optional<std::string> environment(const char *name) {
 #endif
 }
 
-/// Read a shard `<index>` and `<total>` into `opts`. Both are decimal
-/// numbers with 1 <= index <= total.
+/**
+ * @brief Reads a shard `<index>` and `<total>` into `opts`. Both are decimal
+ * numbers with 1 <= index <= total.
+ * @param index The shard to run.
+ * @param total The number of shards.
+ * @param opts Receives ShardIndex and ShardTotal.
+ * @return False when they are not valid.
+ */
 inline bool parseShard(const std::string &index, const std::string &total,
                        Options &opts) {
   long long i = 0;
@@ -225,6 +253,8 @@ inline bool parseShard(const std::string &index, const std::string &total,
 /// toggles), 2n+1 are n backslashes and a literal quote; other backslashes
 /// are literal. The program name (first argument) ends at the next space, or
 /// at the closing quote, with no backslash rule.
+/// @param line The command line, from GetCommandLineW().
+/// @return The arguments, the program name first.
 inline std::vector<std::wstring> splitCommandLine(const wchar_t *line) {
   std::vector<std::wstring> args;
   const wchar_t *p = line;
@@ -279,6 +309,9 @@ inline std::vector<std::wstring> splitCommandLine(const wchar_t *line) {
   return args;
 }
 
+/// @brief UTF-16 to UTF-8.
+/// @param text UTF-16 text.
+/// @return The same text in UTF-8.
 inline std::string toUtf8(const std::wstring &text) {
   if (text.empty())
     return std::string();
@@ -302,6 +335,10 @@ inline std::string toUtf8(const std::wstring &text) {
  * arguments from the UTF-16 command line of the process instead. It falls
  * back to `argv` when the two disagree on the number of arguments (`argv`
  * then is not the process's own). Elsewhere it returns `argv` unchanged.
+ *
+ * @param argc The argument count given to `main`.
+ * @param argv The arguments given to `main`.
+ * @return The arguments in UTF-8, the program name first.
  */
 inline std::vector<std::string> utf8Arguments(int argc,
                                               const char *const *argv) {
@@ -322,6 +359,10 @@ inline std::vector<std::string> utf8Arguments(int argc,
  *        reported through Options::Error.
  *
  * Both `--name=value` and `--name value` are accepted.
+ *
+ * @param argc The argument count, the program name included.
+ * @param argv The arguments, in UTF-8 (see utf8Arguments()).
+ * @return The options; Options::Error is set when one is invalid.
  */
 inline Options parse(int argc, const char *const *argv) {
   Options opts;

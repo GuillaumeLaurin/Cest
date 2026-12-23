@@ -1,6 +1,11 @@
 #ifndef CEST_REPORTERS_SUMMARY_REPORTER_HPP
 #define CEST_REPORTERS_SUMMARY_REPORTER_HPP
 
+/**
+ * @file cest/reporters/summary_reporter.hpp
+ * @brief SummaryReporter: one machine-readable line (`--summary-only`).
+ */
+
 #include "cest/reporters/i_reporter.hpp"
 
 #include "cest/utils/suite.hpp"
@@ -29,20 +34,38 @@ namespace reporters {
  */
 class SummaryReporter : public IReporter {
 public:
+  /// @brief Writes to standard output.
   SummaryReporter() : Out(&std::cout) {}
 
-  /// Write to a given stream (used by tests).
+  /// @brief Writes to a given stream (used by tests).
+  /// @param stream The stream; it must outlive the reporter.
   explicit SummaryReporter(std::ostream &stream) : Out(&stream) {}
 
   ~SummaryReporter() override = default;
 
-  /// Format the summary line (without the trailing newline).
+  /**
+   * @brief Formats the summary line (without the trailing newline).
+   * @param passed The tests that passed.
+   * @param failed The tests that failed.
+   * @param skipped The tests that did not run.
+   * @param elapsed The run's duration.
+   * @return E.g. `PASS 42 FAIL 0 SKIP 3 DURATION 1.400s`.
+   */
   static std::string format(int passed, int failed, int skipped,
                             std::chrono::nanoseconds elapsed) {
     return format(passed, failed, skipped, 0, elapsed);
   }
 
-  /// With `TODO n` after `SKIP` when there are it.todo tests.
+  /**
+   * @brief Formats the summary line, with `TODO n` after `SKIP` when there
+   * are it.todo tests.
+   * @param passed The tests that passed.
+   * @param failed The tests that failed.
+   * @param skipped The tests that did not run, todos excluded.
+   * @param todo The it.todo tests.
+   * @param elapsed The run's duration.
+   * @return The line, without the trailing newline.
+   */
   static std::string format(int passed, int failed, int skipped, int todo,
                             std::chrono::nanoseconds elapsed) {
     std::ostringstream os;
