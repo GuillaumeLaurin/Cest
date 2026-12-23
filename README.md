@@ -2100,8 +2100,8 @@ add_test(NAME my_tests COMMAND my_tests)
 
 ## Install via vcpkg
 
-`cest` is packaged as a vcpkg port (Windows and Linux; the port declares no
-macOS support yet). It is header-only and has no required dependency.
+`cest` is packaged as a vcpkg port (Windows, Linux and macOS, x64 and arm64).
+It is header-only and has no required dependency.
 
 ```bash
 vcpkg install cest           # no dependency
@@ -2115,6 +2115,15 @@ vcpkg install cest[table]    # with tabulate, for the bordered summary (see "Con
 >
 > ```bash
 > vcpkg install cest --overlay-ports=<path-to-cest>/cmake/vcpkg/ports
+> ```
+>
+> The port downloads the release tag of its version (`v` + the `version` of
+> its `vcpkg.json`). To build a checkout instead (to test a change to the port
+> or to the install rules), write an overlay port that points at it:
+>
+> ```bash
+> python3 tools/vcpkg_overlay.py <dir>
+> vcpkg install cest --classic --overlay-ports=<dir>
 > ```
 
 In **manifest mode**, add it to your `vcpkg.json`:
@@ -2151,7 +2160,27 @@ add_test(NAME my_tests COMMAND my_tests)
 ```
 
 `Cest::Mock` and `Cest::MockStrict` pull in `Cest::Cest` as well; see
-[Mocking](#mocking) for what they add.
+[Mocking](#mocking) for what they add. Their compiler options (no inlining,
+no control flow guard) are chosen by `find_package(Cest)` for the compiler of
+your project, so the package also works with a compiler other than the one it
+was installed with.
+
+## Install with CMake
+
+Without a package manager, install the headers and the CMake package with
+`cmake --install`, then point `CMAKE_PREFIX_PATH` at the prefix:
+
+```bash
+cmake -S <path-to-cest> -B build-cest -DBUILD_TESTS=OFF -DCMAKE_INSTALL_PREFIX=<prefix>
+cmake --build build-cest
+cmake --install build-cest
+cmake -S . -B build -DCMAKE_PREFIX_PATH=<prefix>
+```
+
+The package is header-only, so one install serves every build type of the
+project that uses it. [`examples/package`](examples/package) is such a
+project; CI builds it against `cmake --install` and against the vcpkg port, on
+Linux, Windows and macOS.
 
 ## Build
 

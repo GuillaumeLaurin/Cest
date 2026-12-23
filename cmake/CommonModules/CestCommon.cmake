@@ -12,7 +12,7 @@ function(cest_common target)
   add_library(${CEST_NAMESPACE}::${CEST_NAME} ALIAS ${target})
 
   if(CEST_EXPORT)
-    set_target_properties(${target} PROPERTIES EXPORT_NAME ${CEST_NAMESPACE})
+    set_target_properties(${target} PROPERTIES EXPORT_NAME ${CEST_NAME})
   endif()
 
   target_compile_features(${target} INTERFACE cxx_std_20)
@@ -153,16 +153,21 @@ endfunction()
 
 function(cest_mock_common mock_target mock_strict_target)
 
+  # These options depend on the compiler, so they are only set for this build
+  # (BUILD_INTERFACE): the installed CestConfig.cmake sets them again for the
+  # compiler of the project that uses the package.
   if(MSVC)
     foreach(facet IN ITEMS ${mock_target} ${mock_strict_target})
-      target_compile_options(${facet} INTERFACE /guard:cf-)
-      target_link_options(${facet}    INTERFACE /GUARD:NO /INCREMENTAL:NO)
+      target_compile_options(${facet} INTERFACE $<BUILD_INTERFACE:/guard:cf->)
+      target_link_options(${facet} INTERFACE
+        $<BUILD_INTERFACE:/GUARD:NO> $<BUILD_INTERFACE:/INCREMENTAL:NO>
+      )
     endforeach()
 
-    target_compile_options(${mock_target} INTERFACE /Ob0)
+    target_compile_options(${mock_target} INTERFACE $<BUILD_INTERFACE:/Ob0>)
   else()
     target_compile_options(${mock_target} INTERFACE
-      -fno-inline -fno-inline-functions
+      $<BUILD_INTERFACE:-fno-inline> $<BUILD_INTERFACE:-fno-inline-functions>
     )
   endif()
   

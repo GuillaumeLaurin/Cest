@@ -142,6 +142,76 @@ jobs:
           NO_COLOR: "1"
 
   # ---------------------------------------------------------------------------
+  # The installed package: cmake --install, then the vcpkg port built from
+  # this checkout (tools/vcpkg_overlay.py), each used by examples/package.
+  # ---------------------------------------------------------------------------
+  package:
+    name: Package (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    defaults:
+      run:
+        shell: bash
+    env:
+      NO_COLOR: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install with cmake --install
+        run: |
+          cmake -S . -B build-install -DCMAKE_BUILD_TYPE=Release \
+                -DBUILD_TESTS=OFF -DVCPKG_MANIFEST_NO_DEFAULT_FEATURES=ON \
+                -DCEST_WITH_TABULATE=OFF -DCMAKE_INSTALL_PREFIX="$PWD/prefix"
+          cmake --build build-install --config Release
+          cmake --install build-install --config Release
+
+      - name: Use the installed package
+        run: |
+          for config in Debug Release; do
+            cmake -S examples/package -B "build-prefix-$config" \
+                  -DCMAKE_BUILD_TYPE=$config -DCMAKE_PREFIX_PATH="$PWD/prefix"
+            cmake --build "build-prefix-$config" --config $config
+            ctest --test-dir "build-prefix-$config" -C $config \
+                  --output-on-failure --timeout 300
+          done
+
+      - name: Set up vcpkg
+        run: |
+          root="${VCPKG_INSTALLATION_ROOT:-}"
+          if [ -z "$root" ] || [ ! -d "$root" ]; then
+            root="$RUNNER_TEMP/vcpkg"
+            git clone --depth 1 https://github.com/microsoft/vcpkg.git "$root"
+            "$root/bootstrap-vcpkg.sh" -disableMetrics
+          fi
+          # C:\vcpkg on Windows: give CMake and bash forward slashes.
+          if command -v cygpath > /dev/null; then root="$(cygpath -m "$root")"; fi
+          echo "VCPKG=$root" >> "$GITHUB_ENV"
+
+      - name: Install the vcpkg port and use it
+        run: |
+          python3 tools/vcpkg_overlay.py overlay
+          # Shorter paths: vcpkg builds in a directory of its own.
+          work="$RUNNER_TEMP/v"
+          for spec in cest "cest[table]"; do
+            rm -rf "$work"
+            # One build directory each: Windows may still hold the last one.
+            build="build-vcpkg-${spec//[^a-z]/-}"
+            "$VCPKG/vcpkg" install "$spec" --classic --enforce-port-checks \
+              --overlay-ports=overlay --x-install-root="$work/installed" \
+              --x-buildtrees-root="$work/buildtrees" \
+              --x-packages-root="$work/packages"
+            cmake -S examples/package -B "$build" -DCMAKE_BUILD_TYPE=Debug \
+                  -DCMAKE_TOOLCHAIN_FILE="$VCPKG/scripts/buildsystems/vcpkg.cmake" \
+                  -DVCPKG_MANIFEST_MODE=OFF \
+                  -DVCPKG_INSTALLED_DIR="$work/installed"
+            cmake --build "$build" --config Debug
+            ctest --test-dir "$build" -C Debug --output-on-failure --timeout 300
+          done
+
+  # ---------------------------------------------------------------------------
   # JUnit report — run the self-test with --reporter=junit and upload the XML
   # so it can be downloaded from the run page (and fed to a report action).
   # ---------------------------------------------------------------------------

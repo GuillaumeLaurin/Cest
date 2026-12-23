@@ -1,6 +1,6 @@
 The @CEST_PORT@ port provides the following CMake targets:
 
-  find_package(@Cest_ns@ @cestPackageVersion@ CONFIG REQUIRED)
+  find_package(@Cest_ns@ CONFIG REQUIRED)
 
   # Core — Tier A mocking with MockFn (fully portable)
   target_link_libraries(main PRIVATE @Cest_ns@::@Cest_target@)

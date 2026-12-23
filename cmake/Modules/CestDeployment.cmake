@@ -62,6 +62,9 @@ function(cest_install_cest)
   set(cest_target_includes)
   cest_generate_target_includes(cest_target_includes)
 
+  set(cest_find_dependency_calls)
+  cest_generate_find_dependency_calls(cest_find_dependency_calls)
+
   set(BIN_INSTALL_DIR "${CMAKE_INSTALL_BINDIR}/")
   set(CONFIG_INSTALL_DIR "${cest_config_package_dir}/")
   set(DOC_INSTALL_DIR "${CMAKE_INSTALL_DOCDIR}/")
@@ -81,21 +84,13 @@ function(cest_install_cest)
     PROPERTIES VERSION_MAJOR SOVERSION
   )
 
+  # The targets are header-only INTERFACE targets: the installed package has
+  # no build type to match, so it gets the plain version file. (The build tree
+  # keeps its build type check: see cest_export_build_tree().)
   write_basic_package_version_file(
-    "${PROJECT_BINARY_DIR}/${CEST_BUILD_INSTALLTREEDIR}/CestConfigVersion.cmake.in"
-    COMPATIBILITY SameMajorVersion
-  )
-
-  file(READ "cmake/CestConfigVersionBuildTypeReq.cmake.in" buildTypeReqTemplate)
-  file(APPEND
-      "${PROJECT_BINARY_DIR}/${CEST_BUILD_INSTALLTREEDIR}/CestConfigVersion.cmake.in"
-      "\n${buildTypeReqTemplate}"
-  )
-
-  configure_file(
-    "${PROJECT_BINARY_DIR}/${CEST_BUILD_INSTALLTREEDIR}/CestConfigVersion.cmake.in"
     "${PROJECT_BINARY_DIR}/${CEST_BUILD_INSTALLTREEDIR}/CestConfigVersion.cmake"
-    @ONLY NEWLINE_STYLE LF
+    COMPATIBILITY SameMajorVersion
+    ARCH_INDEPENDENT
   )
 
   install(
@@ -109,9 +104,6 @@ endfunction()
 
 function(cest_install_cest_vcpkg)
 
-  set(CestPackageVersion
-    "${CEST_VERSION_MAJOR}.${CEST_VERSION_MINOR}.${CEST_VERSION_PATCH}"
-  )
   configure_file("cmake/vcpkg/usage.in"
     "${PROJECT_BINARY_DIR}/${CEST_BUILD_INSTALLTREEDIR}/usage"
     @ONLY NEWLINE_STYLE LF
@@ -150,6 +142,9 @@ function(cest_export_build_tree)
 
   set(cest_target_includes)
   cest_generate_target_includes(cest_target_includes)
+
+  set(cest_find_dependency_calls)
+  cest_generate_find_dependency_calls(cest_find_dependency_calls)
 
   configure_package_config_file(
     "cmake/CestBuildTreeConfig.cmake.in"

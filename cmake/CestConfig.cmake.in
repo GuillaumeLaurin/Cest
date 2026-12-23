@@ -38,6 +38,23 @@ include(CMakeFindDependencyMacro)
 
 @cest_target_includes@
 
+# Tier B hot-patching needs the functions it patches to stay out of line and
+# without control flow guard: the options depend on the compiler of the project
+# that uses the package, so they are set here and not in CestTargets.cmake.
+if(TARGET @Cest_ns@::@Mock_target@ AND TARGET @Cest_ns@::@MockStrict_target@)
+  if(MSVC)
+    set_property(TARGET @Cest_ns@::@Mock_target@ @Cest_ns@::@MockStrict_target@
+      APPEND PROPERTY INTERFACE_COMPILE_OPTIONS /guard:cf-)
+    set_property(TARGET @Cest_ns@::@Mock_target@ @Cest_ns@::@MockStrict_target@
+      APPEND PROPERTY INTERFACE_LINK_OPTIONS /GUARD:NO /INCREMENTAL:NO)
+    set_property(TARGET @Cest_ns@::@Mock_target@
+      APPEND PROPERTY INTERFACE_COMPILE_OPTIONS /Ob0)
+  else()
+    set_property(TARGET @Cest_ns@::@Mock_target@
+      APPEND PROPERTY INTERFACE_COMPILE_OPTIONS -fno-inline -fno-inline-functions)
+  endif()
+endif()
+
 # cest_discover_tests(): one CTest test per Cest test.
 include("${CMAKE_CURRENT_LIST_DIR}/Modules/CestDiscoverTests.cmake")
 
