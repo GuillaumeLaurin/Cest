@@ -119,9 +119,13 @@ add_library(${Cest_ns}::${MockStrict_target} ALIAS ${MockStrict_target})
 
 # ---
 
+# Always say which: the headers otherwise look for tabulate on the include
+# path (see console_reporter.hpp).
 if(CEST_WITH_TABULATE)
   target_link_libraries(${Cest_target} INTERFACE tabulate::tabulate)
   target_compile_definitions(${Cest_target} INTERFACE CEST_WITH_TABULATE)
+else()
+  target_compile_definitions(${Cest_target} INTERFACE CEST_NO_TABULATE)
 endif()
 
 target_link_libraries(${Mock_target} 

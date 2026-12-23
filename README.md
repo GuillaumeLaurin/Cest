@@ -1806,9 +1806,9 @@ Slowest 3 tests:
 
 `ConsoleReporter(/*useTable=*/true)` prints the totals as a bordered table instead. Drawing it needs [tabulate](https://github.com/p-ranav/tabulate), the only optional dependency of Cest; without it, the table falls back to the default summary.
 
-- **CMake.** The `CEST_WITH_TABULATE` option is `ON` when `find_package(tabulate)` succeeds, and `Cest::Cest` then links tabulate. Pass `-DCEST_WITH_TABULATE=OFF` to build without it even if it is installed.
+- **CMake.** The `CEST_WITH_TABULATE` option is `ON` when `find_package(tabulate)` succeeds, and `Cest::Cest` then links tabulate. Pass `-DCEST_WITH_TABULATE=OFF` to build without it even if it is installed. Either way, `Cest::Cest` defines `CEST_WITH_TABULATE` or `CEST_NO_TABULATE`, so the include path never decides.
 - **vcpkg.** Install the `table` feature (`cest[table]`). In this repository's manifest it is a default feature. Configure with `-DVCPKG_MANIFEST_NO_DEFAULT_FEATURES=ON` to leave it out.
-- **Without CMake.** Define `CEST_WITH_TABULATE` and put tabulate on the include path. Cest never includes it otherwise, even when it is installed.
+- **Without CMake** (the single header, or `-I include`). Cest uses tabulate when `<tabulate/table.hpp>` can be included (`__has_include`). Define `CEST_NO_TABULATE` to leave it out, or `CEST_WITH_TABULATE` to require it. tabulate may warn under strict flags when it is not a system include (`-isystem`, `/external:I`).
 
 ### JUnit XML reporter
 

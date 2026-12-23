@@ -964,13 +964,22 @@ public:
 #include <vector>
 
 // tabulate is optional: it only draws the bordered summary of
-// ConsoleReporter(true), and is used only when CEST_WITH_TABULATE is defined
-// (the CMake option of the same name defines it and links tabulate). It is
-// not picked up just because it is installed: it is a large header, and one
-// that does not build warning-free under strict flags unless it is a system
-// include. CEST_USE_TABULATE is an older spelling of CEST_WITH_TABULATE.
+// ConsoleReporter(true).
+// - CEST_WITH_TABULATE uses it (CEST_USE_TABULATE is an older spelling).
+// - CEST_NO_TABULATE leaves it out, even when it is on the include path.
+// - With neither, it is used when <tabulate/table.hpp> can be included.
+// The CMake option CEST_WITH_TABULATE always defines one of the two, so a
+// CMake build never depends on what happens to be on the include path.
 #if defined(CEST_WITH_TABULATE) || defined(CEST_USE_TABULATE)
 #define CEST_HAS_TABULATE 1
+#elif defined(CEST_NO_TABULATE)
+#define CEST_HAS_TABULATE 0
+#elif defined(__has_include)
+#if __has_include(<tabulate/table.hpp>)
+#define CEST_HAS_TABULATE 1
+#else
+#define CEST_HAS_TABULATE 0
+#endif
 #else
 #define CEST_HAS_TABULATE 0
 #endif
