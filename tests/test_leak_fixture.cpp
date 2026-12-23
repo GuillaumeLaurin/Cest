@@ -26,6 +26,7 @@ struct alignas(64) Aligned {
 };
 
 int *GFromBefore = new int(3); // Allocated before any test.
+int *GShared = nullptr;        // Allocated in beforeEach, freed in afterEach.
 
 } // namespace
 
@@ -44,11 +45,10 @@ TEST_SUITE("leak fixture") {
   });
 
   cest::describe("balanced", []() {
-    int *shared = nullptr;
-    cest::beforeEach([&shared]() { shared = new int(5); });
-    cest::afterEach([&shared]() { delete shared; });
+    cest::beforeEach([]() { GShared = new int(5); });
+    cest::afterEach([]() { delete GShared; });
 
-    cest::it("frees everything it allocates", [&shared]() {
+    cest::it("frees everything it allocates", []() {
       std::vector<std::string> words{"a long string that does not fit SSO",
                                      "another one, also long enough"};
       words.push_back(std::string(100, 'x'));
@@ -57,7 +57,7 @@ TEST_SUITE("leak fixture") {
       delete[] new int[7];
       delete new (std::nothrow) int(1);
       ::operator delete(::operator new(24), std::size_t(24));
-      cest::expect(*shared).toBe(5);
+      cest::expect(*GShared).toBe(5);
     });
 
     cest::it("frees memory allocated before the test", []() {
