@@ -14,7 +14,7 @@ jobs:
     name: Attach single_include/cest/cest.hpp
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Regenerate the single header
         run: python3 tools/amalgamate.py
