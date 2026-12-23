@@ -163,10 +163,13 @@ jobs:
       - name: Build
         run: cmake --build build --parallel 4
 
-      - name: Run the self-test with the JUnit reporter
+      - name: Run the self-test with the JUnit, GitHub, JSON and TAP reporters
         run: |
           mkdir -p reports
-          ./build/tests/cest_tests --reporter=console --reporter=junit:reports/cest_tests.xml
+          ./build/tests/cest_tests --reporter=console --reporter=github \
+            --reporter=junit:reports/cest_tests.xml \
+            --reporter=json:reports/cest_tests.json \
+            --reporter=tap:reports/cest_tests.tap
         env:
           NO_COLOR: "1"
 
@@ -176,12 +179,16 @@ jobs:
           sudo apt-get update && sudo apt-get install -y libxml2-utils
           xmllint --noout --schema .github/schemas/junit.xsd reports/cest_tests.xml
 
+      - name: Check that the JSON report parses
+        if: always()
+        run: python3 -c "import json, sys; r = json.load(open(sys.argv[1])); assert r['version'] == 1, r" reports/cest_tests.json
+
       - name: Upload the JUnit report
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: junit-report
-          path: reports/*.xml
+          path: reports/*
           if-no-files-found: error
 
       # Turns <failure>/<error> into check-run annotations on the PR. Pull

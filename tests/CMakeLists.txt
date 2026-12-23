@@ -24,6 +24,7 @@ add_executable(cest_tests
     test_snapshot.cpp
     test_soft.cpp
     test_info.cpp
+    test_record_reporters.cpp
 )
 target_link_libraries(cest_tests PRIVATE Cest::Cest)
 
@@ -334,6 +335,24 @@ cest_add_exit_code_test(failing_passes_isolate cest_todo_failing_fixture 1
   "this test was expected to fail, but it passed" "--filter=fixed bugs" --isolate)
 cest_add_exit_code_test(todo_list_json cest_todo_failing_fixture 0
   "leap years[^}]*\"todo\": true, \"failing\": false.*half to even[^}]*\"todo\": false, \"failing\": true" --list-tests=json)
+
+# The github, json and tap reporters, on stdout or in a file, alone or with
+# the console reporter, in process, with --isolate and with -j.
+add_executable(cest_reporters_fixture test_reporters_fixture.cpp)
+target_link_libraries(cest_reporters_fixture PRIVATE Cest::Cest)
+cest_add_exit_code_test(report_github cest_reporters_fixture 1
+  "::error file=[^,]*test_reporters_fixture.cpp,line=11,title=report.fails::expect[(]1[)].toBe[(]2[)]" --filter=report --reporter=github)
+cest_add_exit_code_test(report_github_isolate cest_reporters_fixture 1
+  "::error file=[^,]*test_reporters_fixture.cpp,line=11,title=report.fails::.*::error file=[^,]*,title=crash.aborts::crashed: " --no-random --reporter=github --isolate)
+cest_add_exit_code_test(report_tap cest_reporters_fixture 1
+  "TAP version 14\n1..4\nok 1 - report.passes\nnot ok 2 - report.fails\n.*ok 3 - report.is skipped # SKIP\nnot ok 4 - report.is planned # TODO" --no-random --filter=report --reporter=tap)
+cest_add_exit_code_test(report_tap_parallel cest_reporters_fixture 1
+  "1..5\n.*not ok 5 - crash.aborts\n  ---\n  message: [|]-\n    crashed: " --no-random --reporter=tap -j 2)
+cest_add_exit_code_test(report_json cest_reporters_fixture 1
+  "\"seed\": null.*\"totals\": {\"passed\": 1, \"failed\": 1, \"skipped\": 1, \"todo\": 1, \"total\": 4}.*\"status\": \"failed\"[^}]*\"line\": 11}" --no-random --filter=report --reporter=json)
+cest_add_exit_code_test(report_json_file cest_reporters_fixture 1
+  "Tests: +1 failed" --filter=report --reporter=console
+  "--reporter=json:${CMAKE_CURRENT_BINARY_DIR}/report_json_file/out.json")
 
 # Snapshots: written, matched, updated, obsolete, --ci and -j, in a scratch
 # directory (see CheckSnapshots.cmake).

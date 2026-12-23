@@ -107,8 +107,8 @@ TEST_SUITE("test discovery") {
     });
 
     cest::it("escapes control characters in JSON", []() {
-      cest::expect(cest::detail::jsonEscape("a\tb\n"))
-          .toBe(std::string("a\\u0009b\\u000a"));
+      cest::expect(cest::detail::jsonEscape("a\tb\n\r\x01"))
+          .toBe(std::string("a\\tb\\n\\r\\u0001"));
     });
   });
 

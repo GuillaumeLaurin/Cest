@@ -1079,7 +1079,7 @@ Every binary that defines `CEST_MAIN` accepts these options:
 
 | Option | Description |
 |---|---|
-| `--reporter=<kind>[:<file>]` | Add a reporter. Repeatable. Kinds: `console` (default), `junit`. |
+| `--reporter=<kind>[:<file>]` | Add a reporter. Repeatable. Kinds: `console` (default), `junit`, `github`, `json`, `tap` (see "Reporters"). |
 | `--output=<file>` | Output file for a `junit` reporter that has no explicit file. Defaults to `results.xml`. |
 | `--slow-threshold=<ms>` | Highlight in yellow the duration of every test slower than `<ms>` in the console reporter. |
 | `--filter=<pattern>` | Run only the tests whose full path contains `<pattern>` (see "Filtering tests"). |
@@ -1482,6 +1482,74 @@ Every CI system understands JUnit XML. `--reporter=junit` writes one `<testsuite
 - Names and messages are XML-escaped (`& < > " '`), and characters that are illegal in XML 1.0 are replaced with `?`.
 - Missing parent directories of the output file are created.
 - The CI job validates the report against [`.github/schemas/junit.xsd`](.github/schemas/junit.xsd) with `xmllint`, uploads it as an artifact and turns failures into annotations on the pull request.
+
+### GitHub Actions annotations
+
+`--reporter=github` prints one [workflow command](https://docs.github.com/actions/using-workflows/workflow-commands-for-github-actions) per failed or crashed test and per hook error. GitHub shows them in the job summary and in the pull request diff, at the line of the failing `expect()`:
+
+```
+::error file=tests/test_math.cpp,line=12,title=math.divides::expect(1).toBe(2)
+```
+
+- **Where:** the file and line of the failing assertion. Without one (a crash, an exception, a hook error), the annotation is on the test's file, without a line.
+- **Paths:** a file under `$GITHUB_WORKSPACE` is given relative to it, as GitHub expects.
+- **Escaping:** messages and properties are escaped as GitHub requires (`%`, newlines, and `:` / `,` in properties), so multi-line messages stay one annotation.
+- **Usage:** add it next to the console reporter in the workflow, for example `./cest_tests --reporter=console --reporter=github`. It writes to standard output, or to a file with `--reporter=github:<file>`.
+
+### JSON report
+
+`--reporter=json` writes the whole run as one JSON document, on standard output or in `--reporter=json:<file>`. Like `jest --json`, it is meant for tools. The schema is stable; a change that is not backward compatible bumps `version`.
+
+```json
+{
+  "version": 1,
+  "success": false,
+  "seed": 1234,
+  "durationMs": 12.345,
+  "totals": {"passed": 2, "failed": 1, "skipped": 1, "todo": 1, "total": 5},
+  "tests": [
+    {"path": "math.divides", "file": "tests/test_math.cpp", "status": "failed",
+     "durationMs": 0.012, "attempts": 1, "message": "expect(1).toBe(2)",
+     "location": {"file": "tests/test_math.cpp", "line": 12}}
+  ],
+  "hookErrors": [
+    {"path": "math.afterAll", "file": "tests/test_math.cpp", "status": "hookError",
+     "durationMs": 0.000, "attempts": 1, "message": "afterAll threw: boom",
+     "location": null}
+  ]
+}
+```
+
+- **`seed`:** the seed of the random order, or `null` with `--no-random`.
+- **`tests`:** every reported test, in run order. `status` is `passed`, `failed`, `skipped`, `todo` or `crashed`. `attempts` is more than `1` for a test that passed when retried. `message` is `null` unless the test failed. `location` is `null` when the failure has no assertion location. `path` and `file` are as in the JUnit report.
+- **`hookErrors`:** the hooks that threw, with `path` set to `<describe>.<hook>`.
+
+### TAP reporter
+
+`--reporter=tap` writes [TAP version 14](https://testanything.org/tap-version-14-specification.html), the Test Anything Protocol that many harnesses read (`prove`, `tap-parser`, ...), on standard output or in `--reporter=tap:<file>`.
+
+```
+TAP version 14
+1..4
+ok 1 - math.adds
+not ok 2 - math.divides
+  ---
+  message: |-
+    expect(1).toBe(2)
+  severity: fail
+  at:
+    file: "tests/test_math.cpp"
+    line: 12
+  ...
+ok 3 - math.later # SKIP
+not ok 4 - math.roots # TODO
+```
+
+A crash has `severity: crashed`, a hook error is a failed test point of its own, and `#` in names is escaped.
+
+### Combining reporters
+
+All reporters can be combined, and they all work with `--isolate` and `-j`: the children report to the parent, which feeds the reporters in order. When several reporters write to standard output, give the others a file: `--reporter=console --reporter=json:report.json --reporter=tap:report.tap`.
 
 ### Writing a custom reporter
 

@@ -1835,263 +1835,9 @@ private:
 #endif // CEST_REPORTERS_SUMMARY_REPORTER_HPP
 // ---- end include/cest/reporters/summary_reporter.hpp ----
 
-// ---- begin include/cest/utils/test_path.hpp ----
-#ifndef CEST_UTILS_TEST_PATH_HPP
-#define CEST_UTILS_TEST_PATH_HPP
-
-#include <string>
-
-namespace cest {
-
-namespace utils {
-
-/**
- * @brief Join a suite path and a name with a dot.
- *
- * The full path of a test is its enclosing `describe` names followed by the
- * test name, joined with dots: "lifecycle hooks.nested suite.wraps outer
- * hooks". The same form is used by --filter, by the JUnit reporter and by
- * the failure cache. The file a TEST_SUITE lives in is not part of the path.
- * An empty `prefix` or `name` is ignored.
- */
-inline std::string joinTestPath(const std::string &prefix,
-                                const std::string &name) {
-  if (prefix.empty())
-    return name;
-  if (name.empty())
-    return prefix;
-  return prefix + "." + name;
-}
-
-} // namespace utils
-
-} // namespace cest
-
-#endif // CEST_UTILS_TEST_PATH_HPP
-// ---- end include/cest/utils/test_path.hpp ----
-
-// ---- begin include/cest/utils/ordering.hpp ----
-#ifndef CEST_UTILS_ORDERING_HPP
-#define CEST_UTILS_ORDERING_HPP
-
-#include <algorithm>
-#include <cstddef>
-#include <cstdint>
-#include <iterator>
-#include <random>
-#include <utility>
-#include <vector>
-
-namespace cest {
-
-namespace utils {
-
-/// A fresh seed for a randomized run: small enough to read out loud and to
-/// type on a command line (`--seed=123456789`).
-inline std::uint64_t makeRandomSeed() {
-  std::random_device device;
-  return static_cast<std::uint64_t>(device()) % 1000000000ULL;
-}
-
-/**
- * @brief Deterministic shuffling, identical on every platform.
- *
- * std::shuffle and std::uniform_int_distribution are allowed to differ
- * between standard libraries, which would make a seed printed by a CI run on
- * Linux useless on a Windows laptop. This uses a Fisher-Yates shuffle driven
- * directly by std::mt19937_64, whose output sequence the standard fixes.
- * (The `% n` introduces a bias far below anything that matters for ordering
- * tests.)
- */
-class Shuffler {
-public:
-  explicit Shuffler(std::uint64_t seed) : Rng(seed) {}
-
-  /// Shuffle [first, last) in place.
-  template <typename Iterator> void shuffle(Iterator first, Iterator last) {
-    auto count = static_cast<std::size_t>(std::distance(first, last));
-    for (std::size_t i = count; i > 1; --i) {
-      const std::size_t j = static_cast<std::size_t>(Rng() % i);
-      std::swap(*(first + static_cast<std::ptrdiff_t>(i - 1)),
-                *(first + static_cast<std::ptrdiff_t>(j)));
-    }
-  }
-
-  template <typename T> void shuffle(std::vector<T> &items) {
-    shuffle(items.begin(), items.end());
-  }
-
-private:
-  std::mt19937_64 Rng;
-};
-
-/**
- * @brief Put the items for which `isPriority` is true first, in their
- *        original order, and shuffle the remaining ones when a shuffler is
- *        given.
- *
- * This is how `--failed-first` and `--seed` combine: previously failed items
- * stay deterministic, everything else is shuffled.
- */
-template <typename T, typename Predicate>
-void orderItems(std::vector<T> &items, Predicate isPriority,
-                Shuffler *shuffler) {
-  auto restBegin =
-      std::stable_partition(items.begin(), items.end(),
-                            [&](const T &item) { return isPriority(item); });
-  if (shuffler != nullptr)
-    shuffler->shuffle(restBegin, items.end());
-}
-
-} // namespace utils
-
-} // namespace cest
-
-#endif // CEST_UTILS_ORDERING_HPP
-// ---- end include/cest/utils/ordering.hpp ----
-
-// ---- begin include/cest/utils/failure_cache.hpp ----
-#ifndef CEST_UTILS_FAILURE_CACHE_HPP
-#define CEST_UTILS_FAILURE_CACHE_HPP
-
-#include <algorithm>
-#include <filesystem>
-#include <fstream>
-#include <set>
-#include <string>
-#include <system_error>
-#include <vector>
-
-namespace cest {
-
-namespace utils {
-
-/**
- * @brief The list of tests that failed on the previous run.
- *
- * Stored as plain text, one test path per line, in
- * `<directory>/last-failures.txt` (default directory: `.cest-cache`):
- *
- *   expect().toBe compares equality
- *   lifecycle hooks.nested suite.wraps outer hooks
- *
- * See joinTestPath() for what a test path is.
- */
-class FailureCache {
-public:
-  static constexpr const char *FileName = "last-failures.txt";
-
-  explicit FailureCache(std::string directory)
-      : Directory(std::move(directory)) {}
-
-  std::filesystem::path file() const {
-    return std::filesystem::path(Directory) / FileName;
-  }
-
-  /**
-   * @brief Read the cached failures.
-   *
-   * A missing file is not an error (nothing failed, or this is the first
-   * run). An unreadable or binary file is: `warning` is filled in and an
-   * empty list is returned, so the caller can warn and carry on.
-   */
-  std::vector<std::string> load(std::string &warning) const {
-    warning.clear();
-    std::vector<std::string> paths;
-
-    std::error_code ec;
-    if (!std::filesystem::exists(file(), ec))
-      return paths;
-
-    if (!std::filesystem::is_regular_file(file(), ec)) {
-      warning = file().string() + " is not a regular file";
-      return {};
-    }
-
-    std::ifstream in(file(), std::ios::binary);
-    if (!in) {
-      warning = "cannot read " + file().string();
-      return {};
-    }
-
-    std::string line;
-    while (std::getline(in, line)) {
-      if (!line.empty() && line.back() == '\r')
-        line.pop_back();
-      if (line.find('\0') != std::string::npos) {
-        warning = file().string() + " is corrupt (binary data)";
-        return {};
-      }
-      if (!line.empty())
-        paths.push_back(line);
-    }
-    return paths;
-  }
-
-  /**
-   * @brief Replace the cache with `failures`. An empty list leaves an empty
-   *        file, which is what "all tests pass now" looks like.
-   * @return false (and `error` set) if the file cannot be written.
-   */
-  bool save(const std::vector<std::string> &failures,
-            std::string &error) const {
-    error.clear();
-
-    std::error_code ec;
-    std::filesystem::create_directories(Directory, ec);
-
-    std::ofstream out(file(), std::ios::binary | std::ios::trunc);
-    if (!out) {
-      error = "cannot write " + file().string();
-      return false;
-    }
-    for (const auto &path : failures)
-      out << path << "\n";
-    return true;
-  }
-
-  /**
-   * @brief What the cache should contain after a run.
-   *
-   * A run that only executed some of the tests (because of --filter or
-   * `.only`) must not forget failures it did not look at: previous failures
-   * are kept unless the test ran again, and this run's failures are added.
-   *
-   * @param previous  The cache before the run.
-   * @param ran       Paths of every test that was executed (passed or failed).
-   * @param failedNow Paths of the tests that failed in this run.
-   */
-  static std::vector<std::string>
-  merge(const std::vector<std::string> &previous,
-        const std::set<std::string> &ran,
-        const std::vector<std::string> &failedNow) {
-    std::vector<std::string> result;
-    std::set<std::string> seen;
-
-    auto add = [&](const std::string &path) {
-      if (seen.insert(path).second)
-        result.push_back(path);
-    };
-
-    for (const auto &path : previous) {
-      if (ran.count(path) == 0)
-        add(path);
-    }
-    for (const auto &path : failedNow)
-      add(path);
-    return result;
-  }
-
-private:
-  std::string Directory;
-};
-
-} // namespace utils
-
-} // namespace cest
-
-#endif // CEST_UTILS_FAILURE_CACHE_HPP
-// ---- end include/cest/utils/failure_cache.hpp ----
+// ---- begin include/cest/reporters/github_reporter.hpp ----
+#ifndef CEST_REPORTERS_GITHUB_REPORTER_HPP
+#define CEST_REPORTERS_GITHUB_REPORTER_HPP
 
 // ---- begin include/cest/cli.hpp ----
 #ifndef CEST_CLI_HPP
@@ -2155,7 +1901,7 @@ namespace cli {
 
 /// One `--reporter=<kind>[:<path>]` occurrence.
 struct ReporterSpec {
-  std::string Kind; ///< "console" or "junit".
+  std::string Kind; ///< "console", "junit", "github", "json" or "tap".
   std::string Path; ///< Output file (junit only). May be empty.
 };
 
@@ -2217,7 +1963,8 @@ inline const char *usage() {
          "\n"
          "Options:\n"
          "  --reporter=<kind>[:<file>]  Add a reporter. Repeatable.\n"
-         "                              kinds: console (default), junit\n"
+         "                              kinds: console (default), junit,\n"
+         "                              github, json, tap\n"
          "                              e.g. --reporter=console "
          "--reporter=junit:results.xml\n"
          "  --output=<file>             Output file for a junit reporter that\n"
@@ -2542,7 +2289,8 @@ inline Options parse(int argc, const char *const *argv) {
       if (colon != std::string::npos)
         spec.Path = value.substr(colon + 1);
 
-      if (spec.Kind != "console" && spec.Kind != "junit") {
+      if (spec.Kind != "console" && spec.Kind != "junit" &&
+          spec.Kind != "github" && spec.Kind != "json" && spec.Kind != "tap") {
         opts.Error = "unknown reporter '" + spec.Kind + "'";
         return opts;
       }
@@ -2718,6 +2466,854 @@ inline Options parse(int argc, const char *const *argv) {
 
 #endif // CEST_CLI_HPP
 // ---- end include/cest/cli.hpp ----
+
+// ---- begin include/cest/reporters/record_reporter.hpp ----
+#ifndef CEST_REPORTERS_RECORD_REPORTER_HPP
+#define CEST_REPORTERS_RECORD_REPORTER_HPP
+
+
+
+
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <locale>
+#include <optional>
+#include <ostream>
+#include <sstream>
+#include <string>
+#include <system_error>
+#include <vector>
+
+namespace cest {
+
+namespace detail {
+
+/// `text` as the inside of a JSON string literal.
+inline std::string jsonEscape(const std::string &text) {
+  static const char Hex[] = "0123456789abcdef";
+  std::string out;
+  out.reserve(text.size());
+  for (const char c : text) {
+    const auto byte = static_cast<unsigned char>(c);
+    if (c == '"' || c == '\\') {
+      out += '\\';
+      out += c;
+    } else if (c == '\n') {
+      out += "\\n";
+    } else if (c == '\r') {
+      out += "\\r";
+    } else if (c == '\t') {
+      out += "\\t";
+    } else if (byte < 0x20) {
+      out += "\\u00";
+      out += Hex[byte >> 4];
+      out += Hex[byte & 0xF];
+    } else {
+      out += c;
+    }
+  }
+  return out;
+}
+
+} // namespace detail
+
+namespace reporters {
+
+/**
+ * @brief The base of the reporters that write their report once, at the
+ *        end of the run (github, json, tap): it records every test and
+ *        hook error, then hands them to write().
+ *
+ * The report goes to a file when one is given, else to standard output.
+ */
+class RecordReporter : public IReporter {
+public:
+  enum class Status { Passed, Failed, Skipped, Todo, Crashed, HookError };
+
+  /// Where an assertion failed: the last `at <file>:<line>` line of a
+  /// failure message.
+  struct Location {
+    std::string File;
+    long Line = 0;
+  };
+
+  struct Record {
+    std::string Path; ///< "describe.it", or "describe.beforeAll" for a hook.
+    std::string File; ///< The TEST_SUITE's source file; may be empty.
+    Status Kind = Status::Passed;
+    std::chrono::nanoseconds Duration{0};
+    std::string Message; ///< Without its `at` line; empty for a pass.
+    std::optional<Location> Where;
+    int Attempts = 1; ///< > 1: passed when retried (flaky).
+  };
+
+  /// Write to `path`, or to standard output when it is empty.
+  explicit RecordReporter(std::string path) : Path(std::move(path)) {}
+
+  /// Write to a given stream (used by tests).
+  explicit RecordReporter(std::ostream &stream) : Out(&stream) {}
+
+  ~RecordReporter() override = default;
+
+  /**
+   * @brief Split the `at <file>:<line>` line off a failure message. The
+   *        last such line wins: a soft failure list has one per entry, and
+   *        the last is the hard failure, or the last soft one.
+   */
+  static std::pair<std::string, std::optional<Location>>
+  splitLocation(const std::string &message) {
+    std::size_t lineStart = 0;
+    std::optional<Location> found;
+    std::size_t foundStart = std::string::npos;
+    std::size_t foundEnd = 0;
+    while (lineStart <= message.size()) {
+      std::size_t lineEnd = message.find('\n', lineStart);
+      if (lineEnd == std::string::npos)
+        lineEnd = message.size();
+      std::size_t text = lineStart;
+      while (text < lineEnd && message[text] == ' ')
+        ++text;
+      const std::string line = message.substr(text, lineEnd - text);
+      const auto colon = line.rfind(':');
+      if (line.rfind("at ", 0) == 0 && colon != std::string::npos &&
+          colon > 3 && colon + 1 < line.size() &&
+          line.find_first_not_of("0123456789", colon + 1) ==
+              std::string::npos) {
+        found = Location{line.substr(3, colon - 3),
+                         std::stol(line.substr(colon + 1))};
+        foundStart = lineStart;
+        foundEnd = lineEnd;
+      }
+      lineStart = lineEnd + 1;
+    }
+    if (!found)
+      return {message, std::nullopt};
+    // Only a trailing location line is cut; one inside a soft failure list
+    // stays where it is.
+    if (foundEnd != message.size())
+      return {message, found};
+    std::string rest = message.substr(0, foundStart);
+    if (!rest.empty() && rest.back() == '\n')
+      rest.pop_back();
+    return {rest, found};
+  }
+
+  void onFocussed() override {}
+
+  void onRunStart(uint64_t /*seed*/, bool /*passed*/) override {
+    Records.clear();
+    Names.clear();
+    File.clear();
+    Seed.reset();
+    PendingAttempts = 1;
+    StartTime = std::chrono::steady_clock::now();
+  }
+
+  void onRandomSeed(uint64_t seed) override { Seed = seed; }
+
+  void onSuiteStart(const utils::Suite &suite, int /*depth*/) override {
+    if (suite.IsTestSuiteRoot) {
+      File = suite.File;
+      Names.clear();
+      return;
+    }
+    Names.push_back(suite.Name);
+  }
+
+  void onSuiteEnd(const utils::Suite &suite, int /*depth*/) override {
+    if (suite.IsTestSuiteRoot) {
+      File.clear();
+      Names.clear();
+      return;
+    }
+    if (!Names.empty())
+      Names.pop_back();
+  }
+
+  void onTestPass(const utils::TestCase &test,
+                  std::chrono::nanoseconds duration) override {
+    Record &r = add(test.Name, Status::Passed, duration);
+    r.Attempts = PendingAttempts;
+    PendingAttempts = 1;
+  }
+
+  void onTestFail(const utils::TestCase &test, const std::string &err,
+                  std::chrono::nanoseconds duration) override {
+    addFailure(test.Name, Status::Failed, err, duration);
+  }
+
+  void onTestCrash(const utils::TestCase &test, const std::string &crash,
+                   std::chrono::nanoseconds duration) override {
+    addFailure(test.Name, Status::Crashed, "crashed: " + crash, duration);
+  }
+
+  void onTestSkip(const utils::TestCase &test) override {
+    add(test.Name, Status::Skipped, std::chrono::nanoseconds{0});
+  }
+
+  void onTestTodo(const utils::TestCase &test) override {
+    add(test.Name, Status::Todo, std::chrono::nanoseconds{0});
+  }
+
+  void onTestRetried(const utils::TestCase &, int attempts,
+                     const std::string &) override {
+    PendingAttempts = attempts;
+  }
+
+  void onHookError(const utils::Suite & /*suite*/, const std::string &hookName,
+                   const std::string &message) override {
+    addFailure(hookName, Status::HookError, hookName + " threw: " + message,
+               std::chrono::nanoseconds{0});
+  }
+
+  void onRunEnd(int passed, int failed, int skipped) override {
+    Elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now() - StartTime);
+    std::ostringstream text;
+    text.imbue(std::locale::classic());
+    write(text, passed, failed, skipped);
+
+    if (Out != nullptr) {
+      *Out << text.str();
+      Out->flush();
+      return;
+    }
+    if (Path.empty()) {
+      std::cout << text.str() << std::flush;
+      return;
+    }
+
+    std::error_code ec;
+    const std::filesystem::path target(Path);
+    if (target.has_parent_path())
+      std::filesystem::create_directories(target.parent_path(), ec);
+    std::ofstream file(target, std::ios::binary | std::ios::trunc);
+    if (!file) {
+      std::cerr << "cest: cannot open '" << Path << "' for writing the "
+                << kind() << " report\n";
+      return;
+    }
+    file << text.str();
+  }
+
+protected:
+  /// The report's name, for error messages ("json", ...).
+  virtual const char *kind() const = 0;
+
+  /// Write the whole report. Records() holds every test, in run order.
+  virtual void write(std::ostream &os, int passed, int failed, int skipped) = 0;
+
+  const std::vector<Record> &records() const { return Records; }
+  std::optional<uint64_t> seed() const { return Seed; }
+  std::chrono::nanoseconds elapsed() const { return Elapsed; }
+
+private:
+  Record &add(const std::string &name, Status kind,
+              std::chrono::nanoseconds duration) {
+    Record r;
+    for (const auto &n : Names)
+      r.Path += n + ".";
+    r.Path += name;
+    r.File = File;
+    r.Kind = kind;
+    r.Duration = duration;
+    Records.push_back(std::move(r));
+    return Records.back();
+  }
+
+  void addFailure(const std::string &name, Status kind,
+                  const std::string &message,
+                  std::chrono::nanoseconds duration) {
+    Record &r = add(name, kind, duration);
+    auto [text, where] = splitLocation(message);
+    r.Message = std::move(text);
+    r.Where = std::move(where);
+  }
+
+  std::string Path;
+  std::ostream *Out = nullptr;
+  std::vector<Record> Records;
+  std::vector<std::string> Names;
+  std::string File;
+  std::optional<uint64_t> Seed;
+  int PendingAttempts = 1;
+  std::chrono::steady_clock::time_point StartTime;
+  std::chrono::nanoseconds Elapsed{0};
+};
+
+} // namespace reporters
+
+} // namespace cest
+
+#endif // CEST_REPORTERS_RECORD_REPORTER_HPP
+// ---- end include/cest/reporters/record_reporter.hpp ----
+
+#include <optional>
+#include <ostream>
+#include <string>
+
+namespace cest {
+
+namespace reporters {
+
+/**
+ * @brief Writes GitHub Actions workflow commands: one `::error` line per
+ *        failed or crashed test and per hook error, so that the failures
+ *        show up in the pull request diff, at the line of the failing
+ *        assertion when it is known.
+ *
+ * A file under $GITHUB_WORKSPACE is given relative to it, as GitHub
+ * expects.
+ */
+class GitHubReporter : public RecordReporter {
+public:
+  using RecordReporter::RecordReporter;
+
+  /// The `data` part of a workflow command: `%`, CR and LF escaped.
+  static std::string escapeData(const std::string &text) {
+    std::string out;
+    for (const char c : text) {
+      if (c == '%')
+        out += "%25";
+      else if (c == '\r')
+        out += "%0D";
+      else if (c == '\n')
+        out += "%0A";
+      else
+        out += c;
+    }
+    return out;
+  }
+
+  /// A property value (`file=`, `title=`): also `:` and `,`.
+  static std::string escapeProperty(const std::string &text) {
+    std::string out;
+    for (const char c : escapeData(text)) {
+      if (c == ':')
+        out += "%3A";
+      else if (c == ',')
+        out += "%2C";
+      else
+        out += c;
+    }
+    return out;
+  }
+
+  /// `file` relative to `workspace` when it is inside it, with `/`.
+  static std::string relativeTo(const std::string &file,
+                                const std::string &workspace) {
+    std::string f = file;
+    std::string w = workspace;
+    for (auto *s : {&f, &w})
+      for (char &c : *s)
+        if (c == '\\')
+          c = '/';
+    while (!w.empty() && w.back() == '/')
+      w.pop_back();
+    if (!w.empty() && f.size() > w.size() && f.compare(0, w.size(), w) == 0 &&
+        f[w.size()] == '/')
+      return f.substr(w.size() + 1);
+    return f;
+  }
+
+  /// Use this workspace instead of $GITHUB_WORKSPACE (used by tests).
+  void setWorkspace(std::string workspace) { Workspace = std::move(workspace); }
+
+protected:
+  const char *kind() const override { return "github"; }
+
+  void write(std::ostream &os, int, int, int) override {
+    const std::string workspace =
+        Workspace ? *Workspace
+                  : cli::detail::environment("GITHUB_WORKSPACE").value_or("");
+    for (const auto &r : records()) {
+      if (r.Kind != Status::Failed && r.Kind != Status::Crashed &&
+          r.Kind != Status::HookError)
+        continue;
+      const std::string file = r.Where ? r.Where->File : r.File;
+      os << "::error ";
+      bool first = true;
+      if (!file.empty()) {
+        os << "file=" << escapeProperty(relativeTo(file, workspace));
+        first = false;
+        if (r.Where)
+          os << ",line=" << r.Where->Line;
+      }
+      os << (first ? "" : ",") << "title=" << escapeProperty(r.Path)
+         << "::" << escapeData(r.Message) << '\n';
+    }
+  }
+
+private:
+  std::optional<std::string> Workspace;
+};
+
+} // namespace reporters
+
+} // namespace cest
+
+#endif // CEST_REPORTERS_GITHUB_REPORTER_HPP
+// ---- end include/cest/reporters/github_reporter.hpp ----
+
+// ---- begin include/cest/reporters/json_reporter.hpp ----
+#ifndef CEST_REPORTERS_JSON_REPORTER_HPP
+#define CEST_REPORTERS_JSON_REPORTER_HPP
+
+
+#include <chrono>
+#include <iomanip>
+#include <ostream>
+#include <string>
+
+namespace cest {
+
+namespace reporters {
+
+/**
+ * @brief Writes the run as one JSON document. The schema (version 1) is
+ *        described in the README, "JSON report".
+ */
+class JsonReporter : public RecordReporter {
+public:
+  using RecordReporter::RecordReporter;
+
+  static const char *statusName(Status status) {
+    switch (status) {
+    case Status::Passed:
+      return "passed";
+    case Status::Failed:
+      return "failed";
+    case Status::Skipped:
+      return "skipped";
+    case Status::Todo:
+      return "todo";
+    case Status::Crashed:
+      return "crashed";
+    case Status::HookError:
+      return "hookError";
+    }
+    return "failed";
+  }
+
+protected:
+  const char *kind() const override { return "json"; }
+
+  void write(std::ostream &os, int passed, int failed, int skipped) override {
+    int todo = 0;
+    for (const auto &r : records())
+      todo += r.Kind == Status::Todo ? 1 : 0;
+
+    os << "{\n  \"version\": 1,\n  \"success\": "
+       << (failed == 0 ? "true" : "false") << ",\n  \"seed\": ";
+    if (seed())
+      os << *seed();
+    else
+      os << "null";
+    os << ",\n  \"durationMs\": " << milliseconds(elapsed())
+       << ",\n  \"totals\": {\"passed\": " << passed
+       << ", \"failed\": " << failed << ", \"skipped\": " << skipped
+       << ", \"todo\": " << todo
+       << ", \"total\": " << (passed + failed + skipped + todo)
+       << "},\n  \"tests\": [";
+
+    bool first = true;
+    for (const auto &r : records()) {
+      if (r.Kind == Status::HookError)
+        continue;
+      os << (first ? "\n" : ",\n");
+      first = false;
+      writeEntry(os, r);
+    }
+    os << (first ? "" : "\n  ") << "],\n  \"hookErrors\": [";
+    first = true;
+    for (const auto &r : records()) {
+      if (r.Kind != Status::HookError)
+        continue;
+      os << (first ? "\n" : ",\n");
+      first = false;
+      writeEntry(os, r);
+    }
+    os << (first ? "" : "\n  ") << "]\n}\n";
+  }
+
+private:
+  static std::string milliseconds(std::chrono::nanoseconds d) {
+    std::ostringstream os;
+    os.imbue(std::locale::classic());
+    os << std::fixed << std::setprecision(3)
+       << std::chrono::duration<double, std::milli>(d).count();
+    return os.str();
+  }
+
+  static void writeEntry(std::ostream &os, const Record &r) {
+    os << "    {\"path\": \"" << detail::jsonEscape(r.Path)
+       << "\", \"file\": \"" << detail::jsonEscape(r.File)
+       << "\", \"status\": \"" << statusName(r.Kind)
+       << "\", \"durationMs\": " << milliseconds(r.Duration)
+       << ", \"attempts\": " << r.Attempts << ", \"message\": ";
+    if (r.Kind == Status::Passed || r.Kind == Status::Skipped ||
+        r.Kind == Status::Todo)
+      os << "null";
+    else
+      os << '"' << detail::jsonEscape(r.Message) << '"';
+    os << ", \"location\": ";
+    if (r.Where)
+      os << "{\"file\": \"" << detail::jsonEscape(r.Where->File)
+         << "\", \"line\": " << r.Where->Line << "}";
+    else
+      os << "null";
+    os << "}";
+  }
+};
+
+} // namespace reporters
+
+} // namespace cest
+
+#endif // CEST_REPORTERS_JSON_REPORTER_HPP
+// ---- end include/cest/reporters/json_reporter.hpp ----
+
+// ---- begin include/cest/reporters/tap_reporter.hpp ----
+#ifndef CEST_REPORTERS_TAP_REPORTER_HPP
+#define CEST_REPORTERS_TAP_REPORTER_HPP
+
+
+#include <ostream>
+#include <string>
+
+namespace cest {
+
+namespace reporters {
+
+/**
+ * @brief Writes the run in the Test Anything Protocol, version 14.
+ *
+ * Each test is a test point (`ok 1 - path`). A failure has a YAML block
+ * with its message and location; a skipped test is `# SKIP`, an it.todo
+ * test `not ok ... # TODO`, and a hook error a failed test point of its
+ * own.
+ */
+class TapReporter : public RecordReporter {
+public:
+  using RecordReporter::RecordReporter;
+
+  /// A test point description: `#` would start a directive, so it is
+  /// escaped, as is `\`.
+  static std::string escapeDescription(const std::string &text) {
+    std::string out;
+    for (const char c : text) {
+      if (c == '#' || c == '\\')
+        out += '\\';
+      out += c == '\n' ? ' ' : c;
+    }
+    return out;
+  }
+
+protected:
+  const char *kind() const override { return "tap"; }
+
+  void write(std::ostream &os, int, int, int) override {
+    os << "TAP version 14\n1.." << records().size() << '\n';
+    std::size_t n = 0;
+    for (const auto &r : records()) {
+      ++n;
+      const bool ok = r.Kind == Status::Passed || r.Kind == Status::Skipped;
+      os << (ok ? "ok " : "not ok ") << n << " - " << escapeDescription(r.Path);
+      if (r.Kind == Status::Skipped)
+        os << " # SKIP";
+      else if (r.Kind == Status::Todo)
+        os << " # TODO";
+      os << '\n';
+      if (ok || r.Kind == Status::Todo)
+        continue;
+
+      os << "  ---\n  message: |-\n";
+      std::size_t start = 0;
+      while (start <= r.Message.size()) {
+        std::size_t end = r.Message.find('\n', start);
+        if (end == std::string::npos)
+          end = r.Message.size();
+        os << "    " << r.Message.substr(start, end - start) << '\n';
+        start = end + 1;
+      }
+      os << "  severity: " << (r.Kind == Status::Crashed ? "crashed" : "fail")
+         << '\n';
+      if (r.Where)
+        os << "  at:\n    file: \"" << detail::jsonEscape(r.Where->File)
+           << "\"\n    line: " << r.Where->Line << '\n';
+      os << "  ...\n";
+    }
+  }
+};
+
+} // namespace reporters
+
+} // namespace cest
+
+#endif // CEST_REPORTERS_TAP_REPORTER_HPP
+// ---- end include/cest/reporters/tap_reporter.hpp ----
+
+// ---- begin include/cest/utils/test_path.hpp ----
+#ifndef CEST_UTILS_TEST_PATH_HPP
+#define CEST_UTILS_TEST_PATH_HPP
+
+#include <string>
+
+namespace cest {
+
+namespace utils {
+
+/**
+ * @brief Join a suite path and a name with a dot.
+ *
+ * The full path of a test is its enclosing `describe` names followed by the
+ * test name, joined with dots: "lifecycle hooks.nested suite.wraps outer
+ * hooks". The same form is used by --filter, by the JUnit reporter and by
+ * the failure cache. The file a TEST_SUITE lives in is not part of the path.
+ * An empty `prefix` or `name` is ignored.
+ */
+inline std::string joinTestPath(const std::string &prefix,
+                                const std::string &name) {
+  if (prefix.empty())
+    return name;
+  if (name.empty())
+    return prefix;
+  return prefix + "." + name;
+}
+
+} // namespace utils
+
+} // namespace cest
+
+#endif // CEST_UTILS_TEST_PATH_HPP
+// ---- end include/cest/utils/test_path.hpp ----
+
+// ---- begin include/cest/utils/ordering.hpp ----
+#ifndef CEST_UTILS_ORDERING_HPP
+#define CEST_UTILS_ORDERING_HPP
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <iterator>
+#include <random>
+#include <utility>
+#include <vector>
+
+namespace cest {
+
+namespace utils {
+
+/// A fresh seed for a randomized run: small enough to read out loud and to
+/// type on a command line (`--seed=123456789`).
+inline std::uint64_t makeRandomSeed() {
+  std::random_device device;
+  return static_cast<std::uint64_t>(device()) % 1000000000ULL;
+}
+
+/**
+ * @brief Deterministic shuffling, identical on every platform.
+ *
+ * std::shuffle and std::uniform_int_distribution are allowed to differ
+ * between standard libraries, which would make a seed printed by a CI run on
+ * Linux useless on a Windows laptop. This uses a Fisher-Yates shuffle driven
+ * directly by std::mt19937_64, whose output sequence the standard fixes.
+ * (The `% n` introduces a bias far below anything that matters for ordering
+ * tests.)
+ */
+class Shuffler {
+public:
+  explicit Shuffler(std::uint64_t seed) : Rng(seed) {}
+
+  /// Shuffle [first, last) in place.
+  template <typename Iterator> void shuffle(Iterator first, Iterator last) {
+    auto count = static_cast<std::size_t>(std::distance(first, last));
+    for (std::size_t i = count; i > 1; --i) {
+      const std::size_t j = static_cast<std::size_t>(Rng() % i);
+      std::swap(*(first + static_cast<std::ptrdiff_t>(i - 1)),
+                *(first + static_cast<std::ptrdiff_t>(j)));
+    }
+  }
+
+  template <typename T> void shuffle(std::vector<T> &items) {
+    shuffle(items.begin(), items.end());
+  }
+
+private:
+  std::mt19937_64 Rng;
+};
+
+/**
+ * @brief Put the items for which `isPriority` is true first, in their
+ *        original order, and shuffle the remaining ones when a shuffler is
+ *        given.
+ *
+ * This is how `--failed-first` and `--seed` combine: previously failed items
+ * stay deterministic, everything else is shuffled.
+ */
+template <typename T, typename Predicate>
+void orderItems(std::vector<T> &items, Predicate isPriority,
+                Shuffler *shuffler) {
+  auto restBegin =
+      std::stable_partition(items.begin(), items.end(),
+                            [&](const T &item) { return isPriority(item); });
+  if (shuffler != nullptr)
+    shuffler->shuffle(restBegin, items.end());
+}
+
+} // namespace utils
+
+} // namespace cest
+
+#endif // CEST_UTILS_ORDERING_HPP
+// ---- end include/cest/utils/ordering.hpp ----
+
+// ---- begin include/cest/utils/failure_cache.hpp ----
+#ifndef CEST_UTILS_FAILURE_CACHE_HPP
+#define CEST_UTILS_FAILURE_CACHE_HPP
+
+#include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <set>
+#include <string>
+#include <system_error>
+#include <vector>
+
+namespace cest {
+
+namespace utils {
+
+/**
+ * @brief The list of tests that failed on the previous run.
+ *
+ * Stored as plain text, one test path per line, in
+ * `<directory>/last-failures.txt` (default directory: `.cest-cache`):
+ *
+ *   expect().toBe compares equality
+ *   lifecycle hooks.nested suite.wraps outer hooks
+ *
+ * See joinTestPath() for what a test path is.
+ */
+class FailureCache {
+public:
+  static constexpr const char *FileName = "last-failures.txt";
+
+  explicit FailureCache(std::string directory)
+      : Directory(std::move(directory)) {}
+
+  std::filesystem::path file() const {
+    return std::filesystem::path(Directory) / FileName;
+  }
+
+  /**
+   * @brief Read the cached failures.
+   *
+   * A missing file is not an error (nothing failed, or this is the first
+   * run). An unreadable or binary file is: `warning` is filled in and an
+   * empty list is returned, so the caller can warn and carry on.
+   */
+  std::vector<std::string> load(std::string &warning) const {
+    warning.clear();
+    std::vector<std::string> paths;
+
+    std::error_code ec;
+    if (!std::filesystem::exists(file(), ec))
+      return paths;
+
+    if (!std::filesystem::is_regular_file(file(), ec)) {
+      warning = file().string() + " is not a regular file";
+      return {};
+    }
+
+    std::ifstream in(file(), std::ios::binary);
+    if (!in) {
+      warning = "cannot read " + file().string();
+      return {};
+    }
+
+    std::string line;
+    while (std::getline(in, line)) {
+      if (!line.empty() && line.back() == '\r')
+        line.pop_back();
+      if (line.find('\0') != std::string::npos) {
+        warning = file().string() + " is corrupt (binary data)";
+        return {};
+      }
+      if (!line.empty())
+        paths.push_back(line);
+    }
+    return paths;
+  }
+
+  /**
+   * @brief Replace the cache with `failures`. An empty list leaves an empty
+   *        file, which is what "all tests pass now" looks like.
+   * @return false (and `error` set) if the file cannot be written.
+   */
+  bool save(const std::vector<std::string> &failures,
+            std::string &error) const {
+    error.clear();
+
+    std::error_code ec;
+    std::filesystem::create_directories(Directory, ec);
+
+    std::ofstream out(file(), std::ios::binary | std::ios::trunc);
+    if (!out) {
+      error = "cannot write " + file().string();
+      return false;
+    }
+    for (const auto &path : failures)
+      out << path << "\n";
+    return true;
+  }
+
+  /**
+   * @brief What the cache should contain after a run.
+   *
+   * A run that only executed some of the tests (because of --filter or
+   * `.only`) must not forget failures it did not look at: previous failures
+   * are kept unless the test ran again, and this run's failures are added.
+   *
+   * @param previous  The cache before the run.
+   * @param ran       Paths of every test that was executed (passed or failed).
+   * @param failedNow Paths of the tests that failed in this run.
+   */
+  static std::vector<std::string>
+  merge(const std::vector<std::string> &previous,
+        const std::set<std::string> &ran,
+        const std::vector<std::string> &failedNow) {
+    std::vector<std::string> result;
+    std::set<std::string> seen;
+
+    auto add = [&](const std::string &path) {
+      if (seen.insert(path).second)
+        result.push_back(path);
+    };
+
+    for (const auto &path : previous) {
+      if (ran.count(path) == 0)
+        add(path);
+    }
+    for (const auto &path : failedNow)
+      add(path);
+    return result;
+  }
+
+private:
+  std::string Directory;
+};
+
+} // namespace utils
+
+} // namespace cest
+
+#endif // CEST_UTILS_FAILURE_CACHE_HPP
+// ---- end include/cest/utils/failure_cache.hpp ----
+
 
 // ---- begin include/cest/utils/crash_handler.hpp ----
 #ifndef CEST_UTILS_CRASH_HANDLER_HPP
@@ -3430,27 +4026,6 @@ inline bool hasLocation(const SourceLocation &where) noexcept {
 namespace cest {
 
 namespace detail {
-
-/// `text` as the inside of a JSON string literal.
-inline std::string jsonEscape(const std::string &text) {
-  static const char Hex[] = "0123456789abcdef";
-  std::string out;
-  out.reserve(text.size());
-  for (const char c : text) {
-    const auto byte = static_cast<unsigned char>(c);
-    if (c == '"' || c == '\\') {
-      out += '\\';
-      out += c;
-    } else if (byte < 0x20) {
-      out += "\\u00";
-      out += Hex[byte >> 4];
-      out += Hex[byte & 0xF];
-    } else {
-      out += c;
-    }
-  }
-  return out;
-}
 
 inline bool endsWith(const std::string &str, const std::string &suffix) {
   if (str.length() < suffix.length())
@@ -5263,6 +5838,18 @@ public:
                                  : !opts.Output.empty() ? opts.Output
                                                         : "results.xml";
         addReporter(std::make_shared<reporters::JUnitReporter>(path));
+        continue;
+      }
+      if (spec.Kind == "github") {
+        addReporter(std::make_shared<reporters::GitHubReporter>(spec.Path));
+        continue;
+      }
+      if (spec.Kind == "json") {
+        addReporter(std::make_shared<reporters::JsonReporter>(spec.Path));
+        continue;
+      }
+      if (spec.Kind == "tap") {
+        addReporter(std::make_shared<reporters::TapReporter>(spec.Path));
         continue;
       }
       auto console = std::make_shared<reporters::ConsoleReporter>();
