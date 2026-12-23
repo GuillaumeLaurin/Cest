@@ -99,6 +99,12 @@ public:
    *        run did (toMatchSnapshot).
    */
   /**
+   * @brief Called instead of onTestSkip for an `it.todo` test. Reporters
+   *        that do not override it see a skipped test.
+   */
+  virtual void onTestTodo(const utils::TestCase &test) { onTestSkip(test); }
+
+  /**
    * @brief Called just before onTestPass for a test that passed only when
    *        retried (--retries): it is flaky.
    *

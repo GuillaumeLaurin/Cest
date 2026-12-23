@@ -668,6 +668,28 @@ Rules:
 - All **nested** `describe` blocks inside the skipped suite are also skipped, recursively.
 - Sibling `describe` blocks at the same level are **not** affected.
 
+## Planned tests and known bugs
+
+### `it.todo` — a test still to write
+
+```cpp
+it.todo("handles leap years");
+```
+
+A todo test has no body and never runs. It is listed as `✎ todo handles leap years`, and counted apart from the skipped tests: `Tests: 2 todo, 3 passed, 5 total`. It never changes the exit code. The JUnit report gives it `<skipped message="todo"/>`, `--summary-only` adds `TODO 2`, and `--list-tests=json` marks it `"todo": true`. It stays a todo inside a `describe.skip`.
+
+### `it.failing` — a test expected to fail
+
+```cpp
+it.failing("rounds half to even", [] {   // known bug #123
+  expect(roundHalfEven(2.5)).toBe(2.0);
+});
+```
+
+- **Inverted result:** the test passes when its body fails (a hard or soft assertion, or an exception), and fails when its body passes, with `this test was expected to fail, but it passed; remove `.failing``. The run then tells you the bug is fixed.
+- **What still fails it:** a failing `beforeEach` / `afterEach` hook counts as the body failing. A crash or a timeout fails the test, as for any test.
+- **Options:** it takes the same options as `it`, like `{.Timeout = 500ms}`. `--list-tests=json` marks it `"failing": true`.
+
 ## Focusing tests and suites
 
 Both `it` and `describe` support a `.only()` call that activates **focus mode**. When focus mode is active, only focused items run — everything else is silently skipped. A yellow banner is printed at the start of the run to remind you that focus mode is on.

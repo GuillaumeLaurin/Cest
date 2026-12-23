@@ -39,10 +39,18 @@ public:
   /// Format the summary line (without the trailing newline).
   static std::string format(int passed, int failed, int skipped,
                             std::chrono::nanoseconds elapsed) {
+    return format(passed, failed, skipped, 0, elapsed);
+  }
+
+  /// With `TODO n` after `SKIP` when there are it.todo tests.
+  static std::string format(int passed, int failed, int skipped, int todo,
+                            std::chrono::nanoseconds elapsed) {
     std::ostringstream os;
     os.imbue(std::locale::classic());
-    os << "PASS " << passed << " FAIL " << failed << " SKIP " << skipped
-       << " DURATION " << std::fixed << std::setprecision(3)
+    os << "PASS " << passed << " FAIL " << failed << " SKIP " << skipped;
+    if (todo > 0)
+      os << " TODO " << todo;
+    os << " DURATION " << std::fixed << std::setprecision(3)
        << std::chrono::duration<double>(elapsed).count() << "s";
     return os.str();
   }
@@ -65,6 +73,8 @@ public:
 
   void onTestSkip(const utils::TestCase & /*test*/) override {}
 
+  void onTestTodo(const utils::TestCase & /*test*/) override { ++Todo; }
+
   void onHookError(const utils::Suite & /*suite*/,
                    const std::string & /*hookName*/,
                    const std::string & /*message*/) override {}
@@ -72,7 +82,7 @@ public:
   void onRunEnd(int passed, int failed, int skipped) override {
     const auto elapsed = std::chrono::steady_clock::now() - StartTime;
     *Out << format(
-                passed, failed, skipped,
+                passed, failed, skipped, Todo,
                 std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed))
          << std::endl;
   }
@@ -80,6 +90,7 @@ public:
 private:
   std::ostream *Out;
   std::chrono::steady_clock::time_point StartTime;
+  int Todo = 0;
 };
 
 } // namespace reporters

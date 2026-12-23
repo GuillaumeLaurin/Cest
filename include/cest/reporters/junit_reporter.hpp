@@ -154,6 +154,12 @@ public:
     c.Kind = CaseKind::Skipped;
   }
 
+  void onTestTodo(const utils::TestCase &test) override {
+    Case &c = addCase(fullName(test.Name), std::chrono::nanoseconds{0});
+    c.Kind = CaseKind::Skipped;
+    c.Message = "todo";
+  }
+
   void onHookError(const utils::Suite & /*suite*/, const std::string &hookName,
                    const std::string &message) override {
     Case &c = addCase(fullName(hookName), std::chrono::nanoseconds{0});
@@ -342,7 +348,11 @@ private:
                << "</system-out>\n    </testcase>\n";
           break;
         case CaseKind::Skipped:
-          os << ">\n      <skipped/>\n    </testcase>\n";
+          if (k.Message.empty())
+            os << ">\n      <skipped/>\n    </testcase>\n";
+          else
+            os << ">\n      <skipped message=\"" << escape(k.Message)
+               << "\"/>\n    </testcase>\n";
           break;
         case CaseKind::Failure:
           os << ">\n      <failure message=\"" << escape(firstLine(k.Message))
