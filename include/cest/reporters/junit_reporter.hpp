@@ -151,8 +151,8 @@ public:
     c.Message = err;
   }
 
-  /// A crash is an `<error>`, not a `<failure>`: the test did not get to
-  /// check anything.
+  // A crash is an <error>, not a <failure>: the test did not get to
+  // check anything.
   void onTestCrash(const utils::TestCase &test, const std::string &crash,
                    std::chrono::nanoseconds duration) override {
     Case &c = addCase(fullName(test.Name), duration);

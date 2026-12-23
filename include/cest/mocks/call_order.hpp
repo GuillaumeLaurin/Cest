@@ -1,6 +1,11 @@
 #ifndef CEST_MOCKS_CALL_ORDER_HPP
 #define CEST_MOCKS_CALL_ORDER_HPP
 
+/**
+ * @file cest/mocks/call_order.hpp
+ * @brief CallOrder: the order in which several mocks were called.
+ */
+
 #include <cstddef>
 #include <memory>
 #include <mutex>
@@ -28,27 +33,32 @@ namespace cest {
  */
 class CallOrder {
 public:
+  /// @brief An empty sequence.
   CallOrder() : State(std::make_shared<Shared>()) {}
 
-  /// Calls recorded so far, oldest first, as the identity of each mock.
+  /// @brief The calls recorded so far, oldest first.
+  /// @return The identity of the mock of each call.
   std::vector<const void *> sequence() const {
     std::lock_guard<std::mutex> g(State->Mutex);
     return State->Sequence;
   }
 
-  /// Number of calls recorded across every mock using this CallOrder.
+  /// @brief The number of calls recorded across every mock using this
+  /// CallOrder.
+  /// @return The count.
   std::size_t size() const {
     std::lock_guard<std::mutex> g(State->Mutex);
     return State->Sequence.size();
   }
 
-  /// Forgets the recorded calls (the registered mocks stay registered).
+  /// @brief Forgets the recorded calls (the registered mocks stay registered).
   void clear() {
     std::lock_guard<std::mutex> g(State->Mutex);
     State->Sequence.clear();
   }
 
-  /// Human readable sequence, e.g. `sendEmail, logAudit, sendEmail`.
+  /// @brief The sequence, for failure messages.
+  /// @return E.g. `sendEmail, logAudit, sendEmail`, or "no calls".
   std::string describe() const {
     std::lock_guard<std::mutex> g(State->Mutex);
     if (State->Sequence.empty())
@@ -62,14 +72,18 @@ public:
     return out;
   }
 
-  /// Label of a registered mock, for failure messages.
+  /// @brief The label of a registered mock, for failure messages.
+  /// @param id The mock's identity.
+  /// @return Its name, "mock#N", or "<unregistered mock>".
   std::string label(const void *id) const {
     std::lock_guard<std::mutex> g(State->Mutex);
     return labelLocked(id);
   }
 
-  // Used by MockFn; not meant to be called directly.
-
+  /// @brief Registers a mock. Used by MockFn; not meant to be called
+  /// directly.
+  /// @param id The mock's identity.
+  /// @param name Its label; empty gives "mock#N".
   void registerMock(const void *id, std::string name) {
     std::lock_guard<std::mutex> g(State->Mutex);
     if (name.empty())
@@ -77,6 +91,8 @@ public:
     State->Names.emplace_back(id, std::move(name));
   }
 
+  /// @brief Records a call. Used by MockFn; not meant to be called directly.
+  /// @param id The identity of the mock that was called.
   void record(const void *id) {
     std::lock_guard<std::mutex> g(State->Mutex);
     State->Sequence.push_back(id);

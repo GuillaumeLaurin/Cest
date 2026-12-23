@@ -1,6 +1,12 @@
 #ifndef CEST_MOCKS_SPY_HPP
 #define CEST_MOCKS_SPY_HPP
 
+/**
+ * @file cest/mocks/spy.hpp
+ * @brief cest::spy(): a MockFn that records the calls of an existing
+ * callable and forwards them to it.
+ */
+
 #include "cest/mocks/mock.hpp"
 
 #include <functional>
@@ -11,10 +17,12 @@ namespace cest {
 
 namespace detail {
 
-/// The `R(Args...)` signature of a callable: function pointers and
-/// references, std::function, and lambdas / functors with a single
-/// non-template, non-overloaded operator().
+/// @brief The `R(Args...)` signature of a callable, as `type`: function
+/// pointers and references, std::function, and lambdas / functors with a
+/// single non-template, non-overloaded operator().
 template <typename T, typename = void> struct callable_signature;
+
+/// @cond CEST_SPECIALIZATIONS
 
 template <typename R, typename... Args>
 struct callable_signature<R (*)(Args...)> {
@@ -49,6 +57,8 @@ struct callable_signature<R (C::*)(Args...) const noexcept> {
   using type = R(Args...);
 };
 
+/// @endcond
+
 } // namespace detail
 
 /**
@@ -69,6 +79,9 @@ struct callable_signature<R (C::*)(Args...) const noexcept> {
  *
  * Parameters are recorded by value, so the callable's parameters should be
  * taken by value or by const reference.
+ *
+ * @param callable The callable to spy on.
+ * @return A MockFn with the callable's signature that forwards to it.
  */
 template <typename F> auto spy(F &&callable) {
   using Fn = std::remove_cv_t<std::remove_reference_t<F>>;
@@ -79,7 +92,10 @@ template <typename F> auto spy(F &&callable) {
   return mock;
 }
 
-/// Same as spy(callable), for a CallOrder-tracked spy.
+/// @brief Same as spy(callable), for a CallOrder-tracked spy.
+/// @param order Records the order of this spy's calls.
+/// @param callable The callable to spy on.
+/// @return A MockFn with the callable's signature that forwards to it.
 template <typename F> auto spy(CallOrder &order, F &&callable) {
   using Fn = std::remove_cv_t<std::remove_reference_t<F>>;
   using Sig = typename detail::callable_signature<Fn>::type;

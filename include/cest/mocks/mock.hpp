@@ -3,7 +3,9 @@
 // -*-- C++ -*- Header-only
 
 /**
- * @file include/cest/mocks/mock.hpp
+ * @file cest/mocks/mock.hpp
+ * @brief MockFn, a recording mock for a function signature, and its
+ * expect() matchers.
  *
  * Philosophy :
  *  * No virtual base classes, no interface pollution.
@@ -36,23 +38,32 @@ template <typename Signature> class MockFn;
 
 namespace detail {
 
-/// What one call of a mock gave back: a value (`Returned`), or an
+/// @brief What one call of a mock gave back: a value (`Returned`), or an
 /// exception. `Value` holds a copy of the value when it can be copied.
 template <typename R> struct MockResult {
+  /// @brief The recorded type: the value's, or std::monostate when it
+  /// cannot be copied.
   using Stored =
       std::conditional_t<std::is_copy_constructible_v<std::decay_t<R>>,
                          std::decay_t<R>, std::monostate>;
-  bool Returned = false;
-  bool Pending = true; ///< The call has not finished yet.
-  std::optional<Stored> Value;
+  bool Returned = false;       ///< The call returned; false when it threw.
+  bool Pending = true;         ///< The call has not finished yet.
+  std::optional<Stored> Value; ///< The returned value, when recorded.
 };
 
+/// @brief What one call of a void mock gave back: nothing, or an exception.
 template <> struct MockResult<void> {
-  bool Returned = false;
-  bool Pending = true;
+  bool Returned = false; ///< The call returned; false when it threw.
+  bool Pending = true;   ///< The call has not finished yet.
 };
 
-/// "unexpected call (1, \"a\") of a strict mock".
+/**
+ * @brief The failure message of a strict mock called with nothing
+ * configured.
+ * @param name The mock's name; empty prints "<unnamed>".
+ * @param call The arguments of the call.
+ * @return E.g. `unexpected call (1, "a") of strict mock fetch: ...`.
+ */
 template <typename Tuple>
 std::string unexpectedCall(const std::string &name, const Tuple &call) {
   return "unexpected call " + printArguments(call) + " of strict mock " +
@@ -60,35 +71,57 @@ std::string unexpectedCall(const std::string &name, const Tuple &call) {
          ": it has no implementation, return value or once entry";
 }
 
-/// The common part of MockFn<R(Args...)> and MockFn<void(Args...)>.
+/**
+ * @brief The common part of MockFn<R(Args...)> and MockFn<void(Args...)>.
+ *
+ * Copies share their state: a copy given to the code under test records
+ * into the same calls as the original.
+ */
 template <typename R, typename... Args> class MockCore {
 public:
+  /// @brief The recorded arguments of one call, by value.
   using ArgsTuple = std::tuple<std::decay_t<Args>...>;
+  /// @brief An implementation of the mock.
   using ImplType = std::function<R(Args...)>;
+  /// @brief What one call gave back.
   using Result = MockResult<R>;
 
-  /// Identifies this mock (and every copy of it) in a CallOrder.
+  /// @brief Identifies this mock (and every copy of it) in a CallOrder.
+  /// @return The address of the shared state.
   const void *identity() const { return Value.get(); }
 
+  /// @brief The arguments of every call so far.
+  /// @return One tuple per call, oldest first.
   std::vector<ArgsTuple> calls() const {
     std::lock_guard<std::mutex> g(Value->Mutex);
     return Value->Calls;
   }
 
-  /// What each call gave back, in call order (see MockResult).
+  /// @brief What each call gave back, in call order (see MockResult).
+  /// @return One result per call.
   std::vector<Result> results() const {
     std::lock_guard<std::mutex> g(Value->Mutex);
     return Value->Results;
   }
 
+  /// @brief The number of calls so far.
+  /// @return The count.
   size_t callCount() const {
     std::lock_guard<std::mutex> g(Value->Mutex);
     return Value->Calls.size();
   }
 
+  /// @brief Whether the mock was called.
+  /// @return True after at least one call.
   bool wasCalled() const { return callCount() > 0; }
+  /// @brief Whether the mock was called exactly `n` times.
+  /// @param n The expected number of calls.
+  /// @return True when callCount() is `n`.
   bool wasCalledTimes(size_t n) const { return callCount() == n; }
 
+  /// @brief Whether one call had these arguments, compared with ==.
+  /// @param expected One value per argument.
+  /// @return True when a call matches.
   bool wasCalledWith(const std::decay_t<Args> &...expected) const {
     auto want = std::make_tuple(expected...);
     std::lock_guard<std::mutex> g(Value->Mutex);
@@ -99,8 +132,10 @@ public:
     return false;
   }
 
-  /// Same, with argument matchers (cest::any, cest::anything, cest::that)
-  /// in some positions. The other arguments are compared with ==.
+  /// @brief Same, with argument matchers (cest::any, cest::anything,
+  /// cest::that) in some positions. The other arguments are compared with ==.
+  /// @param expected One value or matcher per argument.
+  /// @return True when a call matches.
   template <typename... Expected>
     requires(detail::IsArgMatcher<Expected> || ...)
   bool wasCalledWith(const Expected &...expected) const {
@@ -115,32 +150,40 @@ public:
     return false;
   }
 
-  /// `[2 call(s): (1, "a"), (2, "b")]`, arguments printed like values in
-  /// failure messages (see cest::Printer). The first 10 calls are listed.
+  /// @brief The calls, for failure messages. Arguments are printed like
+  /// values (see cest::Printer); the first 10 calls are listed.
+  /// @return E.g. `[2 call(s): (1, "a"), (2, "b")]`.
   std::string describeCalls() const {
     std::lock_guard<std::mutex> g(Value->Mutex);
     return detail::describeCallList(Value->Calls);
   }
 
-  /// Whether calls with nothing configured fail the test (see strict()).
+  /// @brief Whether calls with nothing configured fail the test (see
+  /// strict()).
+  /// @return True for a strict mock.
   bool isStrict() const { return Value->Strict; }
 
 protected:
+  /// @brief What every copy of the mock shares.
   struct State {
-    mutable std::mutex Mutex;
-    std::vector<ArgsTuple> Calls;
-    std::vector<Result> Results;
-    std::deque<ImplType> Once; ///< ...Once entries, consumed in order.
+    mutable std::mutex Mutex;     ///< Guards the other members.
+    std::vector<ArgsTuple> Calls; ///< The arguments of each call.
+    std::vector<Result> Results;  ///< What each call gave back.
+    std::deque<ImplType> Once;    ///< ...Once entries, consumed in order.
     /// Shared, not copied per call, so that a mutable lambda keeps its
     /// state.
     std::shared_ptr<ImplType> Impl;
-    std::optional<CallOrder> Order;
-    bool Strict = false;
-    std::string Name;
+    std::optional<CallOrder> Order; ///< Records the calls, when given.
+    bool Strict = false;            ///< See strict().
+    std::string Name;               ///< For failure messages.
   };
 
+  /// @brief A mock with nothing configured.
   MockCore() : Value(std::make_shared<State>()) {}
 
+  /// @brief A mock whose calls are also recorded in `order`.
+  /// @param order The CallOrder to record into.
+  /// @param name The mock's label there.
   MockCore(CallOrder &order, std::string name)
       : Value(std::make_shared<State>()) {
     order.registerMock(identity(), name);
@@ -148,22 +191,29 @@ protected:
     Value->Name = std::move(name);
   }
 
+  /// @brief Makes the mock strict.
+  /// @param name Its name in failure messages; empty keeps the current one.
   void makeStrict(std::string name) {
     Value->Strict = true;
     if (!name.empty())
       Value->Name = std::move(name);
   }
 
+  /// @brief Sets the implementation.
+  /// @param impl Used for every call without a once entry; empty removes it.
   void setImpl(ImplType impl) {
     std::lock_guard<std::mutex> g(Value->Mutex);
     Value->Impl = impl ? std::make_shared<ImplType>(std::move(impl)) : nullptr;
   }
 
+  /// @brief Queues an implementation for one call.
+  /// @param impl Used by the next call without an earlier once entry.
   void addOnce(ImplType impl) {
     std::lock_guard<std::mutex> g(Value->Mutex);
     Value->Once.push_back(std::move(impl));
   }
 
+  /// @brief Forgets the calls, the results and the configuration.
   void reset() {
     std::lock_guard<std::mutex> g(Value->Mutex);
     Value->Calls.clear();
@@ -172,14 +222,17 @@ protected:
     Value->Impl = nullptr;
   }
 
+  /// @brief Forgets the calls and the results.
   void clear() {
     std::lock_guard<std::mutex> g(Value->Mutex);
     Value->Calls.clear();
     Value->Results.clear();
   }
 
-  /// Record the call; returns its index and what to run for it (a once
-  /// entry, or the implementation; null when none).
+  /// @brief Records a call.
+  /// @param captured Its arguments.
+  /// @return Its index, and what to run for it (a once entry, or the
+  ///         implementation; null when none).
   std::pair<std::size_t, std::shared_ptr<ImplType>>
   begin(const ArgsTuple &captured) {
     std::lock_guard<std::mutex> g(Value->Mutex);
@@ -197,23 +250,41 @@ protected:
     return {Value->Calls.size() - 1, std::move(impl)};
   }
 
+  /// @brief Marks a call as finished by an exception.
+  /// @param index The call, from begin().
   void threw(std::size_t index) {
     std::lock_guard<std::mutex> g(Value->Mutex);
     if (index < Value->Results.size())
       Value->Results[index].Pending = false;
   }
 
-  /// A call of a strict mock with nothing configured.
+  /// @brief Fails the test: a call of a strict mock with nothing configured.
+  /// @param captured The arguments of the call.
   void unexpected(const ArgsTuple &captured) const {
     detail::raiseFailure(AssertionError(unexpectedCall(Value->Name, captured)),
                          false);
   }
 
-  std::shared_ptr<State> Value;
+  std::shared_ptr<State> Value; ///< Shared by every copy.
 };
 
 } // namespace detail
 
+/**
+ * @brief A mock of a function returning `R`: it records every call and
+ * returns what it is configured to, like Jest's `jest.fn()`.
+ *
+ * With nothing configured, a call returns `R{}` (or throws when `R` has no
+ * default constructor), unless the mock is strict().
+ *
+ * @code
+ * MockFn<int(int)> square;
+ * square.mockImplementation([](int x) { return x * x; });
+ * square(3);
+ * expect(square).toHaveBeenCalledWith(3);
+ * expect(square).toHaveReturnedWith(9);
+ * @endcode
+ */
 template <typename R, typename... Args>
 class MockFn<R(Args...)> : public detail::MockCore<R, Args...> {
   using Core = detail::MockCore<R, Args...>;
@@ -222,38 +293,56 @@ public:
   using typename Core::ArgsTuple;
   using typename Core::ImplType;
 
+  /// @brief A mock with nothing configured.
   MockFn() = default;
 
-  /// A mock whose calls are also recorded in `order` (see CallOrder).
+  /// @brief A mock whose calls are also recorded in `order` (see CallOrder).
+  /// @param order The CallOrder to record into.
+  /// @param name The mock's label in its failure messages.
   explicit MockFn(CallOrder &order, std::string name = std::string())
       : Core(order, std::move(name)) {}
 
-  /// A mock that fails the running test when it is called with no
-  /// implementation, return value or once entry, like gmock's StrictMock.
+  /**
+   * @brief A mock that fails the running test when it is called with no
+   * implementation, return value or once entry, like gmock's StrictMock.
+   * @param name Its name in the failure message.
+   * @return The mock.
+   */
   static MockFn strict(std::string name = std::string()) {
     MockFn mock;
     mock.makeStrict(std::move(name));
     return mock;
   }
 
+  /// @brief Use `impl` for every call without a once entry.
+  /// @param impl Called with the arguments; an empty function removes it.
+  /// @return This mock, to chain the configuration.
   MockFn &mockImplementation(ImplType impl) {
     this->setImpl(std::move(impl));
     return *this;
   }
 
-  /// Used for the next call only; ...Once entries are used in order,
-  /// before the implementation or the return value.
+  /// @brief Use `impl` for the next call only; ...Once entries are used in
+  /// order, before the implementation or the return value.
+  /// @param impl Called with the arguments.
+  /// @return This mock, to chain the configuration.
   MockFn &mockImplementationOnce(ImplType impl) {
     this->addOnce(std::move(impl));
     return *this;
   }
 
+  /// @brief Every call without a once entry returns `value`.
+  /// @param value The value to return (a copy of it each time).
+  /// @return This mock.
   MockFn &mockReturnValue(R value) {
     auto shared = std::make_shared<R>(std::move(value));
     this->setImpl([shared](Args...) -> R { return *shared; });
     return *this;
   }
 
+  /// @brief The next call returns `value`.
+  /// @param value The value to return.
+  /// @return This mock.
   MockFn &mockReturnValueOnce(R value) {
     auto shared = std::make_shared<std::optional<R>>(std::move(value));
     this->addOnce([shared](Args...) -> R {
@@ -263,28 +352,44 @@ public:
     return *this;
   }
 
-  /// Every call throws `error` (a copy of it).
+  /// @brief Every call throws `error` (a copy of it).
+  /// @param error The exception to throw.
+  /// @return This mock.
   template <typename E> MockFn &mockThrow(E error) {
     this->setImpl([error](Args...) -> R { throw error; });
     return *this;
   }
 
-  /// The next call throws `error`.
+  /// @brief The next call throws `error`.
+  /// @param error The exception to throw.
+  /// @return This mock.
   template <typename E> MockFn &mockThrowOnce(E error) {
     this->addOnce([error](Args...) -> R { throw error; });
     return *this;
   }
 
+  /// @brief Forgets the calls, the results, the once entries and the
+  /// implementation.
+  /// @return This mock.
   MockFn &mockReset() {
     this->reset();
     return *this;
   }
 
+  /// @brief Forgets the calls and the results; keeps the configuration.
+  /// @return This mock.
   MockFn &mockClear() {
     this->clear();
     return *this;
   }
 
+  /**
+   * @brief Records the call and runs what is configured for it.
+   * @param args The arguments, recorded by value.
+   * @return What the once entry or the implementation returned, or `R{}`.
+   * @throws std::runtime_error When nothing is configured and `R` has no
+   *         default constructor.
+   */
   R operator()(Args... args) {
     ArgsTuple captured(std::forward<Args>(args)...);
     auto [index, impl] = this->begin(captured);
@@ -320,6 +425,10 @@ private:
   }
 };
 
+/**
+ * @brief A mock of a function returning nothing: it records every call and
+ * runs what it is configured to.
+ */
 template <typename... Args>
 class MockFn<void(Args...)> : public detail::MockCore<void, Args...> {
   using Core = detail::MockCore<void, Args...>;
@@ -328,52 +437,77 @@ public:
   using typename Core::ArgsTuple;
   using typename Core::ImplType;
 
+  /// @brief A mock with nothing configured.
   MockFn() = default;
 
-  /// A mock whose calls are also recorded in `order` (see CallOrder).
+  /// @brief A mock whose calls are also recorded in `order` (see CallOrder).
+  /// @param order The CallOrder to record into.
+  /// @param name The mock's label in its failure messages.
   explicit MockFn(CallOrder &order, std::string name = std::string())
       : Core(order, std::move(name)) {}
 
-  /// A mock that fails the running test when it is called with no
-  /// implementation or once entry, like gmock's StrictMock.
+  /**
+   * @brief A mock that fails the running test when it is called with no
+   * implementation or once entry, like gmock's StrictMock.
+   * @param name Its name in the failure message.
+   * @return The mock.
+   */
   static MockFn strict(std::string name = std::string()) {
     MockFn mock;
     mock.makeStrict(std::move(name));
     return mock;
   }
 
+  /// @brief Use `impl` for every call without a once entry.
+  /// @param impl Called with the arguments; an empty function removes it.
+  /// @return This mock, to chain the configuration.
   MockFn &mockImplementation(ImplType impl) {
     this->setImpl(std::move(impl));
     return *this;
   }
 
+  /// @brief Use `impl` for the next call only; ...Once entries are used in
+  /// order, before the implementation.
+  /// @param impl Called with the arguments.
+  /// @return This mock, to chain the configuration.
   MockFn &mockImplementationOnce(ImplType impl) {
     this->addOnce(std::move(impl));
     return *this;
   }
 
-  /// Every call throws `error`.
+  /// @brief Every call throws `error`.
+  /// @param error The exception to throw.
+  /// @return This mock.
   template <typename E> MockFn &mockThrow(E error) {
     this->setImpl([error](Args...) { throw error; });
     return *this;
   }
 
-  /// The next call throws `error`.
+  /// @brief The next call throws `error`.
+  /// @param error The exception to throw.
+  /// @return This mock.
   template <typename E> MockFn &mockThrowOnce(E error) {
     this->addOnce([error](Args...) { throw error; });
     return *this;
   }
 
+  /// @brief Forgets the calls, the results, the once entries and the
+  /// implementation.
+  /// @return This mock.
   MockFn &mockReset() {
     this->reset();
     return *this;
   }
 
+  /// @brief Forgets the calls and the results; keeps the configuration.
+  /// @return This mock.
   MockFn &mockClear() {
     this->clear();
     return *this;
   }
 
+  /// @brief Records the call and runs what is configured for it.
+  /// @param args The arguments, recorded by value.
   void operator()(Args... args) {
     ArgsTuple captured(std::forward<Args>(args)...);
     auto [index, impl] = this->begin(captured);
@@ -394,20 +528,30 @@ public:
   }
 };
 
+/**
+ * @brief The matchers of `expect(mock)`: calls, arguments and returned
+ * values. Returned by expect(MockFn).
+ */
 template <typename Sig>
 class MockExpectation
     : public AbsExpectation<MockFn<Sig>, MockExpectation<Sig>> {
 public:
+  /// @brief An expectation on `value`.
+  /// @param value The mock (a copy shares its calls).
+  /// @param negated True after `.Not()`.
   MockExpectation(MockFn<Sig> value, bool negated = false)
       : AbsExpectation<MockFn<Sig>, MockExpectation<Sig>>(std::move(value),
                                                           negated) {}
 
+  /// @brief Passes when the mock was called at least once.
   void toHaveBeenCalled() const {
     bool r = this->Value.wasCalled();
     if (r == this->Negated)
       fail("toHaveBeenCalled", "");
   }
 
+  /// @brief Passes when the mock was called exactly `n` times.
+  /// @param n The expected number of calls.
   void toHaveBeenCalledTimes(size_t n) const {
     bool r = this->Value.wasCalledTimes(n);
     if (r == this->Negated) {
@@ -420,6 +564,7 @@ public:
   /// Passes when one recorded call has these arguments. Each expected
   /// argument is a value, compared with ==, or an argument matcher:
   /// cest::any<T>(), cest::anything(), cest::that<T>(predicate).
+  /// @param expected One value or matcher per argument of the mock.
   template <typename... Expected>
   void toHaveBeenCalledWith(const Expected &...expected) const {
     bool r = this->Value.wasCalledWith(expected...);
@@ -431,6 +576,7 @@ public:
   /// Passes when the last recorded call has these arguments (values or
   /// argument matchers, as in toHaveBeenCalledWith). Fails on a mock that
   /// was never called, and passes negated.
+  /// @param expected One value or matcher per argument of the mock.
   template <typename... Expected>
   void toHaveBeenLastCalledWith(const Expected &...expected) const {
     const auto calls = this->Value.calls();
@@ -445,6 +591,8 @@ public:
   /// Passes when the `n`th recorded call, counted from 1 like Jest, has
   /// these arguments. Fails when the mock has fewer than `n` calls, and
   /// passes negated.
+  /// @param n The call, counted from 1.
+  /// @param expected One value or matcher per argument of the mock.
   template <typename... Expected>
   void toHaveBeenNthCalledWith(std::size_t n,
                                const Expected &...expected) const {
@@ -479,6 +627,7 @@ public:
 
   /// Passes when exactly `n` calls returned (calls that threw do not
   /// count).
+  /// @param n The expected number of calls that returned.
   void toHaveReturnedTimes(std::size_t n) const {
     const std::size_t got = returnedCount();
     if ((got == n) == this->Negated)
@@ -487,6 +636,7 @@ public:
 
   /// Passes when one call returned `expected`: a value, compared with ==,
   /// or an argument matcher (cest::any, cest::that, ...).
+  /// @param expected The value or matcher.
   template <typename Expected>
   void toHaveReturnedWith(const Expected &expected) const {
     const auto results = this->Value.results();
@@ -500,6 +650,7 @@ public:
 
   /// Passes when the last call returned `expected` (a value or a matcher).
   /// Fails on a mock that was never called, or whose last call threw.
+  /// @param expected The value or matcher.
   template <typename Expected>
   void toHaveLastReturnedWith(const Expected &expected) const {
     const auto results = this->Value.results();
@@ -607,6 +758,12 @@ private:
   }
 };
 
+/**
+ * @brief Starts an expectation on a mock.
+ * @param value The mock.
+ * @param where Filled in by the compiler: the line of the expect.
+ * @return Its matchers.
+ */
 template <typename Sig>
 MockExpectation<Sig>
 expect(MockFn<Sig> value,
@@ -616,11 +773,17 @@ expect(MockFn<Sig> value,
   return expectation;
 }
 
+/// @brief The matchers of `expect(callOrder)`. Returned by expect(CallOrder).
 class CallOrderExpectation {
 public:
+  /// @brief An expectation on `order`.
+  /// @param order The recorded sequence (a copy shares it).
+  /// @param negated True after `.Not()`.
   explicit CallOrderExpectation(CallOrder order, bool negated = false)
       : Order(std::move(order)), Negated(negated) {}
 
+  /// @brief The negated expectation.
+  /// @return A copy whose matchers pass when the order does not hold.
   CallOrderExpectation Not() const {
     CallOrderExpectation negated(Order, !Negated);
     negated.Where = Where;
@@ -628,16 +791,19 @@ public:
     return negated;
   }
 
-  /// See AbsExpectation::setLocation.
+  /// @brief See AbsExpectation::setLocation.
+  /// @param where The line reported on failure.
   void setLocation(const detail::SourceLocation &where) { Where = where; }
 
-  /// See AbsExpectation::setSoft.
+  /// @brief See AbsExpectation::setSoft.
+  /// @param soft True for a soft expectation (softExpect).
   void setSoft(bool soft) { Soft = soft; }
 
   /// Passes when the given mocks were called in this order. Other calls may
   /// happen in between: only the relative order of the listed mocks matters
   /// (a subsequence, not necessarily contiguous). Listing a mock twice
   /// expects two calls of it.
+  /// @param mocks The mocks, in the expected order.
   template <typename... Mocks>
   void toHaveCalledInOrder(const Mocks &...mocks) const {
     static_assert(sizeof...(Mocks) >= 1,
@@ -675,6 +841,12 @@ private:
   detail::SourceLocation Where{};
 };
 
+/**
+ * @brief Starts an expectation on the order of mock calls.
+ * @param order The CallOrder the mocks record into.
+ * @param where Filled in by the compiler: the line of the expect.
+ * @return Its matchers.
+ */
 inline CallOrderExpectation
 expect(CallOrder order,
        detail::SourceLocation where = detail::SourceLocation::current()) {

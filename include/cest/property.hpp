@@ -2,9 +2,8 @@
 #define CEST_PROPERTY_HPP
 
 /**
- * @file include/cest/property.hpp
- *
- * Property-based testing: cest::forAll runs a check on many generated
+ * @file cest/property.hpp
+ * @brief Property-based testing: cest::forAll runs a check on many generated
  * inputs and, on a failure, shrinks the input to a minimal counterexample.
  *
  * Shrinking is integrated: a generator returns a Shrinkable, a value with
@@ -30,14 +29,24 @@
 
 namespace cest {
 
+/**
+ * @namespace cest::gen
+ * @brief Generators for cest::forAll: Gen, Shrinkable and the combinators
+ * (inRange, elements, oneOf, tuple, build, vectorOf, string, ...).
+ */
 namespace gen {
 
-/// The random source of one generated case.
+/// @brief The random source of one generated case.
 class Random {
 public:
+  /// @brief A source seeded with `seed`.
+  /// @param seed The same seed gives the same values.
   explicit Random(std::uint64_t seed) : Engine(seed) {}
 
-  /// Uniform in [low, high].
+  /// @brief An integer, uniform in [low, high].
+  /// @param low The smallest value.
+  /// @param high The largest value.
+  /// @return The value.
   template <typename I> I integer(I low, I high) {
     if constexpr (sizeof(I) < sizeof(short)) {
       std::uniform_int_distribution<int> d(low, high);
@@ -48,16 +57,25 @@ public:
     }
   }
 
-  /// Uniform in [low, high).
+  /// @brief A floating-point value, uniform in [low, high).
+  /// @param low The smallest value.
+  /// @param high The bound, excluded.
+  /// @return The value.
   template <typename F> F real(F low, F high) {
     std::uniform_real_distribution<F> d(low, high);
     return d(Engine);
   }
 
+  /// @brief A coin flip.
+  /// @param probability Of true, in [0, 1].
+  /// @return True with that probability.
   bool chance(double probability) {
     return std::uniform_real_distribution<double>(0, 1)(Engine) < probability;
   }
 
+  /// @brief An index, uniform in [0, count).
+  /// @param count The number of choices; at least 1.
+  /// @return The index.
   std::size_t index(std::size_t count) {
     return integer<std::size_t>(0, count - 1);
   }
@@ -66,22 +84,32 @@ private:
   std::mt19937_64 Engine;
 };
 
-/// A value and the simpler values it shrinks to, simplest first.
+/// @brief A value and the simpler values it shrinks to, simplest first.
 template <typename T> class Shrinkable {
 public:
+  /// @brief Computes the simpler values, when asked for.
   using Children = std::function<std::vector<Shrinkable>()>;
 
+  /// @brief A value and its shrinks.
+  /// @param value The value.
+  /// @param children Its simpler values; null when it does not shrink.
   explicit Shrinkable(T value, Children children = nullptr)
       : Value(std::make_shared<const T>(std::move(value))),
         Shrink(std::move(children)) {}
 
+  /// @brief The value.
+  /// @return A reference, valid while this Shrinkable lives.
   const T &value() const { return *Value; }
 
+  /// @brief The simpler values, computed now.
+  /// @return Them, simplest first; empty when it does not shrink.
   std::vector<Shrinkable> shrinks() const {
     return Shrink ? Shrink() : std::vector<Shrinkable>();
   }
 
-  /// The same tree, with `f` applied to every value.
+  /// @brief The same tree, with `f` applied to every value.
+  /// @param f Maps a value.
+  /// @return The mapped tree.
   template <typename F>
   auto map(F f) const
       -> Shrinkable<std::decay_t<std::invoke_result_t<F &, const T &>>> {
@@ -99,6 +127,8 @@ public:
   /// value is skipped, not cut: the values it shrinks to take its place
   /// (up to FilterSkipDepth rejected values in a row), so shrinking does
   /// not stop just because the next simpler value is filtered out.
+  /// @param pred Keeps the values for which it returns true.
+  /// @return The filtered tree; its root is this value.
   template <typename P> Shrinkable filter(P pred) const {
     const Shrinkable self = *this;
     return Shrinkable(value(), [self, pred]() {
@@ -133,16 +163,26 @@ private:
  */
 template <typename T> class Gen {
 public:
+  /// @brief The generated type.
   using ValueType = T;
+  /// @brief The generating function.
   using Function = std::function<Shrinkable<T>(Random &, std::size_t)>;
 
+  /// @brief A generator from its function.
+  /// @param function Given a random source and a size, a Shrinkable<T>.
   explicit Gen(Function function) : F(std::move(function)) {}
 
+  /// @brief Generates one value.
+  /// @param random The random source.
+  /// @param size How large the value may be.
+  /// @return The value and its shrinks.
   Shrinkable<T> operator()(Random &random, std::size_t size) const {
     return F(random, size);
   }
 
-  /// A generator of f(x), shrinking as x does.
+  /// @brief A generator of f(x), shrinking as x does.
+  /// @param f Maps a value.
+  /// @return The mapped generator.
   template <typename M> auto map(M f) const {
     using U = std::decay_t<std::invoke_result_t<M &, const T &>>;
     const Gen self = *this;
@@ -151,7 +191,10 @@ public:
     });
   }
 
-  /// Only the values that satisfy `pred`; up to 100 tries per value.
+  /// @brief Only the values that satisfy `pred`; up to 100 tries per value.
+  /// @param pred Keeps the values for which it returns true.
+  /// @return The filtered generator. It throws std::runtime_error when no
+  ///         value passes in 100 tries.
   template <typename P> Gen filter(P pred) const {
     const Gen self = *this;
     return Gen([self, pred](Random &random, std::size_t size) {
@@ -172,8 +215,13 @@ private:
 
 namespace detail {
 
-/// x shrinks to `target`, then halfway there, a quarter of the way, ...
-/// `target` is between 0 and x, so x - target does not overflow.
+/**
+ * @brief x shrinks to `target`, then halfway there, a quarter of the way,
+ * ... `target` is between 0 and x, so x - target does not overflow.
+ * @param x The value.
+ * @param target The simplest value.
+ * @return The tree.
+ */
 template <typename I> Shrinkable<I> integralTree(I x, I target) {
   return Shrinkable<I>(x, [x, target]() {
     std::vector<Shrinkable<I>> out;
@@ -188,7 +236,10 @@ template <typename I> Shrinkable<I> integralTree(I x, I target) {
   });
 }
 
-/// The value of [low, high] closest to 0.
+/// @brief The value of [low, high] closest to 0.
+/// @param low The smallest value.
+/// @param high The largest value.
+/// @return 0 when in range, else the bound nearer to it.
 template <typename I> I closestToZero(I low, I high) {
   if (low <= I(0) && I(0) <= high)
     return I(0);
@@ -198,6 +249,8 @@ template <typename I> I closestToZero(I low, I high) {
 /// x shrinks to 0, to its integral part, to -x when negative, then
 /// toward 0 by halving the distance (x - x/2, x - x/4, ...) while
 /// |x| >= 1. NaN and infinities shrink to 0.
+/// @param x The value.
+/// @return The tree.
 template <typename F> Shrinkable<F> floatTree(F x) {
   return Shrinkable<F>(x, [x]() {
     std::vector<Shrinkable<F>> out;
@@ -221,6 +274,9 @@ template <typename F> Shrinkable<F> floatTree(F x) {
   });
 }
 
+/// @brief A container of the elements' values.
+/// @param elements The elements, in order.
+/// @return The container.
 template <typename C, typename E>
 C buildContainer(const std::vector<Shrinkable<E>> &elements) {
   C out;
@@ -231,6 +287,8 @@ C buildContainer(const std::vector<Shrinkable<E>> &elements) {
 
 /// Shrinks by removing chunks (all, halves, quarters, ... single
 /// elements), then by shrinking one element.
+/// @param elements The elements, in order.
+/// @return The tree.
 template <typename C, typename E>
 Shrinkable<C> containerTree(std::vector<Shrinkable<E>> elements) {
   C value = buildContainer<C>(elements);
@@ -261,6 +319,9 @@ Shrinkable<C> containerTree(std::vector<Shrinkable<E>> elements) {
   });
 }
 
+/// @brief A tuple whose components shrink one at a time, the first first.
+/// @param parts The components.
+/// @return The tree.
 template <typename... T, std::size_t... I>
 Shrinkable<std::tuple<T...>>
 tupleTree(const std::tuple<Shrinkable<T>...> &parts,
@@ -284,13 +345,19 @@ tupleTree(const std::tuple<Shrinkable<T>...> &parts,
 
 } // namespace detail
 
-/// Always `value`; it does not shrink.
+/// @brief Always `value`; it does not shrink.
+/// @param value The value.
+/// @return The generator.
 template <typename T> Gen<T> just(T value) {
   return Gen<T>(
       [value](Random &, std::size_t) { return Shrinkable<T>(value); });
 }
 
-/// Integers in [low, high], shrinking toward the one closest to 0.
+/// @brief Integers in [low, high], shrinking toward the one closest to 0.
+/// @param low The smallest value.
+/// @param high The largest value.
+/// @return The generator.
+/// @throws std::invalid_argument When low > high.
 template <typename I> Gen<I> inRange(I low, I high) {
   static_assert(std::is_integral_v<I>, "gen::inRange takes integers");
   if (high < low)
@@ -303,6 +370,10 @@ template <typename I> Gen<I> inRange(I low, I high) {
 
 /// Floating-point values in [low, high), shrinking toward simple values
 /// inside the range.
+/// @param low The smallest value.
+/// @param high The bound, excluded.
+/// @return The generator.
+/// @throws std::invalid_argument When low >= high.
 template <typename F> Gen<F> realInRange(F low, F high) {
   static_assert(std::is_floating_point_v<F>, "gen::realInRange takes floats");
   if (!(low < high))
@@ -314,7 +385,10 @@ template <typename F> Gen<F> realInRange(F low, F high) {
   });
 }
 
-/// One of `values`, shrinking toward the first.
+/// @brief One of `values`, shrinking toward the first.
+/// @param values The choices; at least one.
+/// @return The generator.
+/// @throws std::invalid_argument When `values` is empty.
 template <typename T> Gen<T> elements(std::vector<T> values) {
   if (values.empty())
     throw std::invalid_argument("cest::gen::elements: no values");
@@ -325,11 +399,17 @@ template <typename T> Gen<T> elements(std::vector<T> values) {
   });
 }
 
+/// @brief One of `values`, shrinking toward the first.
+/// @param values The choices; at least one.
+/// @return The generator.
 template <typename T> Gen<T> elements(std::initializer_list<T> values) {
   return elements(std::vector<T>(values));
 }
 
-/// A value of one of the generators, picked at random.
+/// @brief A value of one of the generators, picked at random.
+/// @param first A generator.
+/// @param more Other generators of the same type.
+/// @return The generator.
 template <typename T, typename... More>
 Gen<T> oneOf(Gen<T> first, More... more) {
   static_assert((std::is_same_v<More, Gen<T>> && ...),
@@ -341,15 +421,25 @@ Gen<T> oneOf(Gen<T> first, More... more) {
   });
 }
 
+/// @brief Same as gen.map(f).
+/// @param gen The generator.
+/// @param f Maps a value.
+/// @return The mapped generator.
 template <typename T, typename F> auto map(const Gen<T> &gen, F f) {
   return gen.map(std::move(f));
 }
 
+/// @brief Same as gen.filter(pred).
+/// @param gen The generator.
+/// @param pred Keeps the values for which it returns true.
+/// @return The filtered generator.
 template <typename T, typename P> Gen<T> filter(const Gen<T> &gen, P pred) {
   return gen.filter(std::move(pred));
 }
 
-/// Tuples of the generators' values; each component shrinks.
+/// @brief Tuples of the generators' values; each component shrinks.
+/// @param gens One generator per component.
+/// @return The generator.
 template <typename... T> Gen<std::tuple<T...>> tuple(Gen<T>... gens) {
   return Gen<std::tuple<T...>>([gens...](Random &random, std::size_t size) {
     std::tuple<Shrinkable<T>...> parts(gens(random, size)...);
@@ -359,6 +449,8 @@ template <typename... T> Gen<std::tuple<T...>> tuple(Gen<T>... gens) {
 
 /// `T{a, b, ...}` from the generators' values: a struct or class whose
 /// fields shrink. Fields are generated in order.
+/// @param gens One generator per field.
+/// @return The generator.
 template <typename T, typename... A> Gen<T> build(Gen<A>... gens) {
   return tuple(std::move(gens)...).map([](const std::tuple<A...> &parts) {
     return std::apply([](const A &...a) { return T{a...}; }, parts);
@@ -368,6 +460,8 @@ template <typename T, typename... A> Gen<T> build(Gen<A>... gens) {
 /// Containers of 0 to `size` elements of `element` (std::vector,
 /// std::deque, std::list, std::set, ...); they shrink by removing
 /// elements, then by shrinking them.
+/// @param element The generator of the elements.
+/// @return The generator.
 template <typename C, typename E> Gen<C> containerOf(Gen<E> element) {
   return Gen<C>([element](Random &random, std::size_t size) {
     const std::size_t count = random.integer<std::size_t>(0, size);
@@ -379,11 +473,15 @@ template <typename C, typename E> Gen<C> containerOf(Gen<E> element) {
   });
 }
 
+/// @brief Same as containerOf<std::vector<E>>(element).
+/// @param element The generator of the elements.
+/// @return The generator.
 template <typename E> Gen<std::vector<E>> vectorOf(Gen<E> element) {
   return containerOf<std::vector<E>>(std::move(element));
 }
 
-/// Printable ASCII characters (' ' to '~'), shrinking toward 'a'.
+/// @brief Printable ASCII characters (' ' to '~'), shrinking toward 'a'.
+/// @return The generator.
 inline Gen<char> character() {
   return Gen<char>([](Random &random, std::size_t) {
     return detail::integralTree(random.integer<char>(' ', '~'), 'a')
@@ -393,13 +491,18 @@ inline Gen<char> character() {
 
 /// Strings of 0 to `size` characters of `chars` (printable ASCII by
 /// default), shrinking toward "".
+/// @param chars The generator of the characters.
+/// @return The generator.
 inline Gen<std::string> string(Gen<char> chars = character()) {
   return containerOf<std::string>(std::move(chars));
 }
 
 template <typename T> Gen<T> arbitrary();
 
-/// std::nullopt one time in five, else a value of `value`.
+/// @brief std::nullopt one time in five, else a value of `value`; a value
+/// shrinks to std::nullopt first.
+/// @param value The generator of the values.
+/// @return The generator.
 template <typename T> Gen<std::optional<T>> optional(Gen<T> value) {
   return Gen<std::optional<T>>([value](Random &random, std::size_t size) {
     if (random.chance(0.2))
@@ -439,18 +542,20 @@ template <typename T, typename Enable = void> struct Arbitrary {
 };
 
 namespace detail {
+/// @brief Whether T is char, signed char or unsigned char.
 template <typename T>
 inline constexpr bool IsCharType =
     std::is_same_v<T, char> || std::is_same_v<T, signed char> ||
     std::is_same_v<T, unsigned char>;
 } // namespace detail
 
-/// Integers: small ones (within ±size) most of the time, sometimes 0, ±1
+/// @brief Integers: small ones (within ±size) most of the time, sometimes 0, ±1
 /// or the limits, sometimes any value; they shrink toward 0.
 template <typename I>
 struct Arbitrary<
     I, std::enable_if_t<std::is_integral_v<I> && !std::is_same_v<I, bool> &&
                         !detail::IsCharType<I>>> {
+  /// @return The generator.
   static gen::Gen<I> make() {
     return gen::Gen<I>([](gen::Random &random, std::size_t size) {
       constexpr I Min = std::numeric_limits<I>::min();
@@ -477,10 +582,11 @@ struct Arbitrary<
   }
 };
 
-/// Floating-point values within ±size, sometimes 0 or ±1; they shrink
+/// @brief Floating-point values within ±size, sometimes 0 or ±1; they shrink
 /// toward 0 and integers.
 template <typename F>
 struct Arbitrary<F, std::enable_if_t<std::is_floating_point_v<F>>> {
+  /// @return The generator.
   static gen::Gen<F> make() {
     return gen::Gen<F>([](gen::Random &random, std::size_t size) {
       F value;
@@ -496,7 +602,9 @@ struct Arbitrary<F, std::enable_if_t<std::is_floating_point_v<F>>> {
   }
 };
 
+/// @brief true or false; true shrinks to false.
 template <> struct Arbitrary<bool> {
+  /// @return The generator.
   static gen::Gen<bool> make() {
     return gen::Gen<bool>([](gen::Random &random, std::size_t) {
       const bool value = random.chance(0.5);
@@ -510,36 +618,48 @@ template <> struct Arbitrary<bool> {
   }
 };
 
+/// @brief Printable ASCII characters (see gen::character()).
 template <typename C>
 struct Arbitrary<C, std::enable_if_t<detail::IsCharType<C>>> {
+  /// @return The generator.
   static gen::Gen<C> make() {
     return gen::character().map([](char c) { return static_cast<C>(c); });
   }
 };
 
+/// @brief Printable ASCII strings (see gen::string()).
 template <> struct Arbitrary<std::string> {
+  /// @return The generator.
   static gen::Gen<std::string> make() { return gen::string(); }
 };
 
+/// @brief Vectors of Arbitrary<T> values.
 template <typename T> struct Arbitrary<std::vector<T>> {
+  /// @return The generator.
   static gen::Gen<std::vector<T>> make() {
     return gen::vectorOf(Arbitrary<T>::make());
   }
 };
 
+/// @brief std::nullopt or an Arbitrary<T> value (see gen::optional()).
 template <typename T> struct Arbitrary<std::optional<T>> {
+  /// @return The generator.
   static gen::Gen<std::optional<T>> make() {
     return gen::optional(Arbitrary<T>::make());
   }
 };
 
+/// @brief Tuples of Arbitrary values.
 template <typename... T> struct Arbitrary<std::tuple<T...>> {
+  /// @return The generator.
   static gen::Gen<std::tuple<T...>> make() {
     return gen::tuple(Arbitrary<T>::make()...);
   }
 };
 
+/// @brief Pairs of Arbitrary values.
 template <typename A, typename B> struct Arbitrary<std::pair<A, B>> {
+  /// @return The generator.
   static gen::Gen<std::pair<A, B>> make() {
     return gen::build<std::pair<A, B>>(Arbitrary<A>::make(),
                                        Arbitrary<B>::make());
@@ -547,11 +667,12 @@ template <typename A, typename B> struct Arbitrary<std::pair<A, B>> {
 };
 
 namespace gen {
-/// The generator of Arbitrary<T>.
+/// @brief The generator of Arbitrary<T>.
+/// @return Arbitrary<T>::make().
 template <typename T> Gen<T> arbitrary() { return Arbitrary<T>::make(); }
 } // namespace gen
 
-/// Options of one cest::forAll call; pass them first.
+/// @brief Options of one cest::forAll call; pass them first.
 struct PropertyOptions {
   /// Cases to generate; 0 means `--property-cases`, or 100.
   int Cases = 0;
@@ -563,6 +684,9 @@ struct PropertyOptions {
 
 namespace detail {
 
+/// @brief SplitMix64: mixes the bits of a seed.
+/// @param x Any value.
+/// @return A well-mixed value.
 inline std::uint64_t splitMix(std::uint64_t x) {
   x += 0x9e3779b97f4a7c15ULL;
   x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
@@ -570,6 +694,9 @@ inline std::uint64_t splitMix(std::uint64_t x) {
   return x ^ (x >> 31);
 }
 
+/// @brief FNV-1a hash of a test path, to give each test its own inputs.
+/// @param text Any text.
+/// @return Its hash.
 inline std::uint64_t hashText(const std::string &text) {
   std::uint64_t h = 0xcbf29ce484222325ULL; // FNV-1a
   for (const char c : text) {
@@ -579,9 +706,15 @@ inline std::uint64_t hashText(const std::string &text) {
   return h;
 }
 
-/// The parameter types of a lambda or function, decayed.
+/// @brief The parameter types of a lambda or function, decayed, as `Types`.
 template <typename F>
-struct PropertyArgs : PropertyArgs<decltype(&F::operator())> {};
+struct PropertyArgs
+#ifndef DOXYGEN_RUNNING // Doxygen takes the base for a recursion.
+    : PropertyArgs<decltype(&F::operator())>
+#endif
+{
+};
+/// @cond CEST_SPECIALIZATIONS
 template <typename C, typename R, typename... A>
 struct PropertyArgs<R (C::*)(A...) const> {
   using Types = std::tuple<std::decay_t<A>...>;
@@ -605,15 +738,27 @@ template <typename R, typename... A> struct PropertyArgs<R(A...)> {
   using Types = std::tuple<std::decay_t<A>...>;
 };
 
+/// @endcond
+
+/// @brief The generator of a tuple of Arbitrary values, as `make()`.
 template <typename Tuple> struct ArbitraryTuple;
+/// @cond CEST_SPECIALIZATIONS
 template <typename... T> struct ArbitraryTuple<std::tuple<T...>> {
+  /// @return The generator.
   static gen::Gen<std::tuple<T...>> make() {
     return gen::tuple(Arbitrary<T>::make()...);
   }
 };
 
-/// Run `fn` on `values`: the failure message and location, if it failed
-/// (an expectation, a soft one, or any exception).
+/// @endcond
+
+/**
+ * @brief Runs `fn` on `values`.
+ * @param fn The property.
+ * @param values Its arguments.
+ * @return The failure message and location, if it failed (an expectation, a
+ *         soft one, or any exception); nothing when it passed.
+ */
 template <typename Fn, typename Tuple>
 std::optional<std::pair<std::string, SourceLocation>>
 checkProperty(const Fn &fn, const Tuple &values) {
@@ -648,6 +793,13 @@ checkProperty(const Fn &fn, const Tuple &values) {
   return failure;
 }
 
+/**
+ * @brief Runs the cases of one forAll call; shrinks and reports the first
+ * failing one.
+ * @param options The case count and seed.
+ * @param generator Generates the arguments.
+ * @param fn The property.
+ */
 template <typename Fn, typename... T>
 void runProperty(const PropertyOptions &options,
                  const gen::Gen<std::tuple<T...>> &generator, const Fn &fn) {
@@ -704,9 +856,14 @@ void runProperty(const PropertyOptions &options,
   }
 }
 
+/// @brief Whether T is a gen::Gen.
 template <typename T> struct IsGen : std::false_type {};
+/// @brief Whether T is a gen::Gen: it is.
 template <typename T> struct IsGen<gen::Gen<T>> : std::true_type {};
 
+/// @brief forAll() once its options are known.
+/// @param options The case count and seed.
+/// @param args The generators, if any, then the property.
 template <typename... Args>
 void forAllDispatch(const PropertyOptions &options, Args &&...args) {
   static_assert(sizeof...(Args) >= 1, "cest::forAll needs a function");
@@ -736,6 +893,16 @@ void forAllDispatch(const PropertyOptions &options, Args &&...args) {
  *        given generators. A first PropertyOptions sets the case count or
  *        seed. On a failure, the input is shrunk to a minimal
  *        counterexample and the test fails with it and the seed.
+ *
+ * @code
+ * cest::forAll([](int a, int b) { expect(a + b).toBe(b + a); });
+ * cest::forAll(cest::PropertyOptions{.Cases = 500},
+ *              cest::gen::inRange(1, 10), [](int n) {
+ * expect(n).toBeGreaterThan(0); });
+ * @endcode
+ *
+ * @param first A PropertyOptions, a generator or the property.
+ * @param rest The generators, then the property.
  */
 template <typename First, typename... Rest>
 void forAll(First &&first, Rest &&...rest) {

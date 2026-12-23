@@ -3,8 +3,8 @@
 // -*- C++ -*- Header-only
 
 /**
- * @file include/cest/mocks/vtable_guard.hpp
- * Replace one virtual method, for one instance or for a whole class, by
+ * @file cest/mocks/vtable_guard.hpp
+ * @brief Replaces one virtual method, for one instance or for a whole class, by
  * editing virtual tables instead of code.
  *
  * @code
@@ -72,6 +72,11 @@
 #define CEST_VTABLE_MSVC_ABI 0
 #endif
 
+/// @def CEST_VTABLE_WIN32
+/// @brief 1 on Windows (VirtualProtect), 0 elsewhere (mprotect).
+/// @def CEST_VTABLE_MSVC_ABI
+/// @brief 1 with the MSVC ABI, where the slot of a method must be given.
+
 // The copy of a table reads past its end (its length is unknown), which
 // AddressSanitizer would report: the copy is not instrumented.
 #if defined(__clang__) || defined(__GNUC__)
@@ -80,17 +85,22 @@
 #define CEST_VTABLE_NO_ASAN
 #endif
 
+/// @def CEST_VTABLE_NO_ASAN
+/// @brief Leaves a function out of AddressSanitizer's checks.
+
 namespace cest {
 
 namespace detail {
 
-/// Entries before the address the vptr holds: offset-to-top and RTTI on
+/// @brief Entries before the address the vptr holds: offset-to-top and RTTI on
 /// Itanium, the complete object locator on MSVC.
 inline constexpr std::size_t VTablePrefix = CEST_VTABLE_MSVC_ABI ? 1 : 2;
 
-/// Most entries a copied table holds, prefix excluded.
+/// @brief Most entries a copied table holds, prefix excluded.
 inline constexpr std::size_t VTableMaxEntries = 512;
 
+/// @brief The size of a memory page.
+/// @return The page size of the system.
 inline std::size_t vtablePageSize() {
 #if CEST_VTABLE_WIN32
   SYSTEM_INFO info;
@@ -101,7 +111,9 @@ inline std::size_t vtablePageSize() {
 #endif
 }
 
-/// Whether the page holding `address` can be read.
+/// @brief Whether the page holding `address` can be read.
+/// @param address Any address.
+/// @return True for a mapped, readable page.
 inline bool pageReadable(const void *address) {
 #if CEST_VTABLE_WIN32
   MEMORY_BASIC_INFORMATION info;
@@ -125,6 +137,8 @@ inline bool pageReadable(const void *address) {
 /// VTableMaxEntries, without reading an unmapped page. The table's real
 /// length is not known, so the copy may hold entries of whatever follows
 /// it; they are never called.
+/// @param first The table's first entry.
+/// @return The number of entries that can be copied.
 inline std::size_t readableEntries(void *const *first) {
   const std::size_t page = vtablePageSize();
   const auto begin = reinterpret_cast<std::uintptr_t>(first);
@@ -137,8 +151,11 @@ inline std::size_t readableEntries(void *const *first) {
   return static_cast<std::size_t>(end - begin) / sizeof(void *);
 }
 
-/// Copy `count` table entries. Volatile reads, so that the loop is not turned
-/// into a (sanitized) memcpy call.
+/// @brief Copies `count` table entries. Volatile reads, so that the loop is
+/// not turned into a (sanitized) memcpy call.
+/// @param destination The copy.
+/// @param source The table.
+/// @param count The number of entries.
 CEST_VTABLE_NO_ASAN inline void
 copyEntries(void **destination, void *const *source, std::size_t count) {
   const auto *from = static_cast<void *const volatile *>(source);
@@ -150,6 +167,8 @@ copyEntries(void **destination, void *const *source, std::size_t count) {
 /// previous protection is restored afterwards. POSIX has no portable way to
 /// read it back, and the page may also hold writable data, so it is left
 /// readable and writable.
+/// @param address An entry of the table.
+/// @param change Writes the entry.
 template <typename F> void withWritableTable(void *address, F &&change) {
   const std::size_t page = vtablePageSize();
   const auto start = reinterpret_cast<std::uintptr_t>(address) & ~(page - 1);
@@ -173,8 +192,11 @@ template <typename F> void withWritableTable(void *address, F &&change) {
 #endif
 }
 
-/// The slot of a virtual method, from its member pointer (Itanium ABI).
-/// Throws for a non-virtual method.
+/// @brief The slot of a virtual method, from its member pointer (Itanium
+/// ABI).
+/// @param method A pointer to a virtual member function.
+/// @return Its index in the virtual table.
+/// @throws std::invalid_argument For a non-virtual method.
 template <typename MemFn> std::size_t virtualSlot(MemFn method) {
   static_assert(sizeof(MemFn) == 2 * sizeof(void *),
                 "unexpected member function pointer layout");
@@ -199,7 +221,9 @@ template <typename MemFn> std::size_t virtualSlot(MemFn method) {
   return static_cast<std::size_t>(offset / sizeof(void *));
 }
 
-/// The replacement as a table entry.
+/// @brief The replacement as a table entry.
+/// @param function A plain function pointer.
+/// @return Its address.
 template <typename Fn> void *entryOf(Fn function) {
   static_assert(sizeof(Fn) == sizeof(void *),
                 "the replacement must be a plain function pointer");
@@ -210,12 +234,18 @@ template <typename Fn> void *entryOf(Fn function) {
 
 } // namespace detail
 
-/// Restores what it replaced when destroyed. Move-only. See the file
+/// @brief Restores what it replaced when destroyed. Move-only. See the file
 /// comment and the README section "Tier B2: VTableGuard".
 class VTableGuard {
 public:
-  /// Point `instance`'s vptr at a copy of its table in which the slot of
-  /// `method` calls `replacement`. Only this instance is affected.
+  /**
+   * @brief Points `instance`'s vptr at a copy of its table in which the slot
+   * of `method` calls `replacement`. Only this instance is affected.
+   * @param instance The object to change.
+   * @param method The virtual method to replace.
+   * @param replacement A free function taking the object pointer first.
+   * @return The guard; the change lasts while it lives.
+   */
   template <typename Class, typename Base, typename Ret, typename... Args>
   [[nodiscard]] static VTableGuard
   forInstance(Class *instance, Ret (Base::*method)(Args...),
@@ -225,6 +255,13 @@ public:
                            replacement);
   }
 
+  /**
+   * @brief forInstance() for a const virtual method.
+   * @param instance The object to change.
+   * @param method The const virtual method to replace.
+   * @param replacement A free function taking the object pointer first.
+   * @return The guard; the change lasts while it lives.
+   */
   template <typename Class, typename Base, typename Ret, typename... Args>
   [[nodiscard]] static VTableGuard
   forInstance(Class *instance, Ret (Base::*method)(Args...) const,
@@ -238,6 +275,10 @@ public:
   /// copy of its table. Works on every ABI; on MSVC count the virtual
   /// functions in declaration order, a virtual destructor taking one slot
   /// (two on Itanium).
+  /// @param instance The object to change.
+  /// @param slot The index of the virtual function.
+  /// @param replacement A free function taking the object pointer first.
+  /// @return The guard; the change lasts while it lives.
   template <typename Class, typename Fn>
   [[nodiscard]] static VTableGuard
   forInstanceSlot(Class *instance, std::size_t slot, Fn replacement) {
@@ -267,9 +308,15 @@ public:
     return guard;
   }
 
-  /// Replace the slot of `method` in the class's own table: every instance
-  /// whose dynamic type uses that table is affected, until the guard is
-  /// destroyed.
+  /**
+   * @brief Replaces the slot of `method` in the class's own table: every
+   * instance whose dynamic type uses that table is affected, until the
+   * guard is destroyed.
+   * @param anyInstance An object of the class, to find its table.
+   * @param method The virtual method to replace.
+   * @param replacement A free function taking the object pointer first.
+   * @return The guard; the change lasts while it lives.
+   */
   template <typename Class, typename Base, typename Ret, typename... Args>
   [[nodiscard]] static VTableGuard
   forClass(Class *anyInstance, Ret (Base::*method)(Args...),
@@ -279,6 +326,13 @@ public:
                         replacement);
   }
 
+  /**
+   * @brief forClass() for a const virtual method.
+   * @param anyInstance An object of the class, to find its table.
+   * @param method The const virtual method to replace.
+   * @param replacement A free function taking the object pointer first.
+   * @return The guard; the change lasts while it lives.
+   */
   template <typename Class, typename Base, typename Ret, typename... Args>
   [[nodiscard]] static VTableGuard
   forClass(Class *anyInstance, Ret (Base::*method)(Args...) const,
@@ -288,7 +342,11 @@ public:
                         replacement);
   }
 
-  /// forClass with an explicit slot (see forInstanceSlot).
+  /// @brief forClass() with an explicit slot (see forInstanceSlot()).
+  /// @param anyInstance An object of the class, to find its table.
+  /// @param slot The index of the virtual function.
+  /// @param replacement A free function taking the object pointer first.
+  /// @return The guard; the change lasts while it lives.
   template <typename Class, typename Fn>
   [[nodiscard]] static VTableGuard
   forClassSlot(Class *anyInstance, std::size_t slot, Fn replacement) {
@@ -306,8 +364,13 @@ public:
     return guard;
   }
 
+  /// @brief Moves the change into this guard.
+  /// @param other The guard to take it from.
   VTableGuard(VTableGuard &&other) noexcept { *this = std::move(other); }
 
+  /// @brief Restores this guard's change, then takes over `other`'s.
+  /// @param other The guard to take it from.
+  /// @return This guard.
   VTableGuard &operator=(VTableGuard &&other) noexcept {
     if (this != &other) {
       restore();
@@ -324,9 +387,10 @@ public:
   VTableGuard(const VTableGuard &) = delete;
   VTableGuard &operator=(const VTableGuard &) = delete;
 
+  /// @brief Puts back what was replaced.
   ~VTableGuard() { restore(); }
 
-  /// Put back what was replaced now, instead of at destruction.
+  /// @brief Puts back what was replaced now, instead of at destruction.
   void restore() noexcept {
     if (Object != nullptr) {
       void **current = nullptr;

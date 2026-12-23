@@ -20,6 +20,9 @@
 #define CEST_HAS_SOURCE_LOCATION 0
 #endif
 
+/// @def CEST_HAS_SOURCE_LOCATION
+/// @brief 1 when `<source_location>` is available, else 0.
+
 namespace cest {
 
 namespace detail {
