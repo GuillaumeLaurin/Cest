@@ -1,31 +1,55 @@
 name: Release assets
 
-# Attach the single header to every published GitHub release, so it can be
-# downloaded without cloning the repository.
+# single_include/cest/cest.hpp is not committed: every published GitHub
+# release generates it, runs the single-header tests against it and attaches
+# it, so it can be downloaded without cloning the repository. Run the workflow
+# by hand (workflow_dispatch) to test the single header before tagging: it
+# then uploads nothing.
 on:
   release:
     types: [published]
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
   single-header:
-    name: Attach single_include/cest/cest.hpp
+    name: Test and attach single_include/cest/cest.hpp
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
 
-      - name: Regenerate the single header
+      - name: Generate the single header
         run: python3 tools/amalgamate.py
 
-      - name: Check that it compiles
+      - name: Check that it compiles on its own
+        run: |
+          for main in "" "-DCEST_MAIN"; do
+            g++ -std=c++20 -Wall -Wextra -pedantic -Werror $main \
+                -fsyntax-only -x c++ -I single_include - <<< '#include "cest/cest.hpp"'
+          done
+
+      - name: Configure the single-header tests
         run: >
-          g++ -std=c++20 -Wall -Wextra -pedantic -Werror -I single_include
-          tests/single_header/main.cpp tests/single_header/other.cpp
-          -o single_header_tests && NO_COLOR=1 ./single_header_tests --no-cache
+          cmake -B build
+          -DCMAKE_BUILD_TYPE=Debug
+          -DBUILD_TESTS=ON
+          -DCEST_SINGLE_HEADER_TESTS=ON
+          -DCMAKE_CXX_FLAGS="-Wall -Wextra -pedantic -Werror"
+
+      - name: Build the single-header tests
+        run: cmake --build build --target cest_single_header_tests
+
+      - name: Run the single-header tests
+        run: >
+          ctest --test-dir build --output-on-failure --timeout 300
+          -R "^cest_single_header_tests$"
+        env:
+          NO_COLOR: "1"
 
       - name: Upload it to the release
+        if: github.event_name == 'release'
         run: gh release upload "$TAG" single_include/cest/cest.hpp --clobber
         env:
           GH_TOKEN: ${{ github.token }}

@@ -148,6 +148,12 @@ feature_option(CEST_ENABLE_COVERAGE
   "Instrument the build for code coverage and add the 'coverage' target" OFF
 )
 
+# single_include/cest/cest.hpp is not committed: tools/amalgamate.py writes it
+# for releases, and the release workflow turns this on to test it.
+feature_option(CEST_SINGLE_HEADER_TESTS
+  "Build the tests of the single header (run tools/amalgamate.py first)" OFF
+)
+
 # ---
 
 include(CestSources)
