@@ -5,7 +5,7 @@ vcpkg_from_github(
   OUT_SOURCE_PATH SOURCE_PATH
   REPO GuillaumeLaurin/Cest
   REF "v${VERSION}"
-  SHA512 9fe651e9b106eae08fc62d4d0ac20d822e1de41fa69be034d78d310f5dd8947d1de490147f6d0368013aa2827e8d1b2fa85bd6eec32873235f8cde0f91c7bcbf
+  SHA512 e1bfffde34e708a7ac1a05cada5b494138bac7aa20ef15dd210adff9563872e54071f1ee9590bb95062ffcb82a63485fea60df904ce3187f8df4c3cedd6a3ecb
   HEAD_REF main
 )
 
