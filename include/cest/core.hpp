@@ -3,8 +3,9 @@
 // -*- C++ -*- Header-only
 
 /**
- * @file include/cest/core.hpp
- * This is the core of the Cest testing library.
+ * @file cest/core.hpp
+ * @brief The core of Cest: expectations and their matchers, the Runner,
+ * describe / it / hooks, and the main entry point.
  */
 #include "cest/type_traits.hpp"
 
@@ -86,6 +87,9 @@
 #define CEST_HAS_STD_FORMAT 0
 #endif
 
+/// @def CEST_HAS_STD_FORMAT
+/// @brief 1 when `<format>` is available, else 0.
+
 #include "cest/utils/source_location.hpp"
 #include "cest/utils/windows.hpp"
 
@@ -93,6 +97,10 @@ namespace cest {
 
 namespace detail {
 
+/// @brief Whether `str` ends with `suffix`.
+/// @param str Any text.
+/// @param suffix The ending to look for.
+/// @return True when it does.
 inline bool endsWith(const std::string &str, const std::string &suffix) {
   if (str.length() < suffix.length())
     return false;
@@ -110,10 +118,15 @@ inline bool endsWith(const std::string &str, const std::string &suffix) {
 struct AssertionError : std::runtime_error {
   using std::runtime_error::runtime_error;
 
+  /// @brief A failure at a known place.
+  /// @param message The failure message.
+  /// @param where The `expect()` call that failed.
   AssertionError(const std::string &message,
                  const detail::SourceLocation &where)
       : std::runtime_error(message), Where(where) {}
 
+  /// @brief The `expect()` call that failed.
+  /// @return Its location; empty when unknown.
   const detail::SourceLocation &where() const noexcept { return Where; }
 
 private:
@@ -122,8 +135,7 @@ private:
 
 namespace detail {
 
-/// A failure of a soft expectation, kept until the end of its test.
-/// Allocation counters of CEST_LEAK_DETECTION. Constant-initialised and
+/// @brief Allocation counters of CEST_LEAK_DETECTION. Constant-initialised and
 /// trivially destructible, so the replaced operator new can use them at
 /// any time, also before main and after exit.
 struct LeakCounters {
@@ -131,19 +143,21 @@ struct LeakCounters {
   std::atomic<bool> UnderSanitizer{false}; ///< ... but turned off.
   /// The window that counts, 0 when none; allocations remember theirs.
   std::atomic<std::uint64_t> Window{0};
-  std::atomic<std::uint64_t> LastWindow{0};
-  std::atomic<long long> Count{0}; ///< Live allocations of the window.
-  std::atomic<long long> Bytes{0};
+  std::atomic<std::uint64_t> LastWindow{0}; ///< The last window started.
+  std::atomic<long long> Count{0};          ///< Live allocations of the window.
+  std::atomic<long long> Bytes{0};          ///< Their size, in bytes.
 };
 
+/// @brief The counters of the program.
 inline LeakCounters GLeakCounters;
 
+/// @brief What a test left allocated.
 struct LeakReport {
-  long long Count = 0;
-  long long Bytes = 0;
+  long long Count = 0; ///< Live allocations.
+  long long Bytes = 0; ///< Their size, in bytes.
 };
 
-/// Count the allocations from now on (see CEST_LEAK_DETECTION).
+/// @brief Count the allocations from now on (see CEST_LEAK_DETECTION).
 inline void beginLeakWindow() {
   auto &c = GLeakCounters;
   c.Count.store(0, std::memory_order_relaxed);
@@ -151,7 +165,8 @@ inline void beginLeakWindow() {
   c.Window.store(c.LastWindow.fetch_add(1) + 1, std::memory_order_release);
 }
 
-/// The allocations of the window still alive, and stop counting.
+/// @brief Stops counting.
+/// @return The allocations of the window still alive.
 inline LeakReport endLeakWindow() {
   auto &c = GLeakCounters;
   LeakReport report{c.Count.load(std::memory_order_acquire),
@@ -160,44 +175,54 @@ inline LeakReport endLeakWindow() {
   return report;
 }
 
-/// "leaked 2 allocations, 96 bytes, during the test".
+/// @brief The failure message of a leak.
+/// @param leaks What the test left allocated.
+/// @return E.g. "leaked 2 allocations, 96 bytes, during the test".
 inline std::string describeLeaks(const LeakReport &leaks) {
   return "leaked " + std::to_string(leaks.Count) + " allocation" +
          (leaks.Count == 1 ? "" : "s") + ", " + std::to_string(leaks.Bytes) +
          " byte" + (leaks.Bytes == 1 ? "" : "s") + ", during the test";
 }
 
+/// @brief A failure of a soft expectation, kept until the end of its test.
 struct SoftFailure {
-  std::string Message;
-  SourceLocation Where{};
+  std::string Message;    ///< The failure message.
+  SourceLocation Where{}; ///< The `expect()` call that failed.
 };
 
-/// The soft failures of the running test, and how many cest::soft blocks
-/// are open. Per thread: an expectation on another thread is not seen.
+/// @brief The soft failures of the running test, and how many cest::soft
+/// blocks are open. Per thread: an expectation on another thread is not
+/// seen.
 struct SoftState {
-  int Depth = 0;
-  std::vector<SoftFailure> Failures;
+  int Depth = 0;                     ///< Open cest::soft blocks.
+  std::vector<SoftFailure> Failures; ///< Recorded so far.
 };
 
+/// @brief This thread's soft state.
+/// @return A reference to it.
 inline SoftState &softState() {
   thread_local SoftState state;
   return state;
 }
 
-/// The messages of the cest::Info and CEST_CAPTURE scopes open on this
-/// thread, outermost first; and those of the scopes an exception left,
+/// @brief The messages of the cest::Info and CEST_CAPTURE scopes open on
+/// this thread, outermost first; and those of the scopes an exception left,
 /// for a test that ends with an exception rather than an assertion.
 struct InfoState {
-  std::vector<std::string> Messages;
-  std::vector<std::string> Unwound;
+  std::vector<std::string> Messages; ///< The open scopes'.
+  std::vector<std::string> Unwound;  ///< The scopes an exception left.
 };
 
+/// @brief This thread's context messages.
+/// @return A reference to them.
 inline InfoState &infoState() {
   thread_local InfoState state;
   return state;
 }
 
-/// The open context messages, as lines to append to a failure.
+/// @brief The context messages, as lines to append to a failure.
+/// @param messages From infoState().
+/// @return One "\n  info: ..." line per message.
 inline std::string contextLines(const std::vector<std::string> &messages) {
   std::string out;
   for (const auto &message : messages)
@@ -205,29 +230,33 @@ inline std::string contextLines(const std::vector<std::string> &messages) {
   return out;
 }
 
-/// The state shared by the copies of the cest::Done of a running test.
+/// @brief The state shared by the copies of the cest::Done of a running test.
 struct AsyncState {
-  std::mutex Mutex;
-  std::condition_variable Finished;
+  std::mutex Mutex;                  ///< Guards the other members.
+  std::condition_variable Finished;  ///< Signalled by done() or a failure.
   bool Called = false;               ///< done() was called.
   std::vector<std::string> Failures; ///< From other threads, or done(error).
-  std::thread::id TestThread;
+  std::thread::id TestThread;        ///< The thread running the test.
 };
 
-/// The async state of the running test, or null. While it is set, a
+/// @brief The async state of the running test, or null. While it is set, a
 /// failure raised on another thread is recorded in it instead of thrown.
+/// @return A reference to it; guard it with activeAsyncMutex().
 inline std::shared_ptr<AsyncState> &activeAsync() {
   static std::shared_ptr<AsyncState> state;
   return state;
 }
 
+/// @brief Guards activeAsync().
+/// @return The mutex.
 inline std::mutex &activeAsyncMutex() {
   static std::mutex mutex;
   return mutex;
 }
 
-/// Record `message` for the running async test, and end its wait.
-/// Returns false when there is no async test, or on its own thread.
+/// @brief Records `message` for the running async test, and ends its wait.
+/// @param message The failure.
+/// @return False when there is no async test, or on its own thread.
 inline bool recordAsyncFailure(const std::string &message) {
   std::shared_ptr<AsyncState> state;
   {
@@ -248,6 +277,9 @@ inline bool recordAsyncFailure(const std::string &message) {
 /// expectation (softExpect, or inside cest::soft), record it for the end
 /// of the test and return. On another thread than a running `cest::Done`
 /// test's, it is recorded for that test, and the test ends.
+/// @param error The failure.
+/// @param soft Whether the expectation was soft.
+/// @throws AssertionError `error`, when it is not recorded.
 inline void raiseFailure(const AssertionError &error, bool soft) {
   const std::string context = contextLines(infoState().Messages);
   if (recordAsyncFailure(error.what() + context +
@@ -291,17 +323,23 @@ inline void raiseFailure(const AssertionError &error, bool soft) {
 template <typename T, typename Enable = void> struct Printer {};
 
 namespace detail {
+/// @brief Whether T is a std::pair, as `value`.
 template <typename T> struct is_pair : std::false_type {};
+/// @brief Whether T is a std::pair: it is.
 template <typename A, typename B>
 struct is_pair<std::pair<A, B>> : std::true_type {};
+/// @brief Whether T is a std::pair.
 template <typename T> inline constexpr bool is_pair_v = is_pair<T>::value;
 
+/// @brief Converts to std::string_view.
 template <typename T>
 concept StringLike = std::is_convertible_v<const T &, std::string_view>;
 
 /// Whether `v` is a null `char *` / `const char *`. A char array (a string
 /// literal) is never null, and is not compared with nullptr: GCC rejects that
 /// comparison (-Wnonnull-compare).
+/// @param v Any value.
+/// @return True for a null C string.
 template <typename T> bool isNullCString(const T &v) {
   if constexpr (std::is_same_v<std::remove_cv_t<T>, const char *> ||
                 std::is_same_v<std::remove_cv_t<T>, char *>) {
@@ -318,7 +356,7 @@ concept HasCestPrinter = requires(const T &v) {
 };
 
 /// A class or enum that `std::format` can print. Built-in types keep Cest's
-/// own formatting, so messages read the same with or without <format>.
+/// own formatting, so messages read the same with or without `<format>`.
 #if CEST_HAS_STD_FORMAT
 template <typename T>
 concept HasStdFormatter =
@@ -336,8 +374,10 @@ concept PrintedAsString = std::is_same_v<std::decay_t<T>, std::string> ||
                           std::is_same_v<std::decay_t<T>, const char *> ||
                           std::is_same_v<std::decay_t<T>, char *>;
 
-/// `text` between double quotes, with `"`, backslash and control characters
-/// escaped.
+/// @brief `text` between double quotes, with `"`, backslash and control
+/// characters escaped.
+/// @param text Any text.
+/// @return It quoted.
 inline std::string quotedString(std::string_view text) {
   static const char Hex[] = "0123456789abcdef";
   std::string out = "\"";
@@ -371,6 +411,15 @@ inline std::string quotedString(std::string_view text) {
   return out + "\"";
 }
 
+/// @brief Whether T is a std::optional, as `value`.
+template <typename T> struct IsOptional : std::false_type {};
+/// @brief Whether T is a std::optional: it is.
+template <typename T> struct IsOptional<std::optional<T>> : std::true_type {};
+/// @brief Whether T is a std::tuple, as `value`.
+template <typename T> struct IsTuple : std::false_type {};
+/// @brief Whether T is a std::tuple: it is.
+template <typename... T> struct IsTuple<std::tuple<T...>> : std::true_type {};
+
 /**
  * @brief How a value is printed in failure messages, diffs, mock call lists
  *        and `it.each` names.
@@ -379,12 +428,10 @@ inline std::string quotedString(std::string_view text) {
  * in single quotes; `bool` as true / false; containers and pairs, element by
  * element with this same function; a class or enum with a std::formatter;
  * anything with operator<<; numbers; `<non-printable>` otherwise.
+ *
+ * @param v The value.
+ * @return Its text.
  */
-template <typename T> struct IsOptional : std::false_type {};
-template <typename T> struct IsOptional<std::optional<T>> : std::true_type {};
-template <typename T> struct IsTuple : std::false_type {};
-template <typename... T> struct IsTuple<std::tuple<T...>> : std::true_type {};
-
 template <typename T> std::string toStringSafe(const T &v) {
   if (isNullCString(v))
     return "nullptr";
@@ -445,6 +492,14 @@ template <typename T> std::string toStringSafe(const T &v) {
 
 } // namespace detail
 
+/**
+ * @brief The fields toMatchObject() checks; the others are ignored.
+ *
+ * @code
+ * expect(user).toMatchObject(
+ *     cest::PartialType<User>{}.field(&User::age, 30));
+ * @endcode
+ */
 template <typename T> class PartialType {
   struct FieldCheck {
     std::function<bool(const T &)> predicate;
@@ -452,6 +507,10 @@ template <typename T> class PartialType {
   };
 
 public:
+  /// @brief Expects the field `ptr` to equal `value`.
+  /// @param ptr The field, as `&T::field`.
+  /// @param value Its expected value; it needs operator== and operator<<.
+  /// @return This builder, to chain the fields.
   template <typename FieldType>
   PartialType &field(FieldType T::*ptr, FieldType value) {
     Checks.push_back({[ptr, value](const T &obj) { return obj.*ptr == value; },
@@ -464,6 +523,10 @@ public:
     return *this;
   }
 
+  /// @brief Checks the fields in the order they were given.
+  /// @param obj The object.
+  /// @return The expected and received values of the first field that
+  ///         differs, or nothing.
   std::optional<std::string> firstFailure(const T &obj) const {
     for (auto &check : Checks) {
       if (!check.predicate(obj))
@@ -494,8 +557,12 @@ template <typename T> class StoredValue {
   struct NoLocal {};
 
 public:
+  /// @brief Refers to the caller's object.
+  /// @param ref It must outlive the expectation.
   explicit StoredValue(const T &ref) : Ptr(&ref) {}
 
+  /// @brief Takes a temporary.
+  /// @param value Moved inline or to the heap.
   explicit StoredValue(T &&value) {
     if constexpr (Small) {
       Local.emplace(std::move(value));
@@ -506,6 +573,8 @@ public:
     }
   }
 
+  /// @brief Shares the storage of `other`.
+  /// @param other The value of the expectation copied.
   StoredValue(const StoredValue &other)
       : Owned(other.Owned), Local(other.Local), Ptr(other.Ptr) {
     if constexpr (Small) {
@@ -516,6 +585,8 @@ public:
 
   StoredValue &operator=(const StoredValue &) = delete;
 
+  /// @brief The value.
+  /// @return A reference to it.
   const T &get() const { return *Ptr; }
 
 private:
@@ -531,6 +602,9 @@ concept CString = std::is_same_v<std::decay_t<T>, const char *> ||
 
 /// `a == b`, except for two C strings, which are compared by content (two
 /// null pointers are equal, a null pointer equals no string).
+/// @param a The received value.
+/// @param b The expected value.
+/// @return Whether they are equal.
 template <typename A, typename B> bool valueEquals(const A &a, const B &b) {
   if constexpr (CString<A> && CString<B>) {
     const bool nullA = isNullCString(a);
@@ -550,12 +624,18 @@ namespace detail {
 /// toMatchSnapshot: compare `value` with the snapshot `name` (or the next
 /// number) of the running test, writing or updating it as the options say.
 /// The details of a failure, or nothing. Defined after Runner.
+/// @param value The printed value (see snapshotText()).
+/// @param name The snapshot's name; empty numbers it.
+/// @param where The `expect()` call.
+/// @return The details of a failure, or nothing.
 std::optional<std::string> matchSnapshot(const std::string &value,
                                          const std::string &name,
                                          const SourceLocation &where);
 
 /// What a snapshot stores: the text itself for strings, the printed value
 /// (see cest::Printer) for everything else.
+/// @param value The value.
+/// @return Its text.
 template <typename T> std::string snapshotText(const T &value) {
   if constexpr (StringLike<T>) {
     if (isNullCString(value))
@@ -566,7 +646,10 @@ template <typename T> std::string snapshotText(const T &value) {
   }
 }
 
-/// Splits the text of CEST_CAPTURE's arguments at its top-level commas.
+/// @brief Splits the text of CEST_CAPTURE's arguments at its top-level
+/// commas.
+/// @param text The arguments, as the preprocessor wrote them.
+/// @return One trimmed name per argument.
 inline std::vector<std::string> splitCaptureNames(std::string_view text) {
   std::vector<std::string> names;
   std::string current;
@@ -617,6 +700,8 @@ inline std::vector<std::string> splitCaptureNames(std::string_view text) {
  */
 class Info {
 public:
+  /// @brief Opens the scope's message.
+  /// @param args Joined into the message.
   template <typename... Args> explicit Info(const Args &...args) {
     std::string message;
     ((message += detail::snapshotText(args)), ...);
@@ -626,6 +711,7 @@ public:
   Info(const Info &) = delete;
   Info &operator=(const Info &) = delete;
 
+  /// @brief Closes the scope's message.
   ~Info() {
     auto &state = detail::infoState();
     // Leaving because of an exception: keep the message for the report.
@@ -635,9 +721,12 @@ public:
   }
 
 protected:
+  /// @brief Selects the CEST_CAPTURE constructor.
   struct Captured {};
 
-  /// CEST_CAPTURE: "name := value" for each argument.
+  /// @brief CEST_CAPTURE: "name := value" for each argument.
+  /// @param names The arguments' text (see splitCaptureNames()).
+  /// @param args Their values.
   template <typename... Args>
   Info(Captured, std::string_view names, const Args &...args) {
     const auto split = detail::splitCaptureNames(names);
@@ -664,9 +753,12 @@ private:
 
 namespace detail {
 
-/// What CEST_CAPTURE declares.
+/// @brief What CEST_CAPTURE declares.
 class Capture : public Info {
 public:
+  /// @brief Opens the scope's message.
+  /// @param names The arguments' text.
+  /// @param args Their values.
   template <typename... Args>
   Capture(std::string_view names, const Args &...args)
       : Info(Captured{}, names, args...) {}
@@ -682,16 +774,21 @@ public:
  */
 class Done {
 public:
+  /// @brief A handle onto the test's state. The runner makes it.
+  /// @param state Shared by the copies.
   explicit Done(std::shared_ptr<detail::AsyncState> state)
       : State(std::move(state)) {}
 
   /// The asynchronous work is over: end the test.
   void operator()() const { finish(std::nullopt); }
 
-  /// The asynchronous work failed: end the test, which fails with `error`.
+  /// @brief The asynchronous work failed: end the test, which fails with
+  /// `error`.
+  /// @param error The failure message.
   void operator()(const std::string &error) const { finish(error); }
 
-  /// Like done(error), with the exception's what().
+  /// @brief Like done(error), with the exception's what().
+  /// @param error The exception; null ends the test as done().
   void operator()(const std::exception_ptr &error) const {
     if (!error) {
       finish(std::nullopt);
@@ -724,25 +821,44 @@ namespace detail {
 
 /// How long done() and the future matchers wait: the running test's
 /// timeout, or DefaultAsyncWait without one. Defined after Runner.
+/// @return The time to wait.
 inline std::chrono::milliseconds asyncWaitLimit();
 
+/// @brief The wait of a test with no timeout: 5 s.
 inline constexpr std::chrono::milliseconds DefaultAsyncWait{5000};
 
+/// @brief Whether T is a std::future or std::shared_future, as `value`.
 template <typename T> struct IsFuture : std::false_type {};
+/// @brief Whether T is a std::future: it is.
 template <typename T> struct IsFuture<std::future<T>> : std::true_type {};
+/// @brief Whether T is a std::shared_future: it is.
 template <typename T>
 struct IsFuture<std::shared_future<T>> : std::true_type {};
 
 } // namespace detail
 
+/**
+ * @brief The base of every expectation: the value, `.Not()`, the location,
+ * soft mode, toMatchSnapshot() and the failure message.
+ * @tparam Actual The type of the value given to expect().
+ * @tparam Derived The expectation class (CRTP), returned by Not().
+ */
 template <typename Actual, typename Derived> class AbsExpectation {
 public:
+  /// @brief An expectation on the caller's object (not copied).
+  /// @param value It must outlive the expectation.
+  /// @param negated True after `.Not()`.
   AbsExpectation(const Actual &value, bool negated = false)
       : Stored(value), Value(Stored.get()), Negated(negated) {}
 
+  /// @brief An expectation on a temporary (moved into it).
+  /// @param value The value.
+  /// @param negated True after `.Not()`.
   AbsExpectation(Actual &&value, bool negated = false)
       : Stored(std::move(value)), Value(Stored.get()), Negated(negated) {}
 
+  /// @brief A copy that shares the value.
+  /// @param other The expectation to copy.
   AbsExpectation(const AbsExpectation &other)
       : Stored(other.Stored), Value(Stored.get()), Negated(other.Negated),
         Where(other.Where), Soft(other.Soft) {}
@@ -751,6 +867,8 @@ public:
 
   virtual ~AbsExpectation() = default;
 
+  /// @brief The negated expectation: `expect(x).Not().toBe(y)`.
+  /// @return A copy whose matchers pass when they would fail.
   Derived Not() const {
     Derived negated(static_cast<const Derived &>(*this));
     static_cast<AbsExpectation &>(negated).Negated = !this->Negated;
@@ -759,18 +877,23 @@ public:
 
   /// Where the `expect()` call is, reported with a failure. expect() sets it;
   /// a helper can pass its own caller's location to expect() instead.
+  /// @param where The location.
   void setLocation(const detail::SourceLocation &where) { Where = where; }
 
+  /// @brief Where the `expect()` call is.
+  /// @return Its location.
   const detail::SourceLocation &location() const { return Where; }
 
   /// A soft expectation records its failure and lets the test go on; the
   /// test fails at its end (see cest::softExpect).
+  /// @param soft True for a soft expectation.
   void setSoft(bool soft) { Soft = soft; }
 
   /// Compare the value with the snapshot stored for this test, next to the
   /// test file in `__snapshots__/<file>.snap`; the first run writes it.
   /// Unnamed snapshots are numbered in the order of the calls. See README,
   /// "Snapshot testing".
+  /// @param name The snapshot's name; empty numbers it.
   void toMatchSnapshot(const std::string &name = std::string()) const {
     if (this->Negated)
       return this->raise(
@@ -784,19 +907,23 @@ public:
   }
 
 protected:
-  detail::StoredValue<Actual> Stored;
-  const Actual &Value;
-  bool Negated;
-  detail::SourceLocation Where{};
-  bool Soft = false;
+  detail::StoredValue<Actual> Stored; ///< Holds the value.
+  const Actual &Value;                ///< The value given to expect().
+  bool Negated;                       ///< After `.Not()`.
+  detail::SourceLocation Where{};     ///< The `expect()` call.
+  bool Soft = false;                  ///< See setSoft().
 
-  /// Throw `error`, or record it when the expectation is soft.
+  /// @brief Throw `error`, or record it when the expectation is soft.
+  /// @param error The failure.
   void raise(const AssertionError &error) const {
     detail::raiseFailure(error, Soft);
   }
 
   /// `details` is an optional explanation (a diff) printed on the lines after
   /// the `expect(...).matcher(...)` summary.
+  /// @param matcher The matcher's name.
+  /// @param expected What it was given, printed.
+  /// @param details The lines under the summary; may be empty.
   void fail(const char *matcher, const std::string &expected,
             const std::string &details = std::string()) const {
     std::ostringstream os;
@@ -809,6 +936,11 @@ protected:
   }
 };
 
+/**
+ * @brief The matchers of `expect(value)`: equality, comparisons, floats,
+ * strings, containers, objects and futures. Returned by expect().
+ * @tparam Actual The type of the value.
+ */
 template <typename Actual>
 class Expectation : public AbsExpectation<Actual, Expectation<Actual>> {
 public:
@@ -819,6 +951,7 @@ public:
 
   /// A std::future or std::shared_future that becomes ready, within the
   /// test's timeout, with a value equal to `expected`.
+  /// @param expected The value it should resolve to.
   template <typename Expected>
     requires detail::IsFuture<Actual>::value
   void resolvesTo(const Expected &expected) const {
@@ -845,7 +978,9 @@ public:
       futureFail("resolves", "", outcome);
   }
 
-  /// A future that becomes ready with a value for which `predicate` holds.
+  /// @brief A future that becomes ready with a value for which `predicate`
+  /// holds.
+  /// @param predicate Called with the value.
   template <typename Predicate>
     requires detail::IsFuture<Actual>::value
   void resolvesToSatisfy(Predicate predicate) const {
@@ -902,6 +1037,12 @@ public:
                  ok ? "it threw " + detail::typeName<E>() : outcome);
   }
 
+  /**
+   * @brief Passes when the value equals `expected` with ==. Floating-point
+   * values are compared bit for bit, so NaN is NaN and 0.0 is not -0.0; C
+   * strings by content.
+   * @param expected The expected value.
+   */
   template <typename Expected> void toBe(const Expected &expected) const {
     bool eq;
     if constexpr (std::is_floating_point_v<Actual> &&
@@ -914,6 +1055,8 @@ public:
       this->fail("toBe", detail::toStringSafe(expected), diffFor(expected));
   }
 
+  /// @brief Same as toBe(): equality with ==, floats bit for bit.
+  /// @param expected The expected value.
   template <typename Expected> void toEqual(const Expected &expected) const {
     bool eq;
     if constexpr (std::is_floating_point_v<Actual> &&
@@ -926,6 +1069,9 @@ public:
       this->fail("toEqual", detail::toStringSafe(expected), diffFor(expected));
   }
 
+  /// @brief Passes when the value and `expected` have the same type and are
+  /// equal, containers element by element.
+  /// @param expected The expected value.
   template <typename Expected>
   void toStrictEqual(const Expected &expected) const {
     using A = std::remove_cv_t<std::remove_reference_t<Actual>>;
@@ -946,12 +1092,14 @@ public:
     }
   }
 
+  /// @brief Passes when the value converts to true.
   void toBeTruthy() const {
     bool t = static_cast<bool>(this->Value);
     if (t == this->Negated)
       this->fail("toBeTruthy", "truthy value");
   }
 
+  /// @brief Passes when the value converts to false.
   void toBeFalsy() const {
     bool t = static_cast<bool>(this->Value);
     if ((!t) == this->Negated)
@@ -966,6 +1114,8 @@ public:
             std::enable_if_t<std::is_arithmetic_v<Actual> &&
                                  std::is_arithmetic_v<Expected>,
                              int> = 0>
+  /// @brief Passes when the value is greater than `expected`.
+  /// @param expected The number to compare with.
   void toBeGreaterThan(const Expected &expected) const {
     bool r = (this->Value > expected);
     if (r == this->Negated)
@@ -976,6 +1126,8 @@ public:
             std::enable_if_t<std::is_arithmetic_v<Actual> &&
                                  std::is_arithmetic_v<Expected>,
                              int> = 0>
+  /// @brief Passes when the value is greater than or equal to `expected`.
+  /// @param expected The number to compare with.
   void toBeGreaterThanOrEqual(const Expected &expected) const {
     bool r = (this->Value >= expected);
     if (r == this->Negated)
@@ -986,6 +1138,8 @@ public:
             std::enable_if_t<std::is_arithmetic_v<Actual> &&
                                  std::is_arithmetic_v<Expected>,
                              int> = 0>
+  /// @brief Passes when the value is less than `expected`.
+  /// @param expected The number to compare with.
   void toBeLessThan(const Expected &expected) const {
     bool r = (this->Value < expected);
     if (r == this->Negated)
@@ -996,6 +1150,8 @@ public:
             std::enable_if_t<std::is_arithmetic_v<Actual> &&
                                  std::is_arithmetic_v<Expected>,
                              int> = 0>
+  /// @brief Passes when the value is less than or equal to `expected`.
+  /// @param expected The number to compare with.
   void toBeLessThanOrEqual(const Expected &expected) const {
     bool r = (this->Value <= expected);
     if (r == this->Negated)
@@ -1004,6 +1160,9 @@ public:
 
   template <typename A = Actual,
             std::enable_if_t<std::is_floating_point_v<A>, int> = 0>
+  /// @brief Passes when |value - expected| < 10^-precision / 2, like Jest.
+  /// @param expected The expected value.
+  /// @param precision The number of decimal digits to check.
   void toBeCloseTo(const float &expected, const uint8_t &precision = 2) {
     float tolerance = std::pow(10.f, static_cast<float>(-precision)) / 2.0f;
     bool r = std::abs(this->Value - expected) < tolerance;
@@ -1014,6 +1173,9 @@ public:
 
   template <typename A = Actual,
             std::enable_if_t<std::is_floating_point_v<A>, int> = 0>
+  /// @brief Passes when |value - expected| < 10^-precision / 2, like Jest.
+  /// @param expected The expected value.
+  /// @param precision The number of decimal digits to check.
   void toBeCloseTo(const double &expected, const uint8_t &precision = 2) {
     double tolerance = std::pow(10.0, -static_cast<int>(precision)) / 2.0;
     bool r = std::abs(this->Value - expected) < tolerance;
@@ -1024,6 +1186,8 @@ public:
 
   /// |value - expected| <= margin. On a container of floating-point
   /// values, element by element against a container of expected values.
+  /// @param expected A number, or a container of them.
+  /// @param margin The largest difference allowed.
   template <typename Expected, typename Margin>
     requires detail::FloatOrFloatRange<Actual>
   void toBeWithinAbsolute(const Expected &expected,
@@ -1038,6 +1202,8 @@ public:
 
   /// |value - expected| <= epsilon * max(|value|, |expected|), element by
   /// element on containers.
+  /// @param expected A number, or a container of them.
+  /// @param epsilon The largest relative difference allowed.
   template <typename Expected, typename Epsilon>
     requires detail::FloatOrFloatRange<Actual>
   void toBeWithinRelative(const Expected &expected,
@@ -1053,6 +1219,8 @@ public:
 
   /// At most `ulps` representable values between value and expected,
   /// element by element on containers. ±0 are 0 ULPs apart.
+  /// @param expected A number, or a container of them.
+  /// @param ulps The largest distance allowed, in units in the last place.
   template <typename Expected>
     requires detail::FloatOrFloatRange<Actual>
   void toBeWithinUlps(const Expected &expected, std::uint64_t ulps) const {
@@ -1063,6 +1231,7 @@ public:
 
   template <typename A = Actual,
             std::enable_if_t<std::is_floating_point_v<A>, int> = 0>
+  /// @brief Passes when the value is NaN.
   void toBeNaN() {
     bool r = std::isnan(this->Value);
     if (r == this->Negated)
@@ -1071,6 +1240,7 @@ public:
 
   template <typename A = Actual,
             std::enable_if_t<std::is_floating_point_v<A>, int> = 0>
+  /// @brief Passes when the value is neither NaN nor infinite.
   void toBeFinite() {
     bool r = std::isfinite(this->Value);
     if (r == this->Negated)
@@ -1079,6 +1249,7 @@ public:
 
   template <typename A = Actual,
             std::enable_if_t<std::is_floating_point_v<A>, int> = 0>
+  /// @brief Passes when the value is +∞ or -∞.
   void toBeInfinite() {
     bool r = std::isinf(this->Value);
     if (r == this->Negated)
@@ -1091,6 +1262,8 @@ public:
 
   template <typename A = Actual,
             std::enable_if_t<std::is_convertible_v<A, std::string>, int> = 0>
+  /// @brief Passes when the string contains `sub`.
+  /// @param sub The text to find.
   void toMatch(const std::string &sub) {
     bool r = std::string(this->Value).find(sub) != std::string::npos;
     if (r == this->Negated)
@@ -1099,6 +1272,8 @@ public:
 
   template <typename A = Actual,
             std::enable_if_t<std::is_convertible_v<A, std::string>, int> = 0>
+  /// @brief Passes when the string contains `sub`.
+  /// @param sub The text to find.
   void toMatch(const char *sub) {
     bool r = std::string(this->Value).find(sub) != std::string::npos;
     if (r == this->Negated)
@@ -1107,6 +1282,8 @@ public:
 
   template <typename A = Actual,
             std::enable_if_t<std::is_convertible_v<A, std::string>, int> = 0>
+  /// @brief Passes when `regex` matches part of the string.
+  /// @param regex The pattern, as cest::Regex("...").
   void toMatch(const Regex &regex) {
     bool found = false;
     std::smatch matches;
@@ -1121,6 +1298,8 @@ public:
 
   template <typename A = Actual,
             std::enable_if_t<std::is_convertible_v<A, std::string>, int> = 0>
+  /// @brief Passes when the string starts with `prefix`.
+  /// @param prefix The expected beginning.
   void toStartWith(const std::string &prefix) {
     bool r = std::string(this->Value).rfind(prefix, 0) == 0;
     if (r == this->Negated)
@@ -1129,6 +1308,8 @@ public:
 
   template <typename A = Actual,
             std::enable_if_t<std::is_convertible_v<A, std::string>, int> = 0>
+  /// @brief Passes when the string starts with `prefix`.
+  /// @param prefix The expected beginning.
   void toStartWith(const char *prefix) {
     bool r = std::string(this->Value).rfind(prefix, 0) == 0;
     if (r == this->Negated)
@@ -1137,6 +1318,8 @@ public:
 
   template <typename A = Actual,
             std::enable_if_t<std::is_convertible_v<A, std::string>, int> = 0>
+  /// @brief Passes when the string ends with `suffix`.
+  /// @param suffix The expected end.
   void toEndWith(const std::string &suffix) {
     bool r = detail::endsWith(std::string(this->Value), suffix);
     if (r == this->Negated)
@@ -1145,6 +1328,8 @@ public:
 
   template <typename A = Actual,
             std::enable_if_t<std::is_convertible_v<A, std::string>, int> = 0>
+  /// @brief Passes when the string ends with `suffix`.
+  /// @param suffix The expected end.
   void toEndWith(const char *suffix) {
     bool r = detail::endsWith(std::string(this->Value), suffix);
     if (r == this->Negated)
@@ -1157,6 +1342,8 @@ public:
 
   template <typename Needle, typename A = Actual,
             std::enable_if_t<is_container_v<A>, int> = 0>
+  /// @brief Passes when an element of the container equals `needle`.
+  /// @param needle The element to find, compared with ==.
   void toContain(const Needle &needle) const {
     bool found = false;
     for (const auto &actual : this->Value) {
@@ -1170,6 +1357,8 @@ public:
   }
 
   template <typename A = Actual, std::enable_if_t<is_container_v<A>, int> = 0>
+  /// @brief Passes when the container has `length` elements.
+  /// @param length The expected size().
   void toHaveLength(const std::size_t &length) {
     bool r = this->Value.size() == length;
     if (r == this->Negated)
@@ -1181,6 +1370,9 @@ public:
       std::enable_if_t<is_container_v<A>, int> = 0,
       std::enable_if_t<std::is_convertible_v<Expected, typename A::value_type>,
                        int> = 0>
+  /// @brief Passes when an element of the container equals `expected`,
+  /// nested containers element by element.
+  /// @param expected The element to find.
   void toContainEqual(const Expected &expected) {
     bool found = false;
     for (const auto &elem : this->Value) {
@@ -1194,6 +1386,7 @@ public:
   }
 
   template <typename A = Actual, std::enable_if_t<is_container_v<A>, int> = 0>
+  /// @brief Passes when the container is empty.
   void toBeEmpty() {
     bool r = this->Value.empty();
 
@@ -1206,6 +1399,8 @@ public:
   // Partial Object Matchers
   //
 
+  /// @brief Passes when every field given to `partial` has its value.
+  /// @param partial The fields to check (see PartialType).
   void toMatchObject(const PartialType<Actual> &partial) const {
     auto failure = partial.firstFailure(this->Value);
     bool res = !failure.has_value();
@@ -1390,20 +1585,28 @@ struct DeathResult {
   bool Aborted = false;  ///< abort(): SIGABRT, or the Windows CRT's abort.
   bool Crashed = false;  ///< Another signal, or a Windows exception.
   bool Exited = false;   ///< exit(ExitCode) or equivalent.
-  int ExitCode = 0;
-  std::string Detail; ///< The exception, the crash, or why it did not run.
-  std::string Output; ///< What the child printed, stdout and stderr.
+  int ExitCode = 0;      ///< When Exited.
+  std::string Detail;    ///< The exception, the crash, or why it did not run.
+  std::string Output;    ///< What the child printed, stdout and stderr.
 };
 
 /// Run `callable` in a child process (fork on POSIX; on Windows, the test
 /// binary again, running only this expectation). Defined after Runner.
+/// @param callable The code expected to end the process.
+/// @return How it ended.
 DeathResult runDeathTest(const Void &callable);
 
-/// "aborted", "exited with code 2", ..., and the child's output.
+/// @brief How a death expectation's child ended, for failure messages.
+/// @param result From runDeathTest().
+/// @return "aborted", "exited with code 2", ..., and the child's output.
 std::string describeDeath(const DeathResult &result);
 
 } // namespace detail
 
+/**
+ * @brief The matchers of `expect([&] { ... })`: exceptions, and death tests
+ * (abort, exit). Returned by expect(Void).
+ */
 class ThrowingExpectation : public AbsExpectation<Void, ThrowingExpectation> {
 public:
   /// Passes when the callable aborts (`std::abort`, a failed `assert`,
@@ -1417,6 +1620,7 @@ public:
 
   /// Passes when the callable ends the process with exit code `code`
   /// (`std::exit`, `std::quick_exit`, `_exit`). It runs in a child process.
+  /// @param code The expected exit code.
   void toExit(int code) const {
     const auto result = detail::runDeathTest(this->Value);
     if (!result.Skipped)
@@ -1426,6 +1630,8 @@ public:
 
   /// toExit(code), and the child's output (stderr and stdout) contains
   /// `text`.
+  /// @param code The expected exit code.
+  /// @param text Text the output should contain.
   void toExitWithOutput(int code, const std::string &text) const {
     const auto result = detail::runDeathTest(this->Value);
     if (!result.Skipped)
@@ -1436,9 +1642,13 @@ public:
                  result);
   }
 
+  /// @brief An expectation on a callable.
+  /// @param value The code to run.
+  /// @param negated True after `.Not()`.
   ThrowingExpectation(Void value, bool negated = false)
       : AbsExpectation<Void, ThrowingExpectation>(std::move(value), negated) {}
 
+  /// @brief Passes when the callable throws anything.
   void toThrow() const {
     bool threw = false;
     try {
@@ -1453,6 +1663,9 @@ public:
     }
   }
 
+  /// @brief Passes when the callable throws an `E`, or a type derived from
+  /// it.
+  /// @tparam E The expected exception type.
   template <typename E> void toThrowType() const {
     bool ok = false;
     try {
@@ -1469,6 +1682,9 @@ public:
     }
   }
 
+  /// @brief Passes when the callable throws a std::exception whose what()
+  /// is `expected`.
+  /// @param expected The whole message.
   void toThrowMessage(const std::string &expected) const {
     bool ok = false;
     std::string message = "";
@@ -1504,7 +1720,14 @@ namespace detail {
 /// closest one is the better conversion. Each CEST_MATCHER registered for a
 /// type takes the next rank, so the matcher defined last for a type (which
 /// inherits the ones before it) is always the one expect() returns.
-template <int N> struct Rank : Rank<N - 1> {};
+template <int N>
+struct Rank
+#ifndef DOXYGEN_RUNNING // Doxygen takes the base for a recursion.
+    : Rank<N - 1>
+#endif
+{
+};
+/// @brief The lowest rank: the generic expectation.
 template <> struct Rank<0> {};
 
 /// How many CEST_MATCHERs can be stacked on one type.
@@ -1513,6 +1736,8 @@ inline constexpr int MaxMatcherRank = 64;
 /// Generic expectation, for any type. An lvalue of the expected type is
 /// referred to; anything else (an rvalue, a string literal decaying to
 /// `const char *`) is stored. See StoredValue.
+/// @param value The value given to expect().
+/// @return Its expectation.
 template <typename T>
 Expectation<std::decay_t<T>> expectImpl(T &&value, Rank<0>) {
   using A = std::decay_t<T>;
@@ -1526,6 +1751,8 @@ Expectation<std::decay_t<T>> expectImpl(T &&value, Rank<0>) {
 
 } // namespace detail
 
+/// @brief Starts an expectation: `expect(value).toBe(42);`.
+///
 /// The value is taken by reference, never copied when it is an lvalue: see
 /// detail::StoredValue. The expectation must not outlive the expression it is
 /// used in (`expect(x).toBe(y);`).
@@ -1534,6 +1761,11 @@ Expectation<std::decay_t<T>> expectImpl(T &&value, Rank<0>) {
 /// defaults to the line of the `expect()` call. A helper that checks values
 /// for its caller can take a `std::source_location` parameter defaulted the
 /// same way and pass it on, so failures point at the caller.
+///
+/// @param value The value to check.
+/// @param where Filled in by the compiler: the line of the expect.
+/// @return Its matchers: an Expectation, or the CEST_MATCHER class
+///         registered for its type.
 template <typename T>
 decltype(auto)
 expect(T &&value,
@@ -1544,6 +1776,10 @@ expect(T &&value,
   return expectation;
 }
 
+/// @brief Starts an expectation on code: `expect([&] { f(); }).toThrow();`.
+/// @param value The code to run.
+/// @param where Filled in by the compiler: the line of the expect.
+/// @return Its matchers.
 inline ThrowingExpectation
 expect(Void value,
        detail::SourceLocation where = detail::SourceLocation::current()) {
@@ -1555,6 +1791,9 @@ expect(Void value,
 /// Like expect(), but a failure does not stop the test: it is recorded,
 /// the test goes on, and fails at its end with every recorded failure.
 /// See README, "Soft assertions".
+/// @param value The value to check.
+/// @param where Filled in by the compiler: the line of the expect.
+/// @return Its soft matchers.
 template <typename T>
 decltype(auto)
 softExpect(T &&value,
@@ -1564,6 +1803,10 @@ softExpect(T &&value,
   return expectation;
 }
 
+/// @brief Like expect(Void), soft (see softExpect()).
+/// @param value The code to run.
+/// @param where Filled in by the compiler: the line of the expect.
+/// @return Its soft matchers.
 inline ThrowingExpectation
 softExpect(Void value,
            detail::SourceLocation where = detail::SourceLocation::current()) {
@@ -1574,6 +1817,7 @@ softExpect(Void value,
 
 /// Run `block` with every expectation in it soft, including those of the
 /// helpers it calls (on this thread).
+/// @param block The code whose expectations are soft.
 inline void soft(const Void &block) {
   struct Scope {
     Scope() { ++detail::softState().Depth; }
@@ -1591,6 +1835,8 @@ inline constexpr std::string_view ChildMarker = "@@cest-child@@ ";
 
 /// `\`, newlines and carriage returns escaped, so a message fits on one
 /// marker line.
+/// @param text Any text.
+/// @return It escaped.
 inline std::string escapeChildText(const std::string &text) {
   std::string out;
   for (const char c : text) {
@@ -1606,6 +1852,9 @@ inline std::string escapeChildText(const std::string &text) {
   return out;
 }
 
+/// @brief Undoes escapeChildText().
+/// @param text Escaped text.
+/// @return The original text.
 inline std::string unescapeChildText(const std::string &text) {
   std::string out;
   for (std::size_t i = 0; i < text.size(); ++i) {
@@ -1621,6 +1870,9 @@ inline std::string unescapeChildText(const std::string &text) {
 
 /// One result line: `@@cest-child@@ <status> <escaped payload>`, on a line
 /// of its own.
+/// @param status passed, failed, hook, snapshot, ...
+/// @param payload Its data, escaped here.
+/// @return The line, with a newline before and after.
 inline std::string childMarker(const std::string &status,
                                const std::string &payload = std::string()) {
   return "\n" + std::string(ChildMarker) + status + " " +
@@ -1631,25 +1883,32 @@ inline std::string childMarker(const std::string &status,
 struct ChildReport {
   std::string Status;  ///< passed, failed, skipped, crashed, or empty.
   std::string Message; ///< Failure message or crash name.
+  /// The hooks that threw: their name and message.
   std::vector<std::pair<std::string, std::string>> HookErrors;
   std::string Output;        ///< Everything else the child printed.
   long long DurationNs = -1; ///< The test's own time, -1 = not reported.
   int Attempts = 1;          ///< Runs it took (--retries).
   std::string FirstFailure;  ///< Of a test that passed when retried.
   /// What the test's snapshots did, for the parent to record: status,
-  /// file, test, name and value, separated by '\x1f'.
+  /// file, test, name and value, separated by `\x1f`.
   std::vector<std::string> Snapshots;
   std::vector<std::string> Benchmarks; ///< See utils::encodeBenchmark.
   std::vector<std::string> HookTimes;  ///< See encodeHookTiming.
 };
 
-/// `hook`, nanoseconds, file and path, separated by '\x1f': the payload of
-/// a child's "hooktime" marker.
+/// @brief `hook`, nanoseconds, file and path, separated by `\x1f`: the
+/// payload of a child's "hooktime" marker.
+/// @param timing A hook's duration.
+/// @return The payload.
 inline std::string encodeHookTiming(const reporters::HookTiming &timing) {
   return timing.Hook + '\x1f' + std::to_string(timing.Duration.count()) +
          '\x1f' + timing.File + '\x1f' + timing.Path;
 }
 
+/// @brief Undoes encodeHookTiming().
+/// @param text The payload.
+/// @param timing Receives the hook's duration.
+/// @return False when the payload is malformed.
 inline bool decodeHookTiming(const std::string &text,
                              reporters::HookTiming &timing) {
   const auto a = text.find('\x1f');
@@ -1667,6 +1926,9 @@ inline bool decodeHookTiming(const std::string &text,
   return true;
 }
 
+/// @brief Reads what an --isolate child or a -j worker printed.
+/// @param output Its whole standard output.
+/// @return Its marker lines, decoded, and the rest of its output.
 inline ChildReport parseChildOutput(const std::string &output) {
   ChildReport report;
   std::size_t start = 0;
@@ -1720,7 +1982,9 @@ inline ChildReport parseChildOutput(const std::string &output) {
   return report;
 }
 
-/// The child's own output, to append to a failure message.
+/// @brief The child's own output, to append to a failure message.
+/// @param output What it printed, markers excluded.
+/// @return Indented lines; empty when it printed nothing.
 inline std::string childOutputSuffix(const std::string &output) {
   if (output.find_first_not_of(" \t\n") == std::string::npos)
     return std::string();
@@ -1748,6 +2012,9 @@ struct WorkerOutput {
   std::string Trailing;
 };
 
+/// @brief Cuts a -j worker's output test by test.
+/// @param output Its whole standard output.
+/// @return The text of each test, and the trailing hook errors.
 inline WorkerOutput splitWorkerOutput(const std::string &output) {
   WorkerOutput result;
   auto &tests = result.Tests;
@@ -1792,11 +2059,11 @@ inline WorkerOutput splitWorkerOutput(const std::string &output) {
 
 /// How a test run in a child process (--isolate, -j) ended.
 struct IsolatedResult {
-  bool Started = true; ///< The child process could be created.
-  bool Crashed = false;
-  std::string Crash;
-  int ExitCode = 0;
-  ChildReport Report;
+  bool Started = true;  ///< The child process could be created.
+  bool Crashed = false; ///< It died of a signal or an exception code.
+  std::string Crash;    ///< The signal or exception's name.
+  int ExitCode = 0;     ///< Its exit code.
+  ChildReport Report;   ///< What it reported.
 };
 
 /// The only reporter of an --isolate child: one marker line per test and
@@ -1843,21 +2110,33 @@ private:
 
 /// One global setup, teardown or fixture (see CEST_GLOBAL_SETUP).
 struct GlobalHook {
-  std::string Name;
+  std::string Name; ///< For error messages: "global setup at file:line".
   std::function<void()> SetUp;    ///< May be empty.
   std::function<void()> TearDown; ///< May be empty.
 };
 
+/// @brief The registered global hooks, in registration order.
+/// @return A reference to them.
 inline std::vector<GlobalHook> &globalHooks() {
   static std::vector<GlobalHook> hooks;
   return hooks;
 }
 
+/// @brief The name of a global hook in error messages.
+/// @param kind "global setup" or "global teardown".
+/// @param file Where it is defined.
+/// @param line Its line.
+/// @return "<kind> at <file>:<line>".
 inline std::string globalHookName(const char *kind, const char *file,
                                   int line) {
   return std::string(kind) + " at " + file + ":" + std::to_string(line);
 }
 
+/// @brief Registers a CEST_GLOBAL_SETUP.
+/// @param fn Run once before the first test.
+/// @param file Where it is defined.
+/// @param line Its line.
+/// @return True, to initialise a static.
 template <typename Fn>
 bool registerGlobalSetup(Fn fn, const char *file, int line) {
   globalHooks().push_back(
@@ -1865,6 +2144,11 @@ bool registerGlobalSetup(Fn fn, const char *file, int line) {
   return true;
 }
 
+/// @brief Registers a CEST_GLOBAL_TEARDOWN.
+/// @param fn Run once after the last test.
+/// @param file Where it is defined.
+/// @param line Its line.
+/// @return True, to initialise a static.
 template <typename Fn>
 bool registerGlobalTeardown(Fn fn, const char *file, int line) {
   globalHooks().push_back(
@@ -1872,11 +2156,16 @@ bool registerGlobalTeardown(Fn fn, const char *file, int line) {
   return true;
 }
 
+/// @brief The instance of the global fixture T, while the tests run.
+/// @return A reference to its slot; empty outside the run.
 template <typename T> std::unique_ptr<T> &globalFixtureSlot() {
   static std::unique_ptr<T> slot;
   return slot;
 }
 
+/// @brief Registers a CEST_GLOBAL_FIXTURE(T).
+/// @param name T, as written in the source.
+/// @return True, to initialise a static.
 template <typename T> bool registerGlobalFixture(const char *name) {
   globalHooks().push_back({std::string("global fixture ") + name,
                            [] {
@@ -1912,11 +2201,15 @@ template <typename T> bool registerGlobalFixture(const char *name) {
  */
 struct GlobalFixture {
   virtual ~GlobalFixture() = default;
+  /// @brief Runs once, before the first test.
   virtual void setUp() {}
+  /// @brief Runs once, after the last test.
   virtual void tearDown() {}
 };
 
-/// The instance of a CEST_GLOBAL_FIXTURE(T), while the tests run.
+/// @brief The instance of a CEST_GLOBAL_FIXTURE(T), while the tests run.
+/// @return A reference to it.
+/// @throws std::logic_error Outside the run, or when T is not registered.
 template <typename T> T &globalFixture() {
   static_assert(
       std::is_base_of_v<GlobalFixture, T>,
@@ -1929,19 +2222,33 @@ template <typename T> T &globalFixture() {
   return *slot;
 }
 
+/**
+ * @brief Registers the suites, tests and hooks, then runs them: filters,
+ * order, retries, timeouts, isolation, workers, and the reporters.
+ *
+ * One instance per program (instance()). describe, it, the hooks and
+ * main() use it; a test rarely needs it.
+ */
 class Runner {
 public:
+  /// @brief The runner of the program.
+  /// @return A reference to it.
   static Runner &instance() {
     static Runner r;
     return r;
   }
 
+  /// @brief Adds a reporter; every reporter receives every event.
+  /// @param reporter The reporter.
   void addReporter(std::shared_ptr<reporters::IReporter> reporter) {
     Reporters.push_back(std::move(reporter));
   }
 
+  /// @brief Removes every reporter.
   void clearReporters() { Reporters.clear(); }
 
+  /// @brief Opens a describe block: what follows is registered in it.
+  /// @param name The block's name.
   void beginDescribe(const std::string &name) {
     utils::Suite s;
     s.Name = name;
@@ -1949,10 +2256,13 @@ public:
     Stack.push_back(std::move(s));
   }
 
+  /// @brief Skips the open describe block (describe.skip).
   void skipSuite() { currentSuite().Skipped = true; }
 
+  /// @brief Focuses the open describe block (describe.only).
   void focusSuite() { currentSuite().Focussed = true; }
 
+  /// @brief Closes the open describe block.
   void endDescribe() {
     utils::Suite s = std::move(Stack.back());
     Stack.pop_back();
@@ -1988,6 +2298,8 @@ public:
     }
   }
 
+  /// @brief Ends the body of a TEST_SUITE. Several TEST_SUITEs of one file
+  /// are merged.
   void endTestSuiteFile() {
     utils::Suite wrapper = std::move(Stack.back());
     Stack.pop_back();
@@ -2018,44 +2330,62 @@ public:
     append(existing->AfterEach, wrapper.AfterEach);
   }
 
+  /// @brief Registers a test (it) in the open describe block.
+  /// @param name The test's name.
+  /// @param function Its body.
   void addTest(const std::string &name, Void function) {
     warnIfDuplicateTest(name);
     bool isSkipped = currentSuite().Skipped;
     currentSuite().Tests.push_back({name, function, isSkipped});
   }
 
+  /// @brief Registers a skipped test (it.skip).
+  /// @param name The test's name.
+  /// @param function Its body, not run.
   void skipTest(const std::string &name, Void function) {
     warnIfDuplicateTest(name);
     currentSuite().Tests.push_back({name, function, true});
   }
 
+  /// @brief Registers a focused test (it.only).
+  /// @param name The test's name.
+  /// @param function Its body.
   void focusTest(const std::string &name, Void function) {
     warnIfDuplicateTest(name);
     bool isSkipped = currentSuite().Skipped;
     currentSuite().Tests.push_back({name, function, isSkipped, true});
   }
 
-  /// it.todo: a planned test, without a body.
+  /// @brief it.todo: a planned test, without a body.
+  /// @param name The test's name.
   void todoTest(const std::string &name) {
     addTest(name, [] {});
     currentSuite().Tests.back().Todo = true;
   }
 
-  /// it.failing: the last test registered is expected to fail.
+  /// @brief it.failing: the last test registered is expected to fail.
   void expectLastTestToFail() { currentSuite().Tests.back().ExpectFail = true; }
 
+  /// @brief Registers a beforeAll hook in the open describe block.
+  /// @param function The hook.
   void addBeforeAll(Void function) {
     currentSuite().BeforeAll.push_back(function);
   }
 
+  /// @brief Registers a afterAll hook in the open describe block.
+  /// @param function The hook.
   void addAfterAll(Void function) {
     currentSuite().AfterAll.push_back(function);
   }
 
+  /// @brief Registers a beforeEach hook in the open describe block.
+  /// @param function The hook.
   void addBeforeEach(Void function) {
     currentSuite().BeforeEach.push_back(function);
   }
 
+  /// @brief Registers a afterEach hook in the open describe block.
+  /// @param function The hook.
   void addAfterEach(Void function) {
     currentSuite().AfterEach.push_back(function);
   }
@@ -2069,6 +2399,8 @@ public:
    * applied before focus (`.only`) is resolved. Tests it excludes are not
    * reported; they are counted and passed to Reporter::onFiltered.
    *
+   * @param pattern The text or regex to find in the path; empty: no filter.
+   * @param useRegex Whether `pattern` is a regex.
    * @throws std::regex_error if `useRegex` is set and `pattern` is invalid.
    */
   void setFilter(const std::string &pattern, bool useRegex = false) {
@@ -2078,22 +2410,24 @@ public:
   }
 
   /**
-   * @brief Run only the test whose full path is exactly `path`.
+   * @brief Run only the tests of shard `index` (1-based) out of `total`.
    *
-   * Unlike setFilter, nothing in `path` is special: names may contain `.`,
-   * `(`, `[` or spaces. Every test with that path runs (two tests can share
-   * one). Tests it excludes are counted like filtered ones.
+   * A test belongs to the shard `fnv1a(path) % total + 1`, so it stays on
+   * its shard when other tests are added. Applied after the filter, before
+   * ordering and focus.
+   *
+   * @param index The shard to run.
+   * @param total The number of shards; 0 turns sharding off.
    */
-  /// Run only the tests of shard `index` (1-based) out of `total`. A test
-  /// belongs to the shard `fnv1a(path) % total + 1`, so it stays on its
-  /// shard when other tests are added. Applied after the filter, before
-  /// ordering and focus. `total` = 0 turns sharding off.
   void setShard(std::uint64_t index, std::uint64_t total) {
     ShardIndex = index;
     ShardTotal = total;
   }
 
-  /// The shard (1-based) of a test path out of `total`.
+  /// @brief The shard (1-based) of a test path out of `total`.
+  /// @param path The test's full path.
+  /// @param total The number of shards; not 0.
+  /// @return Its shard.
   static std::uint64_t shardOf(const std::string &path, std::uint64_t total) {
     std::uint64_t hash = 14695981039346656037ULL; // FNV-1a, 64 bits
     for (const char c : path) {
@@ -2103,6 +2437,15 @@ public:
     return hash % total + 1;
   }
 
+  /**
+   * @brief Run only the test whose full path is exactly `path`.
+   *
+   * Unlike setFilter, nothing in `path` is special: names may contain `.`,
+   * `(`, `[` or spaces. Every test with that path runs (two tests can share
+   * one). Tests it excludes are counted like filtered ones.
+   *
+   * @param path The full path; empty: every test.
+   */
   void setExactTest(const std::string &path) { ExactPath = path; }
 
   /// One test that would run, as listTests() reports it.
@@ -2120,6 +2463,7 @@ public:
    * @brief The tests that run() would report, in registration order, after
    *        the filter, setExactTest, focus (`.only`) and `.skip` are applied.
    *        Runs nothing: no test, no hook.
+   * @return The tests, in registration order.
    */
   std::vector<ListedTest> listTests() {
     HasFocus = false;
@@ -2134,6 +2478,9 @@ public:
 
   /// Print listTests() as one path per line (its tags after it, in
   /// brackets), or as JSON.
+  /// @param os Where to print.
+  /// @param tests From listTests().
+  /// @param format Text or JSON.
   static void printTests(std::ostream &os, const std::vector<ListedTest> &tests,
                          cli::ListFormat format) {
     if (format != cli::ListFormat::Json) {
@@ -2172,6 +2519,7 @@ public:
    * same kind in one suite* changes. Off by default when you call run()
    * yourself; run(argc, argv) turns it on unless `--no-random` is passed.
    *
+   * @param enabled Whether to shuffle.
    * @param seed Seed to use. Without one, a fresh seed is generated and
    *             reported through Reporter::onRandomSeed.
    */
@@ -2190,6 +2538,10 @@ public:
    * last time run before the others (at every level of the describe tree, so
    * hooks keep wrapping their own tests). With `failedOnly`, only those
    * tests run.
+   *
+   * @param directory Where the cache is kept (`--cache-path`).
+   * @param failedFirst `--failed-first`.
+   * @param failedOnly `--failed-first-only`.
    */
   void setFailureCache(const std::string &directory, bool failedFirst = false,
                        bool failedOnly = false) {
@@ -2210,15 +2562,22 @@ public:
 
   /// Run every test in its own child process (`--isolate`): the binary is
   /// run again with `--exact=<path>`, so a crash fails that test only.
+  /// @param isolate Whether to isolate.
   void setIsolate(bool isolate) { Isolate = isolate; }
 
-  /// -u: rewrite mismatching snapshots and remove obsolete ones.
+  /// @brief -u: rewrite mismatching snapshots and remove obsolete ones.
+  /// @param update Whether to update.
   void setUpdateSnapshots(bool update) { UpdateSnapshots = update; }
 
-  /// --ci: a missing snapshot fails instead of being written.
+  /// @brief --ci: a missing snapshot fails instead of being written.
+  /// @param ci Whether new snapshots fail.
   void setSnapshotCi(bool ci) { SnapshotCi = ci; }
 
-  /// See detail::matchSnapshot.
+  /// @brief See detail::matchSnapshot.
+  /// @param value The printed value.
+  /// @param name The snapshot's name; empty numbers it.
+  /// @param where The `expect()` call.
+  /// @return The details of a failure, or nothing.
   std::optional<std::string>
   matchSnapshot(const std::string &value, const std::string &name,
                 const detail::SourceLocation &where) {
@@ -2281,22 +2640,32 @@ public:
     return failure;
   }
 
-  /// -j: run the tests in `jobs` worker processes (1 = in this process).
+  /// @brief -j: run the tests in `jobs` worker processes (1 = in this
+  /// process).
+  /// @param jobs The number of workers.
   void setJobs(long long jobs) { Jobs = jobs < 1 ? 1 : jobs; }
 
-  /// Death tests (detail::runDeathTest): the running test, and how many
-  /// death expectations it ran so far.
+  /// @brief The running test, for death tests, benchmarks and forAll.
+  /// @return Its full path; empty outside a test.
   const std::string &currentTestPath() const { return CurrentTestPath; }
 
-  /// --benchmark: run the cest::bench measurements (skipped otherwise).
+  /// @brief --benchmark: run the cest::bench measurements (skipped
+  /// otherwise).
+  /// @param enabled Whether to measure.
+  /// @param samples Samples per benchmark (`--benchmark-samples`).
   void setBenchmarks(bool enabled, int samples = 100) {
     Benchmarks = enabled;
     BenchmarkSamples = samples > 0 ? samples : 100;
   }
+  /// @brief Whether cest::bench measures.
+  /// @return True with --benchmark.
   bool benchmarksEnabled() const { return Benchmarks; }
+  /// @brief Samples per benchmark.
+  /// @return 100 unless --benchmark-samples says otherwise.
   int benchmarkSamples() const { return BenchmarkSamples; }
 
-  /// Give a cest::bench result to the reporters.
+  /// @brief Give a cest::bench result to the reporters.
+  /// @param result The measurement.
   void reportBenchmark(const utils::BenchmarkResult &result) {
     for (const auto &r : Reporters)
       r->onBenchmark(result);
@@ -2304,20 +2673,33 @@ public:
 
   /// The seed of cest::forAll: --seed when given, else the run's random
   /// seed, else one drawn for the run.
+  /// @return The seed.
   std::uint64_t propertySeed() const { return PropertySeed; }
 
   /// Cases per cest::forAll call without its own count
   /// (`--property-cases`, 100 by default).
+  /// @return The count.
   int propertyCases() const { return PropertyCases; }
+  /// @brief `--property-cases`.
+  /// @param cases Cases per forAll call; 0 or less means 100.
   void setPropertyCases(int cases) { PropertyCases = cases > 0 ? cases : 100; }
 
   /// Numbers the cest::forAll calls of the running test, so that each one
   /// gets its own inputs.
+  /// @return The call's number in the test, from 0.
   std::uint64_t nextPropertyCall() { return PropertyCall++; }
+  /// @brief Whether a test is running.
+  /// @return True inside a test.
   bool inTest() const { return CurrentTest != nullptr; }
+  /// @brief Numbers the death expectations of the running test.
+  /// @return The expectation's number, from 1.
   long long nextDeathIndex() { return ++DeathCounter; }
-  /// Non-zero in a `--cest-death-child=<n>` process (Windows).
+  /// @brief The death expectation a `--cest-death-child=<n>` process runs
+  /// (Windows).
+  /// @return n; 0 in any other process.
   long long deathChildIndex() const { return DeathChild; }
+  /// @brief The test binary, to run it again as a child.
+  /// @return Its path.
   const std::string &executable() {
     if (Executable.empty())
       Executable = utils::currentExecutable();
@@ -2325,7 +2707,8 @@ public:
   }
 
   /// Timeout of the tests that set none, and whose describes set none
-  /// (`--timeout=<ms>`). 0 = no timeout.
+  /// (`--timeout=<ms>`).
+  /// @param timeout The timeout; 0 = none.
   void setDefaultTimeout(std::chrono::milliseconds timeout) {
     DefaultTimeout = timeout;
   }
@@ -2333,6 +2716,8 @@ public:
   /**
    * @brief Leave out the tests whose full path matches `pattern`, with the
    *        same matching as setFilter. Applied after the filter.
+   * @param pattern The text or regex to find in the path; empty: none.
+   * @param useRegex Whether `pattern` is a regex.
    * @throws std::regex_error if `useRegex` is set and `pattern` is invalid.
    */
   void setExclude(const std::string &pattern, bool useRegex = false) {
@@ -2343,56 +2728,75 @@ public:
 
   /// --tag / --exclude-tag: run only the tests with one of `included`
   /// (when not empty), and none of `excluded`.
+  /// @param included The tags of which a test needs one.
+  /// @param excluded The tags a test must not have.
   void setTagFilter(std::vector<std::string> included,
                     std::vector<std::string> excluded) {
     IncludedTags = std::move(included);
     ExcludedTags = std::move(excluded);
   }
 
-  /// cest::setTags: tags of the describe being registered.
+  /// @brief cest::setTags: tags of the describe being registered.
+  /// @param tags Added to its own.
   void addSuiteTags(const std::vector<std::string> &tags) {
     auto &own = currentSuite().Tags;
     own.insert(own.end(), tags.begin(), tags.end());
   }
 
+  /// @brief The `DetectLeaks` option of the test registered last.
+  /// @param detect Its choice; nothing follows --detect-leaks.
   void setLastTestLeakCheck(std::optional<bool> detect) {
     currentSuite().Tests.back().DetectLeaks = detect;
   }
 
   /// Check every test for memory leaks (--detect-leaks), unless it says
   /// otherwise. Needs CEST_LEAK_DETECTION in one source file.
+  /// @param detect Whether to check.
   void setDetectLeaks(bool detect) { DetectLeaks = detect; }
 
+  /// @brief The tags of the test registered last.
+  /// @param tags Added to its own.
   void setLastTestTags(const std::vector<std::string> &tags) {
     auto &own = currentSuite().Tests.back().Tags;
     own.insert(own.end(), tags.begin(), tags.end());
   }
 
-  /// cest::setTimeout: the default timeout of the describe being registered.
+  /// @brief cest::setTimeout: the default timeout of the describe being
+  /// registered.
+  /// @param timeout The timeout; 0 = none.
   void setSuiteTimeout(std::chrono::milliseconds timeout) {
     currentSuite().Timeout = timeout;
   }
 
-  /// The options of the test registered last (it(name, fn, options)).
+  /// @brief The retries of the test registered last (it(name, fn,
+  /// options)).
+  /// @param retries How many times it runs again after a failure.
   void setLastTestRetries(int retries) {
     currentSuite().Tests.back().Retries = retries;
   }
 
-  /// The running test's timeout, 0 = none.
+  /// @brief The running test's timeout.
+  /// @return It; 0 = none.
   std::chrono::milliseconds currentTimeout() const { return CurrentTimeout; }
 
-  /// --retries: retries of the tests that set none.
+  /// @brief --retries: retries of the tests that set none.
+  /// @param retries How many times a failing test runs again.
   void setRetries(int retries) { DefaultRetries = retries; }
 
-  /// --bail: stop after `failures` failed tests (0 = never).
+  /// @brief --bail: stop after `failures` failed tests.
+  /// @param failures The count; 0 = never stop.
   void setBail(long long failures) { BailAfter = failures; }
 
+  /// @brief The timeout of the test registered last.
+  /// @param timeout The timeout; 0 = none.
   void setLastTestTimeout(std::chrono::milliseconds timeout) {
     currentSuite().Tests.back().Timeout = timeout;
   }
 
   /**
    * @brief Run with command-line options (see cest/cli.hpp for the flags).
+   * @param argc The argument count, the program name included.
+   * @param argv The arguments, in UTF-8.
    * @return See ExitCode.
    */
   int run(int argc, const char *const *argv) {
@@ -2539,7 +2943,9 @@ public:
   }
 
   /// --repeat: run the tests `times` times, each with a new seed unless
-  /// --seed fixes it. The first failing run's exit code is returned.
+  /// --seed fixes it.
+  /// @param times The number of runs.
+  /// @return The first failing run's exit code, or ExitOk.
   int runRepeatedly(long long times) {
     int result = ExitOk;
     std::vector<long long> failedRuns;
@@ -4062,6 +4468,8 @@ inline std::chrono::milliseconds asyncWaitLimit() {
 /// The body of an `it` that takes a cest::Done: run `fn`, then wait for
 /// done(). With a timeout, the watchdog ends a test that never calls it;
 /// without one, the test fails after DefaultAsyncWait.
+/// @param fn The test's body; it takes a cest::Done.
+/// @return The body the runner runs.
 template <typename Fn> Void asyncTest(Fn fn) {
   return [fn]() {
     auto state = std::make_shared<AsyncState>();
@@ -4105,14 +4513,25 @@ template <typename Fn> Void asyncTest(Fn fn) {
 
 namespace methods {
 
+/// @brief What `it` and `describe` have in common: a plain, a skipped and
+/// a focused form.
 class Block {
 public:
   virtual ~Block() = default;
 
+  /// @brief Registers a test or describe block.
+  /// @param name Its name.
+  /// @param body Its body.
   virtual void operator()(const std::string &name, const Void &body) = 0;
 
+  /// @brief Registers it skipped (`.skip`): it does not run.
+  /// @param name Its name.
+  /// @param body Its body.
   virtual void skip(const std::string &name, const Void &body) = 0;
 
+  /// @brief Registers it focused (`.only`): only focused tests run.
+  /// @param name Its name.
+  /// @param body Its body.
   virtual void only(const std::string &name, const Void &body) = 0;
 };
 
@@ -4120,13 +4539,18 @@ public:
 
 namespace detail {
 
+/// @brief Whether an it.each row is a tuple or a pair, as `value`.
 template <typename T> struct IsTupleRow : std::false_type {};
+/// @brief Whether an it.each row is a tuple: it is.
 template <typename... Ts>
 struct IsTupleRow<std::tuple<Ts...>> : std::true_type {};
+/// @brief Whether an it.each row is a pair: it is.
 template <typename A, typename B>
 struct IsTupleRow<std::pair<A, B>> : std::true_type {};
 
-/// `1, "a"`: values printed with toStringSafe, separated by commas.
+/// @brief Values printed with toStringSafe, separated by commas.
+/// @param arguments The values.
+/// @return E.g. `1, "a"`.
 template <typename... Ts>
 std::string joinArguments(const std::tuple<Ts...> &arguments) {
   std::string out;
@@ -4140,7 +4564,9 @@ std::string joinArguments(const std::tuple<Ts...> &arguments) {
   return out;
 }
 
-/// The arguments of one call, `(1, "a")`, printed with toStringSafe.
+/// @brief The arguments of one call, printed with toStringSafe.
+/// @param arguments The values.
+/// @return E.g. `(1, "a")`.
 template <typename... Ts>
 std::string printArguments(const std::tuple<Ts...> &arguments) {
   return "(" + joinArguments(arguments) + ")";
@@ -4150,12 +4576,15 @@ std::string printArguments(const std::tuple<Ts...> &arguments) {
 /// `void(int low, int high)` gives `std::tuple<int, int>`. Used by
 /// CEST_MATCHER_ARGS to store a matcher's arguments.
 template <typename Signature> struct ParameterTuple;
+/// @cond CEST_SPECIALIZATIONS
 template <typename... Ps> struct ParameterTuple<void(Ps...)> {
   using type = std::tuple<std::decay_t<Ps>...>;
 };
+/// @endcond
 
-/// `[2 call(s): (1, "a"), (2, "b")]`: the calls a mock recorded, the first
-/// 10 of them in full.
+/// @brief The calls a mock recorded, the first 10 of them in full.
+/// @param calls The recorded arguments.
+/// @return E.g. `[2 call(s): (1, "a"), (2, "b")]`.
 template <typename Call>
 std::string describeCallList(const std::vector<Call> &calls) {
   constexpr std::size_t Listed = 10;
@@ -4171,6 +4600,8 @@ std::string describeCallList(const std::vector<Call> &calls) {
 /// A value as it appears in an `it.each` name: like in failure messages,
 /// except that a string or a char is written without quotes ("sqlite
 /// backend", not "\"sqlite\" backend").
+/// @param value The value.
+/// @return Its text.
 template <typename T> std::string namedValue(const T &value) {
   if constexpr (!HasCestPrinter<T> && PrintedAsString<T>) {
     return isNullCString(value) ? std::string("nullptr")
@@ -4184,6 +4615,8 @@ template <typename T> std::string namedValue(const T &value) {
 
 /// The elements of `row` as printed in names: `{0}`, `{1}`, ... A tuple or
 /// pair gives one element per member; any other row is element `{0}`.
+/// @param row The row.
+/// @return Its printed elements.
 template <typename Row> std::vector<std::string> printedRow(const Row &row) {
   if constexpr (IsTupleRow<Row>::value) {
     return std::apply(
@@ -4198,6 +4631,9 @@ template <typename Row> std::vector<std::string> printedRow(const Row &row) {
 
 /// `pattern` with every `{N}` replaced by the Nth printed element of the
 /// row. A `{N}` past the last element, or anything else in braces, is kept.
+/// @param pattern The name pattern.
+/// @param items From printedRow().
+/// @return The test's name.
 inline std::string formatRowName(const std::string &pattern,
                                  const std::vector<std::string> &items) {
   std::string out;
@@ -4235,6 +4671,8 @@ struct AppliesTo<Fn, std::pair<A, B>>
 
 /// Call `fn` with the row: a tuple or pair is unpacked into the parameters
 /// (std::apply) when `fn` takes them, otherwise the row is passed whole.
+/// @param fn The test's body.
+/// @param row The row.
 template <typename Fn, typename Row>
 void invokeRow(const Fn &fn, const Row &row) {
   if constexpr (AppliesTo<Fn, Row>::value) {
@@ -4251,7 +4689,9 @@ void invokeRow(const Fn &fn, const Row &row) {
 
 namespace detail {
 
-/// A typed test's name: `adds zero <int>`.
+/// @brief A typed test's name.
+/// @param name The name given to forTypes.
+/// @return E.g. `adds zero <int>`.
 template <typename T> std::string typedName(const std::string &name) {
   return name + " <" + ::cest::TypeName<T>::name() + ">";
 }
@@ -4259,16 +4699,23 @@ template <typename T> std::string typedName(const std::string &name) {
 /// Call `visit.template operator()<T>()` for each of Ts, or for each type
 /// of a single std::tuple<...>.
 template <typename... Ts> struct TypeVisitor {
+  /// @brief Visits each type.
+  /// @param visit Called as `visit.template operator()<T>()`.
   template <typename Visit> static void run(Visit &visit) {
     (visit.template operator()<Ts>(), ...);
   }
 };
+/// @cond CEST_SPECIALIZATIONS
 template <typename... Ts> struct TypeVisitor<std::tuple<Ts...>> {
   template <typename Visit> static void run(Visit &visit) {
     (visit.template operator()<Ts>(), ...);
   }
 };
 
+/// @endcond
+
+/// @brief Calls `visit` for each of Ts (see TypeVisitor).
+/// @param visit Called as `visit.template operator()<T>()`.
 template <typename... Ts, typename Visit> void forEachType(Visit visit) {
   static_assert(sizeof...(Ts) > 0, "forTypes needs at least one type");
   TypeVisitor<Ts...>::run(visit);
@@ -4301,8 +4748,13 @@ namespace methods {
  */
 template <typename Row, bool IsDescribe> class Each {
 public:
+  /// @brief The rows, one test or describe block each.
+  /// @param rows The rows.
   explicit Each(std::vector<Row> rows) : Rows(std::move(rows)) {}
 
+  /// @brief Registers one test or describe block per row.
+  /// @param pattern The name; `{0}`, `{1}`, ... are the row's elements.
+  /// @param fn The body; it takes the row, or the members of a tuple row.
   template <typename Fn>
   void operator()(const std::string &pattern, Fn fn) const {
     for (const Row &row : Rows) {
@@ -4323,13 +4775,20 @@ private:
   std::vector<Row> Rows;
 };
 
+/**
+ * @brief `cest::it`: registers tests. `it(name, fn)`, `it.skip`, `it.only`,
+ * `it.todo`, `it.failing`, `it.each` and `it.forTypes`.
+ */
 class It : public cest::methods::Block {
 public:
   using cest::methods::Block::operator();
   using cest::methods::Block::only;
   using cest::methods::Block::skip;
 
-  /// `it(name, fn, {.Timeout = 500ms})`.
+  /// @brief A test with options: `it(name, fn, {.Timeout = 500ms})`.
+  /// @param name The test's name.
+  /// @param body Its body.
+  /// @param options Its timeout, retries, tags and leak check.
   void operator()(const std::string &name, const Void &body,
                   const TestOptions &options) {
     (*this)(name, body);
@@ -4339,6 +4798,10 @@ public:
     Runner::instance().setLastTestLeakCheck(options.DetectLeaks);
   }
 
+  /// @brief A skipped test with options.
+  /// @param name The test's name.
+  /// @param body Its body.
+  /// @param options Its timeout, retries, tags and leak check.
   void skip(const std::string &name, const Void &body,
             const TestOptions &options) {
     skip(name, body);
@@ -4348,6 +4811,10 @@ public:
     Runner::instance().setLastTestLeakCheck(options.DetectLeaks);
   }
 
+  /// @brief A focused test with options.
+  /// @param name The test's name.
+  /// @param body Its body.
+  /// @param options Its timeout, retries, tags and leak check.
   void only(const std::string &name, const Void &body,
             const TestOptions &options) {
     only(name, body);
@@ -4359,6 +4826,9 @@ public:
 
   /// An asynchronous test: `fn` takes a cest::Done, and the test ends when
   /// done() is called. See README, "Asynchronous tests".
+  /// @param name The test's name.
+  /// @param fn Its body; it takes a cest::Done.
+  /// @param options Its timeout, retries, tags and leak check.
   template <typename Fn>
     requires std::is_invocable_v<const Fn &, Done>
   void operator()(const std::string &name, Fn fn,
@@ -4366,11 +4836,15 @@ public:
     (*this)(name, detail::asyncTest(std::move(fn)), options);
   }
 
-  /// A planned test, without a body: reported as todo, never run.
+  /// @brief A planned test, without a body: reported as todo, never run.
+  /// @param name The test's name.
   void todo(const std::string &name) { Runner::instance().todoTest(name); }
 
   /// A test that is expected to fail, e.g. for a known bug: it passes when
   /// `body` fails, and fails when `body` passes.
+  /// @param name The test's name.
+  /// @param body Its body.
+  /// @param options Its timeout, retries, tags and leak check.
   void failing(const std::string &name, const Void &body,
                const TestOptions &options = {}) {
     (*this)(name, body, options);
@@ -4382,6 +4856,9 @@ public:
    *        []<typename T>() { ... })` registers "adds zero <int>" and
    *        "adds zero <double>". A single `std::tuple<...>` gives its types.
    *        See README, "Typed tests".
+   * @param name The name; " <type>" is appended.
+   * @param fn A template lambda, called with each type.
+   * @param options The tests' timeout, retries, tags and leak check.
    */
   template <typename... Ts, typename Fn>
   void forTypes(const std::string &name, Fn fn,
@@ -4395,6 +4872,8 @@ public:
 
   /// One test per row: `it.each<Row>({...})("name {0}", fn)`. See README,
   /// "Parameterized tests".
+  /// @param rows The rows.
+  /// @return Call it with a name pattern and the body.
   template <typename Row> Each<Row, false> each(std::vector<Row> rows) const {
     return Each<Row, false>(std::move(rows));
   }
@@ -4414,11 +4893,18 @@ public:
   }
 };
 
+/**
+ * @brief `cest::describe`: groups tests. `describe(name, fn)`,
+ * `describe.skip`, `describe.only`, `describe.each` and
+ * `describe.forTypes`.
+ */
 class Describe : public cest::methods::Block {
 public:
   /// One describe block per type, like It::forTypes: `describe.forTypes<
   /// std::vector<int>, std::deque<int>>("container", []<typename C>() {
   /// ... })`.
+  /// @param name The name; " <type>" is appended.
+  /// @param fn A template lambda, called with each type.
   template <typename... Ts, typename Fn>
   void forTypes(const std::string &name, Fn fn) {
     detail::forEachType<Ts...>([&]<typename T>() {
@@ -4427,7 +4913,10 @@ public:
     });
   }
 
-  /// One describe block per row: `describe.each<Row>({...})("{0}", fn)`.
+  /// @brief One describe block per row: `describe.each<Row>({...})("{0}",
+  /// fn)`.
+  /// @param rows The rows.
+  /// @return Call it with a name pattern and the body.
   template <typename Row> Each<Row, true> each(std::vector<Row> rows) const {
     return Each<Row, true>(std::move(rows));
   }
@@ -4484,6 +4973,8 @@ inline std::string describeDeath(const DeathResult &result) {
 
 /// Fill `result` from what the child printed: its result lines, if any, and
 /// the rest of its output.
+/// @param output The child's standard output.
+/// @param result Receives how the callable ended.
 inline void readDeathOutput(const std::string &output, DeathResult &result) {
   const ChildReport report = parseChildOutput(output);
   result.Output = report.Output;
@@ -4499,6 +4990,7 @@ inline void readDeathOutput(const std::string &output, DeathResult &result) {
 
 /// In the child: run the callable, and report how it ended if it did not
 /// end the process itself.
+/// @param callable The code expected to end the process.
 [[noreturn]] inline void runDeathCallable(const Void &callable) {
   try {
     callable();
@@ -4636,21 +5128,35 @@ inline DeathResult runDeathTest(const Void &callable) {
 
 } // namespace detail
 
+/// @brief Groups tests: `describe("name", [] { ... });`. See methods::Describe.
 inline cest::methods::Describe describe;
+/// @brief Registers a test: `it("does x", [] { ... });`. See methods::It.
 inline cest::methods::It it;
 
+/// @brief Registers a hook in the enclosing describe (or TEST_SUITE): run once
+/// before its first test.
+/// @param function The hook.
 inline void beforeAll(Void function) {
   Runner::instance().addBeforeAll(std::move(function));
 }
 
+/// @brief Registers a hook in the enclosing describe (or TEST_SUITE): run once
+/// after its last test.
+/// @param function The hook.
 inline void afterAll(Void function) {
   Runner::instance().addAfterAll(std::move(function));
 }
 
+/// @brief Registers a hook in the enclosing describe (or TEST_SUITE): run
+/// before each of its tests.
+/// @param function The hook.
 inline void beforeEach(Void function) {
   Runner::instance().addBeforeEach(std::move(function));
 }
 
+/// @brief Registers a hook in the enclosing describe (or TEST_SUITE): run after
+/// each of its tests.
+/// @param function The hook.
 inline void afterEach(Void function) {
   Runner::instance().addAfterEach(std::move(function));
 }
@@ -4658,17 +5164,22 @@ inline void afterEach(Void function) {
 /// Default timeout of the tests of the describe (or TEST_SUITE) being
 /// defined, and of its nested describes. A test's own timeout wins, and
 /// this wins over `--timeout`.
+/// @param timeout The timeout; 0 = none.
 inline void setTimeout(std::chrono::milliseconds timeout) {
   Runner::instance().setSuiteTimeout(timeout);
 }
 
 /// Tags of the describe (or TEST_SUITE) being defined: every test in it,
 /// nested describes included, has them. See --tag and --exclude-tag.
+/// @param tags The tags.
 inline void setTags(const std::vector<std::string> &tags) {
   Runner::instance().addSuiteTags(tags);
 }
 
+/// @brief Pastes two tokens (after expanding CEST_CAT's arguments).
 #define CEST_CAT_(a, b) a##b
+/// @brief Pastes two tokens, once they are expanded: `CEST_CAT(x_,
+/// __COUNTER__)`.
 #define CEST_CAT(a, b) CEST_CAT_(a, b)
 /// Internal symbols are numbered with __COUNTER__, which is unique within a
 /// translation unit. (__LINE__ was not: two TEST_SUITEs on one line, or
@@ -4704,6 +5215,19 @@ inline void setTags(const std::vector<std::string> &tags) {
 #define CEST_COUNTER_PUSH_
 #define CEST_COUNTER_POP_
 #endif
+/// @def CEST_COUNTER_PUSH_
+/// @brief Silences Clang's warning on `__COUNTER__`, until CEST_COUNTER_POP_.
+/// @def CEST_COUNTER_POP_
+/// @brief Ends CEST_COUNTER_PUSH_.
+
+/**
+ * @brief Defines the tests of a file: `TEST_SUITE(Math) { it(...); }`.
+ *
+ * The body registers describe blocks, tests and hooks when the program
+ * starts; main() runs them. Several TEST_SUITEs of one file are merged.
+ *
+ * @param Name The suite's name: an identifier or a string literal.
+ */
 #define TEST_SUITE(Name)                                                       \
   CEST_COUNTER_PUSH_ CEST_TEST_SUITE_IMPL(Name, __COUNTER__) CEST_COUNTER_POP_
 /// `CEST_CAPTURE(width, height);` shows `width := 3, height := 0` under
