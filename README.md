@@ -1235,7 +1235,7 @@ were not constructed with the `CallOrder` are simply not recorded.
  
 For cases where you **cannot** modify the calling code: free functions from a third-party library, existing non-virtual methods that you do not want to templatize. Rewrites the first instructions of the target function with a jump to your replacement, and restores on guard destruction.
  
-Supported on Linux, macOS, and Windows, on x86_64 and ARM64.
+Supported on Linux and Windows, on x86_64 and ARM64. **Not on macOS:** the system does not let a program make its own code writable (W^X on the `__TEXT` segment), so `hotpatch()` fails there. On macOS, use `MockFn` (Tier A) or [`VTableGuard`](#virtual-methods-vtableguard) for virtual methods.
  
 ```cpp
 int real_multiply(int a, int b) { return a * b; }
