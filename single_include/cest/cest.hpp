@@ -816,6 +816,15 @@ namespace cest {
 
 namespace reporters {
 
+/// The time the beforeAll or afterAll hooks of one suite took, for
+/// IReporter::onHookTimed.
+struct HookTiming {
+  std::string Hook; ///< "beforeAll" or "afterAll".
+  std::string Path; ///< The suite's full path: "describe.describe".
+  std::string File; ///< The source file of its TEST_SUITE.
+  std::chrono::nanoseconds Duration{0};
+};
+
 /**
  * @brief Interface implemented by every reporter.
  *
@@ -932,6 +941,14 @@ public:
   virtual void onBenchmark(const utils::BenchmarkResult &result) {
     (void)result;
   }
+
+  /**
+   * @brief Called after the beforeAll (or afterAll) hooks of one suite ran,
+   *        with the time they took together. Suites without such hooks
+   *        give no call. With --isolate and -j, the child processes run the
+   *        hooks, so one suite can give several calls.
+   */
+  virtual void onHookTimed(const HookTiming &timing) { (void)timing; }
 
   virtual void onRunEnd(int passed, int failed, int skipped) = 0;
 };
@@ -1073,6 +1090,17 @@ public:
               << utils::italic() << utils::gray()
               << "Focus mode activated. Do not forget to turn it off"
               << utils::reset() << "\n";
+  }
+
+  void onHookTimed(const HookTiming &timing) override {
+    if (Slowest == 0)
+      return;
+    const std::string path =
+        (timing.Path.empty() ? std::string("(top level)") : timing.Path) +
+        " (" + timing.Hook + ")";
+    auto &slot = HookDurations[{timing.File, path}];
+    if (slot.Path.empty() || timing.Duration > slot.Duration)
+      slot = {timing.Duration, path, timing.File};
   }
 
   void onBenchmark(const utils::BenchmarkResult &result) override {
@@ -1296,6 +1324,20 @@ public:
                 << "\n"
                 << detail::formatSlowest(ranked) << std::flush;
     }
+
+    if (Slowest > 0 && !HookDurations.empty()) {
+      std::vector<detail::SlowRecord> records;
+      records.reserve(HookDurations.size());
+      for (const auto &entry : HookDurations)
+        records.push_back(entry.second);
+      const auto ranked = detail::rankSlowest(std::move(records), Slowest);
+      std::cout << "\n"
+                << utils::bold() << "Slowest " << ranked.size()
+                << " beforeAll / afterAll hook"
+                << (ranked.size() == 1 ? "" : "s") << ":" << utils::reset()
+                << "\n"
+                << detail::formatSlowest(ranked) << std::flush;
+    }
   }
 
 private:
@@ -1372,6 +1414,10 @@ private:
   /// across the runs of --repeat.
   std::map<std::pair<std::string, std::string>, cest::detail::SlowRecord>
       Durations;
+  /// The same for the beforeAll and afterAll hooks of each suite, by file
+  /// and "path (hook)".
+  std::map<std::pair<std::string, std::string>, cest::detail::SlowRecord>
+      HookDurations;
 
   void recordDuration(const utils::TestCase &test,
                       std::chrono::nanoseconds duration) {
@@ -6329,7 +6375,32 @@ struct ChildReport {
   /// file, test, name and value, separated by '\x1f'.
   std::vector<std::string> Snapshots;
   std::vector<std::string> Benchmarks; ///< See utils::encodeBenchmark.
+  std::vector<std::string> HookTimes;  ///< See encodeHookTiming.
 };
+
+/// `hook`, nanoseconds, file and path, separated by '\x1f': the payload of
+/// a child's "hooktime" marker.
+inline std::string encodeHookTiming(const reporters::HookTiming &timing) {
+  return timing.Hook + '\x1f' + std::to_string(timing.Duration.count()) +
+         '\x1f' + timing.File + '\x1f' + timing.Path;
+}
+
+inline bool decodeHookTiming(const std::string &text,
+                             reporters::HookTiming &timing) {
+  const auto a = text.find('\x1f');
+  const auto b = a == std::string::npos ? a : text.find('\x1f', a + 1);
+  const auto c = b == std::string::npos ? b : text.find('\x1f', b + 1);
+  if (c == std::string::npos)
+    return false;
+  const std::string ns = text.substr(a + 1, b - a - 1);
+  if (ns.empty() || ns.find_first_not_of("0123456789") != std::string::npos)
+    return false;
+  timing.Hook = text.substr(0, a);
+  timing.Duration = std::chrono::nanoseconds(std::stoll(ns));
+  timing.File = text.substr(b + 1, c - b - 1);
+  timing.Path = text.substr(c + 1);
+  return true;
+}
 
 inline ChildReport parseChildOutput(const std::string &output) {
   ChildReport report;
@@ -6358,6 +6429,8 @@ inline ChildReport parseChildOutput(const std::string &output) {
         report.Snapshots.push_back(payload);
       } else if (status == "bench") {
         report.Benchmarks.push_back(payload);
+      } else if (status == "hooktime") {
+        report.HookTimes.push_back(payload);
       } else if (status == "time") {
         report.DurationNs = std::strtoll(payload.c_str(), nullptr, 10);
       } else if (status == "begin") {
@@ -6482,6 +6555,9 @@ public:
   void onTestSkip(const utils::TestCase &) override { write("skipped"); }
   void onBenchmark(const utils::BenchmarkResult &result) override {
     write("bench", utils::encodeBenchmark(result));
+  }
+  void onHookTimed(const reporters::HookTiming &timing) override {
+    write("hooktime", encodeHookTiming(timing));
   }
   void onTestRetried(const utils::TestCase &, int attempts,
                      const std::string &firstFailure) override {
@@ -7699,6 +7775,25 @@ private:
     return ok;
   }
 
+  /// runHooks for the beforeAll or afterAll hooks of `owner`, then give
+  /// the time they took to the reporters (for --slowest).
+  void runTimedHooks(const HookList &hooks, const utils::Suite &owner,
+                     const std::string &hookName, std::string &errOut) {
+    if (hooks.empty())
+      return;
+    const auto start = std::chrono::steady_clock::now();
+    runHooks(hooks, owner, hookName, errOut);
+    reportHookTiming({hookName, currentPath(),
+                      FileStack.empty() ? std::string() : FileStack.back(),
+                      std::chrono::duration_cast<std::chrono::nanoseconds>(
+                          std::chrono::steady_clock::now() - start)});
+  }
+
+  void reportHookTiming(const reporters::HookTiming &timing) {
+    for (const auto &r : Reporters)
+      r->onHookTimed(timing);
+  }
+
   void runSuite(const utils::Suite &s, int depth, HookList inheritedBeforeEach,
                 HookList inheritedAfterEach) {
     if (HasFocus && !s.Focussed && !s.HasFocussedDescendant) {
@@ -7736,7 +7831,7 @@ private:
         (s.BeforeAll.empty() || ensureGlobalSetup())) {
       CurrentHookSuite = &s;
       CurrentHook = "beforeAll";
-      runHooks(s.BeforeAll, s, "beforeAll", hookErr);
+      runTimedHooks(s.BeforeAll, s, "beforeAll", hookErr);
       CurrentHookSuite = nullptr;
       CurrentHook.clear();
     }
@@ -7938,7 +8033,7 @@ private:
       std::string afterAllErr;
       CurrentHookSuite = &s;
       CurrentHook = "afterAll";
-      runHooks(s.AfterAll, s, "afterAll", afterAllErr);
+      runTimedHooks(s.AfterAll, s, "afterAll", afterAllErr);
       CurrentHookSuite = nullptr;
       CurrentHook.clear();
     }
@@ -8272,6 +8367,12 @@ private:
       utils::BenchmarkResult benchmark;
       if (utils::decodeBenchmark(line, benchmark))
         reportBenchmark(benchmark);
+    }
+
+    for (const auto &line : report.HookTimes) {
+      reporters::HookTiming timing;
+      if (detail::decodeHookTiming(line, timing))
+        reportHookTiming(timing);
     }
 
     for (const auto &line : report.Snapshots) {
