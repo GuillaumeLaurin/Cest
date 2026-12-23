@@ -58,6 +58,7 @@
 #include <deque>
 #include <exception>
 #include <functional>
+#include <future>
 #include <iostream>
 #include <iterator>
 #include <map>
@@ -158,11 +159,58 @@ inline std::string contextLines(const std::vector<std::string> &messages) {
   return out;
 }
 
+/// The state shared by the copies of the cest::Done of a running test.
+struct AsyncState {
+  std::mutex Mutex;
+  std::condition_variable Finished;
+  bool Called = false;               ///< done() was called.
+  std::vector<std::string> Failures; ///< From other threads, or done(error).
+  std::thread::id TestThread;
+};
+
+/// The async state of the running test, or null. While it is set, a
+/// failure raised on another thread is recorded in it instead of thrown.
+inline std::shared_ptr<AsyncState> &activeAsync() {
+  static std::shared_ptr<AsyncState> state;
+  return state;
+}
+
+inline std::mutex &activeAsyncMutex() {
+  static std::mutex mutex;
+  return mutex;
+}
+
+/// Record `message` for the running async test, and end its wait.
+/// Returns false when there is no async test, or on its own thread.
+inline bool recordAsyncFailure(const std::string &message) {
+  std::shared_ptr<AsyncState> state;
+  {
+    std::lock_guard<std::mutex> lock(activeAsyncMutex());
+    state = activeAsync();
+  }
+  if (!state || std::this_thread::get_id() == state->TestThread)
+    return false;
+  {
+    std::lock_guard<std::mutex> lock(state->Mutex);
+    state->Failures.push_back(message);
+  }
+  state->Finished.notify_all();
+  return true;
+}
+
 /// Every failing expectation ends here: throw `error`, or, for a soft
 /// expectation (softExpect, or inside cest::soft), record it for the end
-/// of the test and return.
+/// of the test and return. On another thread than a running `cest::Done`
+/// test's, it is recorded for that test, and the test ends.
 inline void raiseFailure(const AssertionError &error, bool soft) {
   const std::string context = contextLines(infoState().Messages);
+  if (recordAsyncFailure(error.what() + context +
+                         (hasLocation(error.where())
+                              ? std::string("\nat ") +
+                                    error.where().file_name() + ":" +
+                                    std::to_string(error.where().line())
+                              : std::string())))
+    return;
   SoftState &state = softState();
   if (soft || state.Depth > 0) {
     state.Failures.push_back({error.what() + context, error.where()});
@@ -561,6 +609,67 @@ public:
 
 } // namespace detail
 
+/**
+ * @brief The parameter of an asynchronous test: `it(name, [](cest::Done
+ *        done) { ... })`. The test ends when done() is called, from any
+ *        thread. Copies share one state, so a copy can be given to a
+ *        callback. See README, "Asynchronous tests".
+ */
+class Done {
+public:
+  explicit Done(std::shared_ptr<detail::AsyncState> state)
+      : State(std::move(state)) {}
+
+  /// The asynchronous work is over: end the test.
+  void operator()() const { finish(std::nullopt); }
+
+  /// The asynchronous work failed: end the test, which fails with `error`.
+  void operator()(const std::string &error) const { finish(error); }
+
+  /// Like done(error), with the exception's what().
+  void operator()(const std::exception_ptr &error) const {
+    if (!error) {
+      finish(std::nullopt);
+      return;
+    }
+    try {
+      std::rethrow_exception(error);
+    } catch (const std::exception &e) {
+      finish(std::string("threw: ") + e.what());
+    } catch (...) {
+      finish(std::string("unknown throw"));
+    }
+  }
+
+private:
+  void finish(const std::optional<std::string> &error) const {
+    {
+      std::lock_guard<std::mutex> lock(State->Mutex);
+      State->Called = true;
+      if (error)
+        State->Failures.push_back("done(error): " + *error);
+    }
+    State->Finished.notify_all();
+  }
+
+  std::shared_ptr<detail::AsyncState> State;
+};
+
+namespace detail {
+
+/// How long done() and the future matchers wait: the running test's
+/// timeout, or DefaultAsyncWait without one. Defined after Runner.
+inline std::chrono::milliseconds asyncWaitLimit();
+
+inline constexpr std::chrono::milliseconds DefaultAsyncWait{5000};
+
+template <typename T> struct IsFuture : std::false_type {};
+template <typename T> struct IsFuture<std::future<T>> : std::true_type {};
+template <typename T>
+struct IsFuture<std::shared_future<T>> : std::true_type {};
+
+} // namespace detail
+
 template <typename Actual, typename Derived> class AbsExpectation {
 public:
   AbsExpectation(const Actual &value, bool negated = false)
@@ -642,6 +751,91 @@ public:
 
   /// Number of CEST_MATCHERs layered on top of this class for `Actual`.
   static constexpr int CestMatcherLevel = 0;
+
+  /// A std::future or std::shared_future that becomes ready, within the
+  /// test's timeout, with a value equal to `expected`.
+  template <typename Expected>
+    requires detail::IsFuture<Actual>::value
+  void resolvesTo(const Expected &expected) const {
+    std::string outcome;
+    const bool ok = settle(outcome, [&](const auto &value) {
+      outcome = "resolved to " + detail::toStringSafe(value);
+      return detail::valueEquals(value, expected);
+    });
+    if (ok == this->Negated)
+      futureFail("resolvesTo", detail::toStringSafe(expected), outcome);
+  }
+
+  /// A future that becomes ready with a value (or, for std::future<void>,
+  /// without an exception), whatever the value.
+  void resolves() const
+    requires detail::IsFuture<Actual>::value
+  {
+    std::string outcome;
+    const bool ok = settle(outcome, [&](const auto &) {
+      outcome = "it resolved";
+      return true;
+    });
+    if (ok == this->Negated)
+      futureFail("resolves", "", outcome);
+  }
+
+  /// A future that becomes ready with a value for which `predicate` holds.
+  template <typename Predicate>
+    requires detail::IsFuture<Actual>::value
+  void resolvesToSatisfy(Predicate predicate) const {
+    std::string outcome;
+    const bool ok = settle(outcome, [&](const auto &value) {
+      outcome = "resolved to " + detail::toStringSafe(value);
+      return static_cast<bool>(predicate(value));
+    });
+    if (ok == this->Negated)
+      futureFail("resolvesToSatisfy", "<predicate>", outcome);
+  }
+
+  /// A future that becomes ready with an exception of type `E` (or derived
+  /// from it).
+  template <typename E>
+    requires detail::IsFuture<Actual>::value
+  void rejectsWith() const {
+    std::string outcome;
+    bool ok = false;
+    auto &future = const_cast<Actual &>(this->Value);
+    if (!future.valid()) {
+      outcome = "the future has no shared state";
+    } else if (future.wait_for(detail::asyncWaitLimit()) !=
+               std::future_status::ready) {
+      outcome = "it was not ready after " +
+                std::to_string(detail::asyncWaitLimit().count()) + " ms";
+    } else {
+      std::exception_ptr thrown;
+      try {
+        future.get();
+        outcome = "it resolved";
+      } catch (...) {
+        thrown = std::current_exception();
+      }
+      if (thrown) {
+        // Two steps, so that E may be std::exception itself.
+        try {
+          std::rethrow_exception(thrown);
+        } catch (const E &) {
+          ok = true;
+        } catch (...) {
+          try {
+            std::rethrow_exception(thrown);
+          } catch (const std::exception &e) {
+            outcome = std::string("it threw another exception: ") + e.what();
+          } catch (...) {
+            outcome = "it threw another exception";
+          }
+        }
+      }
+    }
+    if (ok == this->Negated)
+      futureFail("rejectsWith", detail::typeName<E>(),
+                 ok ? "it threw " + detail::typeName<E>() : outcome);
+  }
 
   template <typename Expected> void toBe(const Expected &expected) const {
     bool eq;
@@ -916,6 +1110,52 @@ public:
   }
 
 private:
+  /// Wait for the future (at most the test's timeout) and pass its value
+  /// to `check`. False, with `outcome` set, when it is not ready, has no
+  /// state, or holds an exception.
+  template <typename Check>
+  bool settle(std::string &outcome, const Check &check) const {
+    auto &future = const_cast<Actual &>(this->Value);
+    if (!future.valid()) {
+      outcome = "the future has no shared state";
+      return false;
+    }
+    if (future.wait_for(detail::asyncWaitLimit()) !=
+        std::future_status::ready) {
+      outcome = "it was not ready after " +
+                std::to_string(detail::asyncWaitLimit().count()) + " ms";
+      return false;
+    }
+    try {
+      if constexpr (std::is_void_v<decltype(future.get())>) {
+        future.get();
+        outcome = "resolved";
+        return check(Unit{});
+      } else {
+        return check(future.get());
+      }
+    } catch (const std::exception &e) {
+      outcome = std::string("it threw: ") + e.what();
+    } catch (...) {
+      outcome = "it threw an unknown exception";
+    }
+    return false;
+  }
+
+  /// The value of a std::future<void>.
+  struct Unit {
+    bool operator==(const Unit &) const = default;
+  };
+
+  /// A future cannot be printed: name the matcher and the outcome.
+  void futureFail(const char *matcher, const std::string &expected,
+                  const std::string &outcome) const {
+    this->raise(AssertionError(
+        std::string("expect(future)") + (this->Negated ? ".not." : ".") +
+            matcher + "(" + detail::truncateValue(expected) + ")\n  " + outcome,
+        this->Where));
+  }
+
   template <typename T, typename U>
   inline bool deepEqual(const T &a, const U &b) const {
     if constexpr (is_container_v<T> && is_container_v<U>) {
@@ -1823,6 +2063,9 @@ public:
     currentSuite().Tests.back().Retries = retries;
   }
 
+  /// The running test's timeout, 0 = none.
+  std::chrono::milliseconds currentTimeout() const { return CurrentTimeout; }
+
   /// --retries: retries of the tests that set none.
   void setRetries(int retries) { DefaultRetries = retries; }
 
@@ -2185,8 +2428,10 @@ private:
   int Todo = 0; ///< it.todo tests: reported, not counted as skipped.
   int HookErrorCount = 0;
 
-  bool Isolate = false;    ///< --isolate: run each test in a child.
-  int DefaultRetries = 0;  ///< --retries.
+  bool Isolate = false;   ///< --isolate: run each test in a child.
+  int DefaultRetries = 0; ///< --retries.
+  /// The running test's timeout, 0 = none (see detail::asyncWaitLimit).
+  std::chrono::milliseconds CurrentTimeout{0};
   long long BailAfter = 0; ///< --bail, 0 = never stop early.
   // Snapshots: the options, the files read so far, and what they did.
   struct SnapshotFileState {
@@ -2454,6 +2699,7 @@ private:
                   << std::flush;
       const auto timeout =
           t.Timeout.count() > 0 ? t.Timeout : SuiteTimeouts.back();
+      CurrentTimeout = timeout;
       const int retries = t.Retries >= 0 ? t.Retries : DefaultRetries;
 
       // Each attempt runs the beforeEach hooks, the test and the afterEach
@@ -3317,6 +3563,57 @@ private:
   }
 };
 
+namespace detail {
+
+inline std::chrono::milliseconds asyncWaitLimit() {
+  const auto timeout = Runner::instance().currentTimeout();
+  return timeout.count() > 0 ? timeout : DefaultAsyncWait;
+}
+
+/// The body of an `it` that takes a cest::Done: run `fn`, then wait for
+/// done(). With a timeout, the watchdog ends a test that never calls it;
+/// without one, the test fails after DefaultAsyncWait.
+template <typename Fn> Void asyncTest(Fn fn) {
+  return [fn]() {
+    auto state = std::make_shared<AsyncState>();
+    state->TestThread = std::this_thread::get_id();
+    struct Activation {
+      explicit Activation(const std::shared_ptr<AsyncState> &s) {
+        std::lock_guard<std::mutex> lock(activeAsyncMutex());
+        activeAsync() = s;
+      }
+      ~Activation() {
+        std::lock_guard<std::mutex> lock(activeAsyncMutex());
+        activeAsync().reset();
+      }
+    } activation(state);
+
+    fn(Done(state));
+
+    const auto timeout = Runner::instance().currentTimeout();
+    std::unique_lock<std::mutex> lock(state->Mutex);
+    const auto ended = [&] {
+      return state->Called || !state->Failures.empty();
+    };
+    if (timeout.count() > 0) {
+      // The watchdog fires first and reports the timeout.
+      state->Finished.wait(lock, ended);
+    } else if (!state->Finished.wait_for(lock, DefaultAsyncWait, ended)) {
+      throw AssertionError("done() was not called within " +
+                           std::to_string(DefaultAsyncWait.count()) +
+                           " ms; set a timeout to wait longer");
+    }
+    if (state->Failures.empty())
+      return;
+    std::string message = state->Failures.front();
+    for (std::size_t i = 1; i < state->Failures.size(); ++i)
+      message += "\n" + state->Failures[i];
+    throw AssertionError(message);
+  };
+}
+
+} // namespace detail
+
 namespace methods {
 
 class Block {
@@ -3563,6 +3860,15 @@ public:
     Runner::instance().setLastTestTimeout(options.Timeout);
     Runner::instance().setLastTestRetries(options.Retries);
     Runner::instance().setLastTestTags(options.Tags);
+  }
+
+  /// An asynchronous test: `fn` takes a cest::Done, and the test ends when
+  /// done() is called. See README, "Asynchronous tests".
+  template <typename Fn>
+    requires std::is_invocable_v<const Fn &, Done>
+  void operator()(const std::string &name, Fn fn,
+                  const TestOptions &options = {}) {
+    (*this)(name, detail::asyncTest(std::move(fn)), options);
   }
 
   /// A planned test, without a body: reported as todo, never run.
