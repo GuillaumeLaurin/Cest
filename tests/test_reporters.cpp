@@ -419,6 +419,28 @@ TEST_SUITE("Command line") {
     });
   });
 
+  cest::describe("--property-cases", []() {
+    cest::it("reads a count and rejects zero and non-numbers", []() {
+      cest::expect(parseArgs({}).PropertyCases).toBe(0LL);
+      cest::expect(parseArgs({"--property-cases=250"}).PropertyCases)
+          .toBe(250LL);
+      expectContains(parseArgs({"--property-cases=0"}).Error,
+                     "'--property-cases' expects");
+      expectContains(parseArgs({"--property-cases=x"}).Error,
+                     "'--property-cases' expects");
+      expectContains(parseArgs({"--property-cases=99999999999"}).Error,
+                     "'--property-cases' expects");
+    });
+
+    cest::it("reads the seed an --isolate parent passes", []() {
+      cest::expect(parseArgs({}).PropertySeed.has_value()).toBe(false);
+      cest::expect(*parseArgs({"--cest-property-seed=77"}).PropertySeed)
+          .toBe(std::uint64_t(77));
+      expectContains(parseArgs({"--cest-property-seed=x"}).Error,
+                     "'--cest-property-seed' expects");
+    });
+  });
+
   cest::describe("--slowest", []() {
     cest::it("is off by default and means 10 alone", []() {
       cest::expect(parseArgs({}).Slowest).toBe(0LL);

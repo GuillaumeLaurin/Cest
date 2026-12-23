@@ -335,6 +335,11 @@ inline std::string quotedString(std::string_view text) {
  * element with this same function; a class or enum with a std::formatter;
  * anything with operator<<; numbers; `<non-printable>` otherwise.
  */
+template <typename T> struct IsOptional : std::false_type {};
+template <typename T> struct IsOptional<std::optional<T>> : std::true_type {};
+template <typename T> struct IsTuple : std::false_type {};
+template <typename... T> struct IsTuple<std::tuple<T...>> : std::true_type {};
+
 template <typename T> std::string toStringSafe(const T &v) {
   if (isNullCString(v))
     return "nullptr";
@@ -364,6 +369,20 @@ template <typename T> std::string toStringSafe(const T &v) {
     return result + "]";
   } else if constexpr (is_pair_v<T>) {
     return "{" + toStringSafe(v.first) + ": " + toStringSafe(v.second) + "}";
+  } else if constexpr (std::is_same_v<T, std::nullopt_t>) {
+    return "nullopt";
+  } else if constexpr (IsOptional<T>::value) {
+    return v ? toStringSafe(*v) : std::string("nullopt");
+  } else if constexpr (IsTuple<T>::value) {
+    std::string result = "(";
+    std::apply(
+        [&result](const auto &...items) {
+          [[maybe_unused]] bool first = true;
+          ((result += (first ? "" : ", ") + toStringSafe(items), first = false),
+           ...);
+        },
+        v);
+    return result + ")";
   } else if constexpr (HasStdFormatter<T>) {
     return std::format("{}", v);
   } else if constexpr (is_streamable<T>::value) {
@@ -2182,6 +2201,19 @@ public:
   /// Death tests (detail::runDeathTest): the running test, and how many
   /// death expectations it ran so far.
   const std::string &currentTestPath() const { return CurrentTestPath; }
+
+  /// The seed of cest::forAll: --seed when given, else the run's random
+  /// seed, else one drawn for the run.
+  std::uint64_t propertySeed() const { return PropertySeed; }
+
+  /// Cases per cest::forAll call without its own count
+  /// (`--property-cases`, 100 by default).
+  int propertyCases() const { return PropertyCases; }
+  void setPropertyCases(int cases) { PropertyCases = cases > 0 ? cases : 100; }
+
+  /// Numbers the cest::forAll calls of the running test, so that each one
+  /// gets its own inputs.
+  std::uint64_t nextPropertyCall() { return PropertyCall++; }
   bool inTest() const { return CurrentTest != nullptr; }
   long long nextDeathIndex() { return ++DeathCounter; }
   /// Non-zero in a `--cest-death-child=<n>` process (Windows).
@@ -2313,6 +2345,8 @@ public:
     IsolatedChild = opts.IsolatedChild;
     Worker = opts.Worker;
     DefaultRetries = static_cast<int>(opts.Retries);
+    setPropertyCases(static_cast<int>(opts.PropertyCases));
+    FixedPropertySeed = opts.PropertySeed;
     BailAfter = opts.Bail;
     UpdateSnapshots = opts.UpdateSnapshots;
     SnapshotCi = opts.Ci;
@@ -2474,6 +2508,10 @@ public:
       seed = RandomSeed ? *RandomSeed : utils::makeRandomSeed();
       shuffler = std::make_unique<utils::Shuffler>(seed);
     }
+    PropertySeed = FixedPropertySeed ? *FixedPropertySeed
+                   : RandomSeed      ? *RandomSeed
+                   : RandomOrder     ? seed
+                                     : utils::makeRandomSeed();
     if (shuffler || (FailedFirst && !failedBefore.empty()))
       orderTree(Root, "", FailedFirst ? failedBefore : std::set<std::string>(),
                 shuffler.get());
@@ -2653,6 +2691,10 @@ private:
   // What is running, for the crash report.
   const utils::TestCase *CurrentTest = nullptr;
   std::string CurrentTestPath;
+  std::uint64_t PropertySeed = 0;
+  std::optional<std::uint64_t> FixedPropertySeed; ///< From the parent.
+  int PropertyCases = 100;
+  std::uint64_t PropertyCall = 0;
   std::chrono::steady_clock::time_point CurrentStart;
   const utils::Suite *CurrentHookSuite = nullptr;
   std::string CurrentHook;
@@ -2971,6 +3013,7 @@ private:
         CurrentStart = start;
         DeathCounter = 0;
         SnapshotCounter = 0;
+        PropertyCall = 0;
         detail::softState().Failures.clear();
         detail::infoState().Unwound.clear();
         if (timeout.count() > 0)
@@ -3347,7 +3390,11 @@ private:
 
   /// The arguments of an --isolate child or a -j worker.
   std::vector<std::string> childArguments() const {
-    std::vector<std::string> args{"--no-random", "--no-cache"};
+    std::vector<std::string> args{"--no-random", "--no-cache",
+                                  "--cest-property-seed=" +
+                                      std::to_string(PropertySeed)};
+    if (PropertyCases != 100)
+      args.push_back("--property-cases=" + std::to_string(PropertyCases));
     if (DefaultRetries > 0)
       args.push_back("--retries=" + std::to_string(DefaultRetries));
     if (UpdateSnapshots)
@@ -4616,6 +4663,8 @@ inline void setTags(const std::vector<std::string> &tags) {
   }                                                                            \
   }                                                                            \
   }
+
+#include "cest/property.hpp"
 
 #ifdef CEST_MAIN
 int main(int argc, char **argv) {

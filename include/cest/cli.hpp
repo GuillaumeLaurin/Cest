@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <cstdlib>
+#include <limits>
 #include <optional>
 #include <string>
 #include <vector>
@@ -54,7 +55,8 @@ struct Options {
   long long Bail = 0;           ///< `--bail[=<n>]`: stop after n failed tests.
   long long Repeat = 1;         ///< `--repeat=<n>`: run the tests n times.
   long long Retries = 0;        ///< `--retries=<n>`: run a failing test again.
-  long long Slowest = 0; ///< `--slowest[=<n>]`: list the n slowest tests.
+  long long Slowest = 0;       ///< `--slowest[=<n>]`: list the n slowest tests.
+  long long PropertyCases = 0; ///< `--property-cases=<n>`, 0 = 100.
   bool UpdateSnapshots = false; ///< `-u` / `--update-snapshots`.
   bool Ci = false; ///< `--ci`: a missing snapshot fails, not written.
   /// `--snapshot-dir=<dir>`: the snapshot files go there, not next to the
@@ -71,6 +73,9 @@ struct Options {
   /// `--cest-death-child=<n>`: on Windows, this process runs the n-th death
   /// expectation of the --exact test for its parent. Internal.
   long long DeathChild = 0;
+  /// `--cest-property-seed=<n>`: the cest::forAll seed of an --isolate
+  /// child or a -j worker, the parent's (they run with --no-random).
+  std::optional<std::uint64_t> PropertySeed;
   std::string CachePath = ".cest-cache"; ///< `--cache-path <dir>`.
   bool Help = false;
   std::string Error; ///< Non-empty when the command line is invalid.
@@ -131,6 +136,8 @@ inline const char *usage() {
          "  --slowest[=<n>]             List the <n> slowest tests after the "
          "summary\n"
          "                              (default 10)\n"
+         "  --property-cases=<n>        Cases per cest::forAll call "
+         "(default 100)\n"
          "  --repeat=<n>                Run the tests <n> times\n"
          "  --retries=<n>               Run a failing test up to <n> more "
          "times\n"
@@ -478,6 +485,13 @@ inline Options parse(int argc, const char *const *argv) {
             "'--list-tests' expects 'text' or 'json', got '" + value + "'";
         return opts;
       }
+    } else if (name == "cest-property-seed") {
+      long long seed = 0;
+      if (!detail::parseMilliseconds(value, seed)) {
+        opts.Error = "'--cest-property-seed' expects a non-negative integer";
+        return opts;
+      }
+      opts.PropertySeed = static_cast<std::uint64_t>(seed);
     } else if (name == "cest-death-child") {
       if (!detail::parseMilliseconds(value, opts.DeathChild) ||
           opts.DeathChild == 0) {
@@ -506,6 +520,15 @@ inline Options parse(int argc, const char *const *argv) {
                  opts.Slowest == 0) {
         opts.Error = "'--slowest' expects a positive number of tests, got '" +
                      value + "'";
+        return opts;
+      }
+    } else if (name == "property-cases") {
+      if (!detail::parseMilliseconds(value, opts.PropertyCases) ||
+          opts.PropertyCases == 0 ||
+          opts.PropertyCases > std::numeric_limits<int>::max()) {
+        opts.Error =
+            "'--property-cases' expects a positive number of cases, got '" +
+            value + "'";
         return opts;
       }
     } else if (name == "repeat") {

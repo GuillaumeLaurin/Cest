@@ -7,6 +7,7 @@ function(cest_sources out_headers)
     cest/macros/stringify.hpp
     cest/macros/compiler_detect.hpp
     cest/cli.hpp
+    cest/property.hpp
     cest/reporters/i_reporter.hpp
     cest/reporters/console_reporter.hpp
     cest/reporters/junit_reporter.hpp

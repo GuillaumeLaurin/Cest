@@ -681,6 +681,74 @@ it.forTypes<Numbers>("halves", []<typename T>() { /* ... */ });   // a tuple giv
 
 - **Ordinary tests:** the tests registered are like any other. `--filter`, `--list-tests`, `--shard`, `-j` and tags all apply, and `it.forTypes` takes the same options as `it` (`{.Timeout = 500ms}`).
 
+### Property-based tests
+
+An example-based test checks the inputs you thought of. `cest::forAll` checks a property on many generated inputs (100 by default) and, when one fails, **shrinks** it to a minimal counterexample, as QuickCheck and RapidCheck do:
+
+```cpp
+it("reverse twice is identity", [] {
+  cest::forAll([](const std::vector<int> &v) {   // one generated value per parameter
+    auto r = v;
+    std::reverse(r.begin(), r.end());
+    std::reverse(r.begin(), r.end());
+    expect(r).toEqual(v);
+  });
+});
+
+it("parses what it formats", [] {
+  cest::forAll(cest::gen::inRange(1, 100), cest::gen::string(),   // explicit generators
+               [](int n, const std::string &s) { /* ... */ });
+});
+```
+
+A failure shows the counterexample, the seed and the failure of that input:
+
+```text
+property failed after 4 case(s), shrunk 7 time(s)
+  counterexample: (50)
+  seed: 1234 (rerun with --seed=1234)
+  expect(50).toBeLessThan(50)
+```
+
+- **Reproducing:** the inputs come from the run's seed, the test's path and the number of the `forAll` call in the test, so `--seed=<n>` regenerates them, whatever the test order. `--isolate` children and `-j` workers use the parent's seed.
+- **How many cases:** `--property-cases=<n>` for the whole run, or per call with options passed first: `cest::forAll(cest::PropertyOptions{.Cases = 500, .MaxShrinks = 1000, .Seed = 42}, ...)`. `Seed` fixes this call's inputs whatever the run's seed. The first case is the smallest (empty containers, small numbers), and the values grow with the case number.
+- **Inside a property** use `expect` as usual; an exception also fails it. `CEST_CAPTURE` and `cest::Info` messages of the failing case are kept. Inside `cest::soft`, a failing property records one soft failure, with its counterexample.
+
+**Generators** (namespace `cest::gen`). Every generator shrinks, and so do the ones built from it:
+
+| Generator | Values | Shrinks toward |
+|---|---|---|
+| `arbitrary<T>()` | integers, floating point, `bool`, `char`, `std::string`, `std::vector`, `std::optional`, `std::pair`, `std::tuple`, and your types (see below). `forAll(fn)` uses it for each parameter | 0, `false`, `'a'`, shorter containers, `nullopt` |
+| `inRange(low, high)` | integers in `[low, high]` | the value closest to 0 |
+| `realInRange(low, high)` | floating point in `[low, high)` | 0 and integers in the range |
+| `character()`, `string(chars = character())` | printable ASCII | `'a'`, `""` |
+| `vectorOf(g)`, `containerOf<C>(g)` | 0 to `size` elements of `g` (`C`: `std::vector`, `std::deque`, `std::list`, `std::set`, ...) | fewer elements, then simpler ones |
+| `optional(g)` | `std::nullopt` one time in five | `std::nullopt` |
+| `tuple(g...)`, `build<T>(g...)` | `std::tuple`, or `T{a, b, ...}` for a struct | each field |
+| `elements({a, b, c})`, `oneOf(g1, g2, ...)` | one of the values, or of the generators | the first value |
+| `just(v)` | always `v` | (does not shrink) |
+| `g.map(f)`, `map(g, f)` | `f(x)` | through `x` |
+| `g.filter(pred)`, `filter(g, pred)` | the values of `g` that satisfy `pred` (100 tries per value, then an error) | the simpler values that still satisfy `pred` |
+
+Shrinking through `filter` only visits values the filter keeps, so it can stop at a local minimum. When the filter rejects many values, generate them directly instead (`inRange(0, 50).map([](int x) { return 2 * x + 1; })` for odd numbers).
+
+**Your types.** Specialise `cest::Arbitrary<T>` so that `forAll` can generate `T` parameters; `build` gives the struct shrinking field by field. A printer (`operator<<`, `std::formatter` or `cest::Printer`) shows it in the counterexample:
+
+```cpp
+struct Point { int X, Y; };
+
+template <> struct cest::Arbitrary<Point> {
+  static cest::gen::Gen<Point> make() {
+    return cest::gen::build<Point>(cest::gen::inRange(-100, 100),
+                                   cest::gen::inRange(-100, 100));
+  }
+};
+
+cest::forAll([](Point p) { expect(distance(p, p)).toBe(0); });
+```
+
+A generator from scratch is a `cest::gen::Gen<T>` built from a function of a `cest::gen::Random &` and the case's `size`, returning a `cest::gen::Shrinkable<T>`: a value with a function that lists its simpler values. Building on the generators above is usually enough.
+
 ## Skipping tests and suites
 
 Both `it` and `describe` support a `.skip()` call that marks a test or an entire suite as skipped. Skipped items appear in yellow in the output and are counted separately — they do not affect the pass/fail result.
