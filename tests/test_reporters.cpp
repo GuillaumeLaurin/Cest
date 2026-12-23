@@ -419,6 +419,49 @@ TEST_SUITE("Command line") {
     });
   });
 
+  cest::describe("--slowest", []() {
+    cest::it("is off by default and means 10 alone", []() {
+      cest::expect(parseArgs({}).Slowest).toBe(0LL);
+      cest::expect(parseArgs({"--slowest"}).Slowest).toBe(10LL);
+      cest::expect(parseArgs({"--slowest=3"}).Slowest).toBe(3LL);
+    });
+
+    cest::it("rejects zero and non-numbers", []() {
+      expectContains(parseArgs({"--slowest=0"}).Error, "'--slowest' expects");
+      expectContains(parseArgs({"--slowest=x"}).Error, "'--slowest' expects");
+    });
+
+    cest::it("ranks the slowest first, ties by file then path", []() {
+      using cest::detail::SlowRecord;
+      using ms = std::chrono::milliseconds;
+      const auto ranked = cest::detail::rankSlowest(
+          {SlowRecord{ms(5), "b.t", "z.cpp"}, SlowRecord{ms(9), "a.t", "y.cpp"},
+           SlowRecord{ms(5), "a.t", "z.cpp"}, SlowRecord{ms(5), "c.t", "a.cpp"},
+           SlowRecord{ms(1), "d.t", "a.cpp"}},
+          4);
+      cest::expect(ranked.size()).toBe(size_t(4));
+      cest::expect(ranked[0].Path).toBe(std::string("a.t"));
+      cest::expect(ranked[1].File + ":" + ranked[1].Path)
+          .toBe(std::string("a.cpp:c.t"));
+      cest::expect(ranked[2].File + ":" + ranked[2].Path)
+          .toBe(std::string("z.cpp:a.t"));
+      cest::expect(ranked[3].File + ":" + ranked[3].Path)
+          .toBe(std::string("z.cpp:b.t"));
+      cest::expect(cest::detail::rankSlowest({}, 3).empty()).toBe(true);
+    });
+
+    cest::it("aligns the paths", []() {
+      using cest::detail::SlowRecord;
+      const std::string out = cest::detail::formatSlowest(
+          {SlowRecord{std::chrono::milliseconds(1204), "net.downloads",
+                      "n.cpp"},
+           SlowRecord{std::chrono::milliseconds(63), "p.parses", "p.cpp"}});
+      cest::expect(out).toBe(
+          std::string("     1.204 s  net.downloads  n.cpp\n"
+                      "     0.063 s  p.parses       p.cpp\n"));
+    });
+  });
+
   cest::describe("other arguments", []() {
     cest::it("recognises --help and -h", []() {
       cest::expect(parseArgs({"--help"}).Help).toBeTruthy();

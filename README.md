@@ -1181,6 +1181,7 @@ Every binary that defines `CEST_MAIN` accepts these options:
 | `--reporter=<kind>[:<file>]` | Add a reporter. Repeatable. Kinds: `console` (default), `junit`, `github`, `json`, `tap` (see "Reporters"). |
 | `--output=<file>` | Output file for a `junit` reporter that has no explicit file. Defaults to `results.xml`. |
 | `--slow-threshold=<ms>` | Highlight in yellow the duration of every test slower than `<ms>` in the console reporter. |
+| `--slowest[=<n>]` | After the summary, list the `<n>` slowest tests (default 10), slowest first, with their file. Ties are sorted by file, then path. Works with `-j`; with `--repeat`, each test counts with its slowest run. |
 | `--filter=<pattern>` | Run only the tests whose full path contains `<pattern>` (see "Filtering tests"). |
 | `-e`, `--regex` | Treat the `--filter` and `--exclude` patterns as regular expressions. |
 | `--exclude=<pattern>` | Leave out the tests whose full path contains `<pattern>` (see "Tags and exclusion"). |
@@ -1620,6 +1621,15 @@ A reporter receives the events of a run (suites entered, tests passed, failed or
 ### Console reporter
 
 The default. It prints a Jest-style tree, a summary of the failures and the totals. Every test shows its duration, measured around the test body **and** its `beforeEach` / `afterEach` hooks: `(12 ms)`, or `(<1 ms)` for anything faster. With `--slow-threshold=<ms>` the duration of slower tests is printed in yellow. Set `NO_COLOR=1` to disable colours.
+
+`--slowest[=<n>]` adds the slowest tests after the summary (passed and failed ones; skipped tests do not run), with the same durations:
+
+```text
+Slowest 3 tests:
+     1.204 s  network.downloads the index  tests/test_network.cpp
+     0.630 s  parser.parses a 10 MB file   tests/test_parser.cpp
+     0.002 s  parser.parses an empty file  tests/test_parser.cpp
+```
 
 `ConsoleReporter(/*useTable=*/true)` prints the totals as a bordered table instead. Drawing it needs [tabulate](https://github.com/p-ranav/tabulate), the only optional dependency of Cest; without it, the table falls back to the default summary.
 
