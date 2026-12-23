@@ -11,7 +11,10 @@
  *    trampoline that calls your replacement. Lets you mock free functions and
  *    non-virtual methods that you can't modify or inject.
  *
- * Supported: Linux/macOS (x86_64, aarch64) and Windows (x86_64, aarch64).
+ * Supported: Linux and Windows, on x86_64 and aarch64. Not on macOS: the
+ * system does not let a program make its own code writable (W^X on the
+ * __TEXT segment), so hotpatch() fails there. Use MockFn or
+ * cest::VTableGuard instead, which work on every platform.
  *
  * Windows build notes:
  *  * Build tests with /INCREMENTAL:NO. Incremental linking inserts a thunk
@@ -44,11 +47,13 @@
 #define CEST_HOTPATCH_WIN32 0
 #endif
 
-/// @brief 1 when hot-patching works on this platform, else 0.
+/// @brief 1 when hot-patching compiles on this platform, else 0. It is 1 on
+/// macOS, where patching itself fails at run time.
 #define CEST_HOTPATCH_SUPPORTED (CEST_HOTPATCH_POSIX || CEST_HOTPATCH_WIN32)
 
 /// @def CEST_HOTPATCH_POSIX
-/// @brief 1 on Linux and macOS (mprotect), else 0.
+/// @brief 1 on Linux and macOS (mprotect), else 0. The code compiles on
+/// macOS, but patching fails there: see the file's description.
 /// @def CEST_HOTPATCH_WIN32
 /// @brief 1 on Windows (VirtualProtect), else 0.
 

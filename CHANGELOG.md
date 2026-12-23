@@ -141,6 +141,9 @@ changes only in a backward-compatible way until 2.0.0.
 
 ### Fixed
 
+- The documentation no longer says that `hotpatch()` works on macOS: the
+  system does not let a program make its own code writable, so it fails
+  there. `MockFn` and `VTableGuard` work on every platform.
 - `<windows.h>` no longer leaks `min` / `max` and other macros into test
   files.
 - `TEST_SUITE` under Clang 21+ with `-pedantic-errors`.
@@ -163,7 +166,7 @@ First preview.
 - `MockFn<Sig>` with `mockImplementation`, `mockReturnValue`,
   `mockReturnValueOnce`, `mockReset`, `mockClear`, `toHaveBeenCalled`,
   `toHaveBeenCalledTimes` and `toHaveBeenCalledWith`.
-- `cest::hotpatch()` on Linux and macOS.
+- `cest::hotpatch()` on Linux.
 - Jest-style console output.
 - A modular CMake build.
 
