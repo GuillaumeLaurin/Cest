@@ -24,6 +24,9 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#if defined(__FreeBSD__)
+#include <sys/sysctl.h>
+#endif
 #if defined(__APPLE__)
 #include <mach-o/dyld.h>
 #endif
@@ -219,6 +222,17 @@ inline std::string currentExecutable() {
   ::_NSGetExecutablePath(nullptr, &size);
   std::string path(size, '\0');
   if (::_NSGetExecutablePath(path.data(), &size) != 0)
+    return std::string();
+  path.resize(std::strlen(path.c_str()));
+  return path;
+#elif defined(__FreeBSD__)
+  // No /proc by default: ask the kernel for this process's path.
+  int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PATHNAME, -1};
+  std::size_t size = 0;
+  if (::sysctl(mib, 4, nullptr, &size, nullptr, 0) != 0 || size == 0)
+    return std::string();
+  std::string path(size, '\0');
+  if (::sysctl(mib, 4, path.data(), &size, nullptr, 0) != 0)
     return std::string();
   path.resize(std::strlen(path.c_str()));
   return path;

@@ -44,6 +44,9 @@ and Windows, found by new CI jobs.
 - `Cest::Cest` links `Threads::Threads` (and the installed package finds
   it): timeouts, asynchronous tests and `-j` workers use threads, which do
   not link without `-pthread` on FreeBSD.
+- On FreeBSD, Cest finds its own executable with `sysctl` (there is no
+  `/proc` by default), so `--isolate`, `-j`, timeouts and death tests can
+  start child processes.
 - The root `vcpkg.json` said 0.9.0; it follows the project version.
 
 ## [1.0.0] - 2026-12-23
