@@ -362,6 +362,36 @@ TEST_SUITE("Command line") {
     });
   });
 
+  cest::describe("--tag, --exclude-tag and --exclude", []() {
+    cest::it("collects repeated tags", []() {
+      const auto o =
+          parseArgs({"--tag=slow", "--tag", "gpu", "--exclude-tag=network"});
+      cest::expect(o.Error).toBe(std::string());
+      cest::expect(o.Tags).toEqual(std::vector<std::string>{"slow", "gpu"});
+      cest::expect(o.ExcludedTags).toEqual(std::vector<std::string>{"network"});
+    });
+
+    cest::it("reads --exclude, which -e turns into a regex", []() {
+      const auto o = parseArgs({"-e", "--exclude=^legacy"});
+      cest::expect(o.Error).toBe(std::string());
+      cest::expect(o.Exclude).toBe(std::string("^legacy"));
+      cest::expect(o.Regex).toBe(true);
+    });
+
+    cest::it("rejects empty values", []() {
+      expectContains(parseArgs({"--tag="}).Error, "'--tag' requires a tag");
+      expectContains(parseArgs({"--exclude-tag="}).Error,
+                     "'--exclude-tag' requires a tag");
+      expectContains(parseArgs({"--exclude="}).Error,
+                     "'--exclude' requires a pattern");
+    });
+
+    cest::it("still needs a pattern for -e", []() {
+      expectContains(parseArgs({"-e"}).Error,
+                     "'--regex' requires '--filter' or '--exclude'");
+    });
+  });
+
   cest::describe("--bail, --repeat and --retries", []() {
     cest::it("defaults to no bail, one run and no retries", []() {
       const auto o = parseArgs({});

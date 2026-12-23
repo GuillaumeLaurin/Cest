@@ -74,7 +74,7 @@ TEST_SUITE("test discovery") {
         {"a.first", "a.cpp", false, false},
         {"a.\"quoted\"\\path", "dir\\b.cpp", true, false},
         {"a.later", "a.cpp", false, false, true, false},
-        {"a.bug", "a.cpp", false, false, false, true},
+        {"a.bug", "a.cpp", false, false, false, true, {"slow", "q\""}},
     };
 
     cest::it("prints one path per line as text", [tests]() {
@@ -83,22 +83,29 @@ TEST_SUITE("test discovery") {
     });
 
     cest::it("prints escaped JSON", [tests]() {
+      const auto entry = [](const std::string &head, const char *todo,
+                            const char *failing, const char *tags) {
+        return "  {" + head + ", \"focused\": false, \"todo\": " + todo +
+               ", \"failing\": " + failing + ", \"tags\": " + tags + "}";
+      };
       cest::expect(printed(tests, cest::cli::ListFormat::Json))
-          .toBe(std::string(
-              "{\"tests\": [\n"
-              "  {\"path\": \"a.first\", \"file\": \"a.cpp\", \"skipped\": "
-              "false, \"focused\": false, \"todo\": false, \"failing\": "
-              "false},\n"
-              "  {\"path\": \"a.\\\"quoted\\\"\\\\path\", \"file\": "
-              "\"dir\\\\b.cpp\", \"skipped\": true, \"focused\": false, "
-              "\"todo\": false, \"failing\": false},\n"
-              "  {\"path\": \"a.later\", \"file\": \"a.cpp\", \"skipped\": "
-              "false, \"focused\": false, \"todo\": true, \"failing\": "
-              "false},\n"
-              "  {\"path\": \"a.bug\", \"file\": \"a.cpp\", \"skipped\": "
-              "false, \"focused\": false, \"todo\": false, \"failing\": "
-              "true}\n"
-              "]}\n"));
+          .toBe("{\"tests\": [\n" +
+                entry("\"path\": \"a.first\", \"file\": \"a.cpp\", "
+                      "\"skipped\": false",
+                      "false", "false", "[]") +
+                ",\n" +
+                entry("\"path\": \"a.\\\"quoted\\\"\\\\path\", \"file\": "
+                      "\"dir\\\\b.cpp\", \"skipped\": true",
+                      "false", "false", "[]") +
+                ",\n" +
+                entry("\"path\": \"a.later\", \"file\": \"a.cpp\", "
+                      "\"skipped\": false",
+                      "true", "false", "[]") +
+                ",\n" +
+                entry("\"path\": \"a.bug\", \"file\": \"a.cpp\", "
+                      "\"skipped\": false",
+                      "false", "true", "[\"slow\", \"q\\\"\"]") +
+                "\n]}\n");
     });
 
     cest::it("prints an empty JSON list", []() {

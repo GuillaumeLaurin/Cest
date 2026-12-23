@@ -28,6 +28,8 @@ struct Suite {
   bool IsTestSuiteRoot = false;
   /// Default timeout of its tests and nested describes; 0 = inherited.
   std::chrono::milliseconds Timeout{0};
+  /// cest::setTags: inherited by its tests and nested describes.
+  std::vector<std::string> Tags{};
 };
 
 } // namespace utils

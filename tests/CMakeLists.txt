@@ -354,6 +354,47 @@ cest_add_exit_code_test(report_json_file cest_reporters_fixture 1
   "Tests: +1 failed" --filter=report --reporter=console
   "--reporter=json:${CMAKE_CURRENT_BINARY_DIR}/report_json_file/out.json")
 
+# Tags (on tests, describes and the TEST_SUITE, inherited), --tag,
+# --exclude-tag, --exclude, and the CTest labels made from tags.
+add_executable(cest_tags_fixture test_tags_fixture.cpp)
+target_link_libraries(cest_tags_fixture PRIVATE Cest::Cest)
+cest_discover_tests(cest_tags_fixture TEST_PREFIX "tags: "
+  PROPERTIES LABELS tagged)
+cest_add_exit_code_test(tags_include cest_tags_fixture 0
+  "reads big files.*downloads.*uploads.*Tests: +3 passed, 3 total.*Filtered: +2 tests excluded" --no-random --tag=slow)
+cest_add_exit_code_test(tags_include_any cest_tags_fixture 0
+  "Tests: +4 passed, 4 total" --tag=legacy --tag=network --tag=slow)
+cest_add_exit_code_test(tags_exclude cest_tags_fixture 0
+  "Tests: +2 passed, 2 total" --exclude-tag=slow)
+cest_add_exit_code_test(tags_exclude_wins cest_tags_fixture 0
+  "Tests: +1 passed, 1 total" --tag=slow --exclude-tag=network)
+cest_add_exit_code_test(tags_inherited_root cest_tags_fixture 0
+  "Tests: +5 passed, 5 total" --tag=fixture)
+cest_add_exit_code_test(tags_none_match cest_tags_fixture 2
+  "Filtered: +5 tests excluded" --tag=gpu)
+cest_add_exit_code_test(tags_exclude_pattern cest_tags_fixture 0
+  "reads numbers.*Tests: +1 passed, 1 total" --filter=parser --exclude=parser.legacy --exclude-tag=slow)
+cest_add_exit_code_test(tags_exclude_regex cest_tags_fixture 0
+  "Tests: +3 passed, 3 total" -e "--exclude=^network[.]")
+cest_add_exit_code_test(tags_parallel cest_tags_fixture 0
+  "Tests: +3 passed, 3 total" --tag=slow -j 2)
+cest_add_exit_code_test(tags_list_json cest_tags_fixture 0
+  "\"path\": \"network[.]uploads\"[^}]*\"tags\": [[]\"slow\", \"fixture\", \"network\"[]]" --list-tests=json)
+# Multi-config generators (Visual Studio) list a configuration's tests only
+# with -C.
+add_test(NAME tags_ctest_labels
+  COMMAND ${CMAKE_CTEST_COMMAND} --test-dir ${CMAKE_BINARY_DIR} -N -L "^legacy$"
+    "$<$<BOOL:$<CONFIG>>:-C;$<CONFIG>>"
+  COMMAND_EXPAND_LISTS)
+set_tests_properties(tags_ctest_labels PROPERTIES
+  PASS_REGULAR_EXPRESSION "tags: parser[.]legacy[.]reads old files.*Total Tests: 1")
+add_test(NAME tags_ctest_property_labels
+  COMMAND ${CMAKE_CTEST_COMMAND} --test-dir ${CMAKE_BINARY_DIR} -N -L "^tagged$"
+    "$<$<BOOL:$<CONFIG>>:-C;$<CONFIG>>"
+  COMMAND_EXPAND_LISTS)
+set_tests_properties(tags_ctest_property_labels PROPERTIES
+  PASS_REGULAR_EXPRESSION "Total Tests: 5")
+
 # Snapshots: written, matched, updated, obsolete, --ci and -j, in a scratch
 # directory (see CheckSnapshots.cmake).
 add_executable(cest_snapshot_fixture test_snapshot_fixture.cpp)

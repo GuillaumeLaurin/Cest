@@ -32,8 +32,11 @@ struct Options {
   std::string Output;            ///< `--output=<file>` (junit default path).
   long long SlowThresholdMs = 0; ///< `--slow-threshold=<ms>`, 0 = disabled.
   std::string Filter;            ///< `--filter=<pattern>`, empty = no filter.
-  bool Regex = false;            ///< `-e` / `--regex`: Filter is a regex.
-  std::string Exact;             ///< `--exact=<path>`, empty = not given.
+  std::string Exclude;           ///< `--exclude=<pattern>`, empty = none.
+  std::vector<std::string> Tags; ///< `--tag=<tag>`, repeatable.
+  std::vector<std::string> ExcludedTags; ///< `--exclude-tag=<tag>`.
+  bool Regex = false;                 ///< `-e` / `--regex`: Filter is a regex.
+  std::string Exact;                  ///< `--exact=<path>`, empty = not given.
   ListFormat List = ListFormat::None; ///< `--list-tests[=text|json]`.
   /// `--shard=<index>/<total>`, or CEST_SHARD_INDEX and CEST_TOTAL_SHARDS.
   /// 0 / 0 = no sharding; otherwise 1 <= ShardIndex <= ShardTotal.
@@ -90,8 +93,14 @@ inline const char *usage() {
          "  --filter=<pattern>          Run only tests whose full path\n"
          "                              (describe.describe.it) contains "
          "<pattern>\n"
-         "  -e, --regex                 Treat --filter as a regular "
-         "expression\n"
+         "  --exclude=<pattern>         Leave out the tests whose full path "
+         "contains <pattern>\n"
+         "  -e, --regex                 Treat --filter and --exclude as "
+         "regular expressions\n"
+         "  --tag=<tag>                 Run only the tests with this tag "
+         "(repeatable)\n"
+         "  --exclude-tag=<tag>         Leave out the tests with this tag "
+         "(repeatable)\n"
          "  --exact=<path>              Run only the test whose full path is\n"
          "                              exactly <path> (no pattern, no regex)\n"
          "  --list-tests[=text|json]    Print the tests that would run, one\n"
@@ -388,7 +397,8 @@ inline Options parse(int argc, const char *const *argv) {
     } else if (name == "reporter" || name == "output" ||
                name == "slow-threshold" || name == "filter" || name == "seed" ||
                name == "cache-path" || name == "exact" || name == "jobs" ||
-               name == "snapshot-dir") {
+               name == "snapshot-dir" || name == "exclude" || name == "tag" ||
+               name == "exclude-tag") {
       if (i + 1 >= argc) {
         opts.Error = "option '--" + name + "' requires a value";
         return opts;
@@ -430,6 +440,18 @@ inline Options parse(int argc, const char *const *argv) {
                      value + "'";
         return opts;
       }
+    } else if (name == "exclude") {
+      if (value.empty()) {
+        opts.Error = "'--exclude' requires a pattern";
+        return opts;
+      }
+      opts.Exclude = value;
+    } else if (name == "tag" || name == "exclude-tag") {
+      if (value.empty()) {
+        opts.Error = "'--" + name + "' requires a tag";
+        return opts;
+      }
+      (name == "tag" ? opts.Tags : opts.ExcludedTags).push_back(value);
     } else if (name == "filter") {
       if (value.empty()) {
         opts.Error = "'--filter' requires a pattern";
@@ -542,8 +564,8 @@ inline Options parse(int argc, const char *const *argv) {
     }
   }
 
-  if (opts.Regex && opts.Filter.empty()) {
-    opts.Error = "'--regex' requires '--filter'";
+  if (opts.Regex && opts.Filter.empty() && opts.Exclude.empty()) {
+    opts.Error = "'--regex' requires '--filter' or '--exclude'";
     return opts;
   }
 

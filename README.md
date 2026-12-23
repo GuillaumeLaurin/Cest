@@ -1083,7 +1083,10 @@ Every binary that defines `CEST_MAIN` accepts these options:
 | `--output=<file>` | Output file for a `junit` reporter that has no explicit file. Defaults to `results.xml`. |
 | `--slow-threshold=<ms>` | Highlight in yellow the duration of every test slower than `<ms>` in the console reporter. |
 | `--filter=<pattern>` | Run only the tests whose full path contains `<pattern>` (see "Filtering tests"). |
-| `-e`, `--regex` | Treat the `--filter` pattern as a regular expression. |
+| `-e`, `--regex` | Treat the `--filter` and `--exclude` patterns as regular expressions. |
+| `--exclude=<pattern>` | Leave out the tests whose full path contains `<pattern>` (see "Tags and exclusion"). |
+| `--tag=<tag>` | Run only the tests with this tag. Repeatable: a test with any of them runs. |
+| `--exclude-tag=<tag>` | Leave out the tests with this tag. Repeatable. Wins over `--tag`. |
 | `--exact=<path>` | Run only the test whose full path is exactly `<path>`. Nothing in it is a pattern. Cannot be combined with `--filter`. |
 | `--list-tests[=text\|json]` | Print the tests that would run, without running anything (see "Listing tests"). |
 | `--summary-only` | Print a single line, `PASS 42 FAIL 0 SKIP 3 DURATION 1.400s`, instead of the per-test output. |
@@ -1129,6 +1132,37 @@ Every binary that defines `CEST_MAIN` accepts these options:
 - Tests excluded by the filter are **not** reported as skipped; they are only counted, and the console summary ends with `Filtered: N tests excluded`. This keeps the output about the tests you asked for.
 - The filter is applied **before** focus. `it.only` / `describe.only` are resolved among the tests that survived the filter, so a focused test that the filter removes does not silence the others.
 - Hooks of a `describe` whose tests were all filtered out do not run.
+
+### Tags and exclusion
+
+Tags group tests across files by kind (slow, network, gpu), like Catch2's `[tags]`:
+
+```cpp
+it("downloads the index", fn, {.Tags = {"network", "slow"}});
+
+describe("gpu", [] {
+  cest::setTags({"gpu"});   // every test of the describe, nested ones included
+  it("renders", fn);
+});
+
+TEST_SUITE("io") {
+  cest::setTags({"io"});    // every test of the file's TEST_SUITE
+}
+```
+
+```bash
+./cest_tests --tag=slow                          # only tests tagged slow
+./cest_tests --tag=gpu --tag=network             # tagged gpu or network
+./cest_tests --exclude-tag=network               # everything but network tests
+./cest_tests --filter=parser --exclude=parser.legacy
+./cest_tests -e --exclude="^legacy[.]"           # -e makes --exclude a regex too
+```
+
+- **Inheritance:** a test has its own tags, then those of its `describe` blocks and of its `TEST_SUITE`, each once. `cest::setTags` can be called anywhere in the block, also after some of its tests.
+- **Matching:** `--tag` keeps the tests with any of the given tags. `--exclude-tag` removes the tests with any of its tags, and wins over `--tag`. `--exclude` takes the same patterns as `--filter`, and is applied after it.
+- **Counting:** tests left out are counted with the filtered ones (`Filtered: 3 tests excluded`). When nothing is left, the exit code is `2`, as for `--filter`.
+- **With other options:** the selection is made before `--shard`, `--failed-first-only` and focus (`.only`), and works with `-j` and `--isolate`.
+- **Listing:** `--list-tests=json` gives each test's `"tags"`, and `cest_discover_tests` turns them into CTest labels (see "CTest and IDE integration").
 
 ### Random order
 
@@ -1419,14 +1453,14 @@ ctest -N                        # lists "math.adds two numbers", ...
 ctest -R "^math[.]" -j 8
 ```
 
-After each build of `my_tests`, its tests are listed with `--list-tests=json`. Each one is registered as `my_tests --exact=<path> --no-random --no-cache`, under its full path as the name. Skipped tests are registered as disabled. Options:
+After each build of `my_tests`, its tests are listed with `--list-tests=json`. Each one is registered as `my_tests --exact=<path> --no-random --no-cache`, under its full path as the name. Skipped tests are registered as disabled. Tags become CTest labels, so `ctest -L slow` runs the tests tagged `slow` (and `ctest -LE network` leaves out those tagged `network`). Options:
 
 | Option | Description |
 |---|---|
 | `EXTRA_ARGS <arg>...` | More arguments for every test run, e.g. `--slow-threshold=100`. |
 | `WORKING_DIRECTORY <dir>` | Where the tests run. Defaults to the current binary directory. |
 | `TEST_PREFIX <prefix>` / `TEST_SUFFIX <suffix>` | Added around every test name, to tell several binaries apart (`TEST_PREFIX "unit: "`). |
-| `PROPERTIES <name> <value>...` | Test properties set on every test, e.g. `LABELS unit TIMEOUT 10`. |
+| `PROPERTIES <name> <value>...` | Test properties set on every test, e.g. `LABELS unit TIMEOUT 10`. The tags of a test are added to these `LABELS`. |
 | `TEST_LIST <variable>` | CTest variable that receives the test names. Defaults to `<target>_TESTS`. |
 | `DISCOVERY_TIMEOUT <seconds>` | How long listing may take. Defaults to 30. |
 | `DISCOVERY_MODE POST_BUILD\|PRE_TEST` | List after the build (default), or when `ctest` starts. Use `PRE_TEST` when the binary cannot run at build time, for example when cross-compiling with an emulator. |
