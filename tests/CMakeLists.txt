@@ -27,6 +27,7 @@ add_executable(cest_tests
     test_record_reporters.cpp
     test_typed.cpp
     test_async.cpp
+    test_global.cpp
     test_float_tolerance.cpp
 )
 target_link_libraries(cest_tests PRIVATE Cest::Cest)
@@ -428,6 +429,31 @@ cest_add_exit_code_test(slowest_repeat cest_slowest_fixture 1
   "cest: run 2 of 2.*${CEST_SLOWEST_3}" --slowest --repeat=2)
 cest_add_exit_code_test(slowest_off cest_slowest_fixture 1
   "Ran all test suites[.]\n$" --no-random)
+# Global setup and teardown: their order around the hooks and tests, a
+# failing setup, teardown after a failure or a failing teardown, nothing
+# for --list-tests or when no test is selected, --isolate and -j.
+add_executable(cest_global_fixture test_global_fixture.cpp)
+target_link_libraries(cest_global_fixture PRIVATE Cest::Cest)
+add_executable(cest_global_fail_fixture test_global_fail_fixture.cpp)
+target_link_libraries(cest_global_fail_fixture PRIVATE Cest::Cest)
+cest_add_exit_code_test(global_order cest_global_fixture 0
+  "@setup A\n@fixture setUp\n@setup B\n@beforeAll\n@test\n@afterAll\n@teardown C\n@fixture tearDown\n$"
+  --no-random "--filter=see the fixture")
+cest_add_exit_code_test(global_after_failure cest_global_fixture 1
+  "@afterAll\n@teardown C\n@fixture tearDown\n$" --filter=fails)
+cest_add_exit_code_test(global_teardown_throws cest_global_fixture 3
+  "global teardown at [^\n]*test_global_fixture[.]cpp:[0-9]+ failed in its teardown: cannot stop the server\n@fixture tearDown\n$"
+  "--filter=breaks the teardown")
+cest_add_exit_code_test(global_setup_throws cest_global_fail_fixture 3
+  "Tests: +0 total.*@fixture setUp\ncest: global setup at [^\n]*test_global_fail_fixture[.]cpp:[0-9]+ failed: no database\ncest: no test was run\n@fixture tearDown\n$")
+cest_add_exit_code_test(global_list cest_global_fixture 0
+  "^[^@]*$" --list-tests)
+cest_add_exit_code_test(global_none_selected cest_global_fixture 2
+  "^[^@]*$" --filter=does-not-exist)
+cest_add_exit_code_test(global_isolate cest_global_fixture 0
+  "Tests: +1 passed, 1 total" "--filter=see the fixture" --isolate)
+cest_add_exit_code_test(global_parallel cest_global_fixture 1
+  "Tests: +1 failed, 2 passed, 3 total" -j 2)
 
 # Asynchronous tests: a cest::Done test passes, fails from another thread
 # or with done(error), and times out, in process, with --isolate and -j.

@@ -1741,7 +1741,93 @@ private:
   }
 };
 
+/// One global setup, teardown or fixture (see CEST_GLOBAL_SETUP).
+struct GlobalHook {
+  std::string Name;
+  std::function<void()> SetUp;    ///< May be empty.
+  std::function<void()> TearDown; ///< May be empty.
+};
+
+inline std::vector<GlobalHook> &globalHooks() {
+  static std::vector<GlobalHook> hooks;
+  return hooks;
+}
+
+inline std::string globalHookName(const char *kind, const char *file,
+                                  int line) {
+  return std::string(kind) + " at " + file + ":" + std::to_string(line);
+}
+
+template <typename Fn>
+bool registerGlobalSetup(Fn fn, const char *file, int line) {
+  globalHooks().push_back(
+      {globalHookName("global setup", file, line), std::move(fn), nullptr});
+  return true;
+}
+
+template <typename Fn>
+bool registerGlobalTeardown(Fn fn, const char *file, int line) {
+  globalHooks().push_back(
+      {globalHookName("global teardown", file, line), nullptr, std::move(fn)});
+  return true;
+}
+
+template <typename T> std::unique_ptr<T> &globalFixtureSlot() {
+  static std::unique_ptr<T> slot;
+  return slot;
+}
+
+template <typename T> bool registerGlobalFixture(const char *name) {
+  globalHooks().push_back({std::string("global fixture ") + name,
+                           [] {
+                             auto &slot = globalFixtureSlot<T>();
+                             slot = std::make_unique<T>();
+                             try {
+                               slot->setUp();
+                             } catch (...) {
+                               slot.reset();
+                               throw;
+                             }
+                           },
+                           [] {
+                             auto &slot = globalFixtureSlot<T>();
+                             if (!slot)
+                               return;
+                             struct Release {
+                               std::unique_ptr<T> &Slot;
+                               ~Release() { Slot.reset(); }
+                             } release{slot};
+                             slot->tearDown();
+                           }});
+  return true;
+}
+
 } // namespace detail
+
+/**
+ * @brief State shared by every test of the binary, set up once before the
+ *        first test and torn down after the last one (see
+ *        CEST_GLOBAL_FIXTURE). Override setUp and tearDown; a test reaches
+ *        the instance with cest::globalFixture<T>().
+ */
+struct GlobalFixture {
+  virtual ~GlobalFixture() = default;
+  virtual void setUp() {}
+  virtual void tearDown() {}
+};
+
+/// The instance of a CEST_GLOBAL_FIXTURE(T), while the tests run.
+template <typename T> T &globalFixture() {
+  static_assert(
+      std::is_base_of_v<GlobalFixture, T>,
+      "cest::globalFixture<T>: T must derive from cest::GlobalFixture");
+  auto &slot = detail::globalFixtureSlot<T>();
+  if (!slot)
+    throw std::logic_error(
+        "cest::globalFixture<T>(): the fixture is not set up; register it "
+        "with CEST_GLOBAL_FIXTURE(T), and use it from a test or a hook");
+  return *slot;
+}
 
 class Runner {
 public:
@@ -2348,6 +2434,8 @@ public:
     Passed = Failed = Skipped = Todo = 0;
     HookErrorCount = 0;
     HasFocus = false;
+    GlobalStarted = GlobalFailed = false;
+    GlobalReached = 0;
 
     for (const auto &warning : DuplicateSuiteWarnings)
       std::cerr << "cest: warning: " << warning << '\n';
@@ -2437,6 +2525,7 @@ public:
       joinWorkers();
       Isolate = savedIsolate;
     }
+    const bool globalTeardownOk = runGlobalTeardown();
     if (bailed())
       std::cerr << "cest: stopped after " << Failed
                 << " failed test(s) (--bail)\n";
@@ -2459,9 +2548,11 @@ public:
         std::cerr << "cest: warning: " << error << "\n";
     }
 
+    if (GlobalFailed)
+      return ExitHookThrew;
     if (Failed > 0)
       return ExitTestFailed;
-    if (HookErrorCount > 0)
+    if (HookErrorCount > 0 || !globalTeardownOk)
       return ExitHookThrew;
     if (EmptyShard) {
       std::cerr << "cest: shard " << ShardIndex << "/" << ShardTotal
@@ -2542,6 +2633,9 @@ private:
   long long Jobs = 1;                 ///< -j: worker processes.
   bool Parallel = false;              ///< This run uses -j workers.
   bool Worker = false;                ///< This process is a -j worker.
+  bool GlobalStarted = false;         ///< The global setups were run, this run.
+  bool GlobalFailed = false;          ///< One of them threw: no test runs.
+  std::size_t GlobalReached = 0;      ///< Entries whose setup succeeded.
   std::set<std::string> WorkerPaths;  ///< The tests a worker runs.
   // -j: the chunks of tests not yet given to a worker, the results, and
   // the threads that each wait for one worker process at a time.
@@ -2673,6 +2767,66 @@ private:
   /// Run every hook in `hooks`. If any throw, dispatch onHookError to all
   /// reporters and return false. The first failure's message is written to
   /// `errOut`.
+  /// What a global setup or teardown threw.
+  static std::string thrownMessage() {
+    try {
+      throw;
+    } catch (const AssertionError &e) {
+      return failureMessage(e);
+    } catch (const std::exception &e) {
+      return e.what();
+    } catch (...) {
+      return "unknown throw";
+    }
+  }
+
+  /// Run the global setups, once per run, before the first hook or test
+  /// that runs in this process. False when one threw: then no test runs.
+  bool ensureGlobalSetup() {
+    if (GlobalStarted)
+      return !GlobalFailed;
+    GlobalStarted = true;
+    const auto &hooks = detail::globalHooks();
+    for (GlobalReached = 0; GlobalReached < hooks.size(); ++GlobalReached) {
+      const auto &hook = hooks[GlobalReached];
+      if (!hook.SetUp)
+        continue;
+      try {
+        hook.SetUp();
+      } catch (...) {
+        std::cerr << "cest: " << hook.Name << " failed: " << thrownMessage()
+                  << "\ncest: no test was run\n"
+                  << std::flush;
+        GlobalFailed = true;
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /// The teardowns of the entries whose setup succeeded, in reverse order.
+  /// False when one threw.
+  bool runGlobalTeardown() {
+    if (!GlobalStarted)
+      return true;
+    bool ok = true;
+    const auto &hooks = detail::globalHooks();
+    for (std::size_t i = GlobalReached; i-- > 0;) {
+      if (!hooks[i].TearDown)
+        continue;
+      try {
+        hooks[i].TearDown();
+      } catch (...) {
+        std::cerr << "cest: " << hooks[i].Name
+                  << " failed in its teardown: " << thrownMessage() << "\n"
+                  << std::flush;
+        ok = false;
+      }
+    }
+    GlobalStarted = false;
+    return ok;
+  }
+
   bool runHooks(const HookList &hooks, const utils::Suite &owner,
                 const std::string &hookName, std::string &errOut) {
     bool ok = true;
@@ -2713,7 +2867,7 @@ private:
     if (HasFocus && !s.Focussed && !s.HasFocussedDescendant) {
       return;
     }
-    if (bailed())
+    if (bailed() || GlobalFailed)
       return;
 
     // Notify reporters that we're entering this suite. The synthetic Root
@@ -2741,7 +2895,8 @@ private:
 
     // beforeAll. With --isolate, hooks run in each child instead.
     std::string hookErr;
-    if (!s.Skipped && !Isolate) {
+    if (!s.Skipped && !Isolate &&
+        (s.BeforeAll.empty() || ensureGlobalSetup())) {
       CurrentHookSuite = &s;
       CurrentHook = "beforeAll";
       runHooks(s.BeforeAll, s, "beforeAll", hookErr);
@@ -2763,7 +2918,7 @@ private:
 
     // Tests
     for (const auto &t : s.Tests) {
-      if (bailed())
+      if (bailed() || GlobalFailed)
         break;
       if (HasFocus && !s.Skipped && !s.Focussed && !t.Focussed) {
         continue;
@@ -2787,6 +2942,9 @@ private:
         runIsolated(s, t, utils::joinTestPath(currentPath(), t.Name));
         continue;
       }
+
+      if (!ensureGlobalSetup())
+        break;
 
       CurrentTest = &t;
       CurrentTestPath = utils::joinTestPath(currentPath(), t.Name);
@@ -2918,13 +3076,13 @@ private:
       childAfter.push_back(h);
 
     for (const auto &c : s.Children) {
-      if (bailed())
+      if (bailed() || GlobalFailed)
         break;
       runSuite(c, childDepth, childBefore, childAfter);
     }
 
     // afterAll
-    if (!s.Skipped && !Isolate) {
+    if (!s.Skipped && !Isolate && !GlobalFailed) {
       std::string afterAllErr;
       CurrentHookSuite = &s;
       CurrentHook = "afterAll";
@@ -4310,6 +4468,25 @@ inline void setTags(const std::vector<std::string> &tags) {
 #define CEST_CAPTURE(...)                                                      \
   CEST_COUNTER_PUSH_ const ::cest::detail::Capture CEST_CAT(                   \
       cest_capture_, __COUNTER__)(#__VA_ARGS__, __VA_ARGS__) CEST_COUNTER_POP_
+/// `CEST_GLOBAL_SETUP([] { ... });` at namespace scope: run once before the
+/// first test of the binary (once per process that runs tests).
+#define CEST_GLOBAL_SETUP(...)                                                 \
+  CEST_COUNTER_PUSH_ [[maybe_unused]] static const bool CEST_CAT(              \
+      cest_global_, __COUNTER__) =                                             \
+      ::cest::detail::registerGlobalSetup(__VA_ARGS__, __FILE__, __LINE__)     \
+          CEST_COUNTER_POP_
+/// `CEST_GLOBAL_TEARDOWN([] { ... });`: run once after the last test.
+#define CEST_GLOBAL_TEARDOWN(...)                                              \
+  CEST_COUNTER_PUSH_ [[maybe_unused]] static const bool CEST_CAT(              \
+      cest_global_, __COUNTER__) =                                             \
+      ::cest::detail::registerGlobalTeardown(__VA_ARGS__, __FILE__, __LINE__)  \
+          CEST_COUNTER_POP_
+/// `CEST_GLOBAL_FIXTURE(Database);`: a cest::GlobalFixture set up before
+/// the first test and torn down after the last; cest::globalFixture<T>().
+#define CEST_GLOBAL_FIXTURE(Type)                                              \
+  CEST_COUNTER_PUSH_ [[maybe_unused]] static const bool CEST_CAT(              \
+      cest_global_, __COUNTER__) =                                             \
+      ::cest::detail::registerGlobalFixture<Type>(#Type) CEST_COUNTER_POP_
 } // namespace cest
 
 /// Each CEST_MATCHER for a type inherits the expectation that expect() returned
