@@ -1354,7 +1354,7 @@ Every binary that defines `CEST_MAIN` accepts these options:
 | `--reporter=<kind>[:<file>]` | Add a reporter. Repeatable. Kinds: `console` (default), `junit`, `github`, `json`, `tap` (see "Reporters"). |
 | `--output=<file>` | Output file for a `junit` reporter that has no explicit file. Defaults to `results.xml`. |
 | `--slow-threshold=<ms>` | Highlight in yellow the duration of every test slower than `<ms>` in the console reporter. |
-| `--slowest[=<n>]` | After the summary, list the `<n>` slowest tests (default 10), slowest first, with their file. Ties are sorted by file, then path. Works with `-j`; with `--repeat`, each test counts with its slowest run. |
+| `--slowest[=<n>]` | After the summary, list the `<n>` slowest tests (default 10), slowest first, with their file. Ties are sorted by file, then path. Works with `-j`; with `--repeat`, each test counts with its slowest run. The slowest `beforeAll` / `afterAll` hooks follow, in a list of their own. |
 | `--filter=<pattern>` | Run only the tests whose full path contains `<pattern>` (see "Filtering tests"). |
 | `-e`, `--regex` | Treat the `--filter` and `--exclude` patterns as regular expressions. |
 | `--exclude=<pattern>` | Leave out the tests whose full path contains `<pattern>` (see "Tags and exclusion"). |
@@ -1803,6 +1803,16 @@ Slowest 3 tests:
      0.630 s  parser.parses a 10 MB file   tests/test_parser.cpp
      0.002 s  parser.parses an empty file  tests/test_parser.cpp
 ```
+
+`beforeAll` and `afterAll` hooks are not part of any test's duration, so they get a list of their own, one line per suite and kind of hook (all the `beforeAll` hooks of a suite count together). Suites without such hooks are not listed:
+
+```text
+Slowest 2 beforeAll / afterAll hooks:
+     2.310 s  database (beforeAll)  tests/test_database.cpp
+     0.140 s  database (afterAll)   tests/test_database.cpp
+```
+
+With `--isolate` and `-j`, the child processes run the hooks, so a hook can run more than once; like a test with `--repeat`, it counts with its slowest run. Reporters receive these durations through `onHookTimed`.
 
 `ConsoleReporter(/*useTable=*/true)` prints the totals as a bordered table instead. Drawing it needs [tabulate](https://github.com/p-ranav/tabulate), the only optional dependency of Cest; without it, the table falls back to the default summary.
 

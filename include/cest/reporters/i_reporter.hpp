@@ -14,6 +14,15 @@ namespace cest {
 
 namespace reporters {
 
+/// The time the beforeAll or afterAll hooks of one suite took, for
+/// IReporter::onHookTimed.
+struct HookTiming {
+  std::string Hook; ///< "beforeAll" or "afterAll".
+  std::string Path; ///< The suite's full path: "describe.describe".
+  std::string File; ///< The source file of its TEST_SUITE.
+  std::chrono::nanoseconds Duration{0};
+};
+
 /**
  * @brief Interface implemented by every reporter.
  *
@@ -130,6 +139,14 @@ public:
   virtual void onBenchmark(const utils::BenchmarkResult &result) {
     (void)result;
   }
+
+  /**
+   * @brief Called after the beforeAll (or afterAll) hooks of one suite ran,
+   *        with the time they took together. Suites without such hooks
+   *        give no call. With --isolate and -j, the child processes run the
+   *        hooks, so one suite can give several calls.
+   */
+  virtual void onHookTimed(const HookTiming &timing) { (void)timing; }
 
   virtual void onRunEnd(int passed, int failed, int skipped) = 0;
 };

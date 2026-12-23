@@ -468,6 +468,26 @@ cest_add_exit_code_test(slowest_parallel cest_slowest_fixture 1
   "${CEST_SLOWEST_3}" --slowest -j 2)
 cest_add_exit_code_test(slowest_repeat cest_slowest_fixture 1
   "cest: run 2 of 2.*${CEST_SLOWEST_3}" --slowest --repeat=2)
+# The slowest beforeAll / afterAll hooks, in a list of their own: in
+# process, in the -j workers and the --isolate children, and with --repeat.
+add_executable(cest_slowest_hooks_fixture test_slowest_hooks_fixture.cpp)
+target_link_libraries(cest_slowest_hooks_fixture PRIVATE Cest::Cest)
+set(CEST_SLOWEST_HOOKS
+  "Slowest 3 beforeAll / afterAll hooks:\n +[0-9.]+ s  database [(]beforeAll[)] +[^\n]*test_slowest_hooks_fixture[.]cpp\n +[0-9.]+ s  cache [(]beforeAll[)] +[^\n]*test_slowest_hooks_fixture[.]cpp\n +[0-9.]+ s  database [(]afterAll[)] +[^\n]*test_slowest_hooks_fixture[.]cpp\n")
+cest_add_exit_code_test(slowest_hooks cest_slowest_hooks_fixture 0
+  "Slowest 3 tests:.*${CEST_SLOWEST_HOOKS}$" --no-random --slowest)
+cest_add_exit_code_test(slowest_hooks_parallel cest_slowest_hooks_fixture 0
+  "${CEST_SLOWEST_HOOKS}$" --slowest -j 2)
+cest_add_exit_code_test(slowest_hooks_isolate cest_slowest_hooks_fixture 0
+  "${CEST_SLOWEST_HOOKS}$" --slowest --isolate)
+cest_add_exit_code_test(slowest_hooks_repeat cest_slowest_hooks_fixture 0
+  "cest: run 2 of 2.*${CEST_SLOWEST_HOOKS}\ncest: 2 run[(]s[)], all passed" --slowest --repeat=2)
+cest_add_exit_code_test(slowest_hooks_count cest_slowest_hooks_fixture 0
+  "Slowest 1 beforeAll / afterAll hook:\n +[0-9.]+ s  database [(]beforeAll[)] +[^\n]*\n$"
+  --no-random --slowest=1)
+cest_add_exit_code_test(slowest_hooks_off cest_slowest_hooks_fixture 0
+  "Ran all test suites[.]\n$" --no-random)
+
 cest_add_exit_code_test(slowest_off cest_slowest_fixture 1
   "Ran all test suites[.]\n$" --no-random)
 # Global setup and teardown: their order around the hooks and tests, a

@@ -4,6 +4,7 @@
 #include "cest/core.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <initializer_list>
 #include <string>
 #include <vector>
@@ -174,6 +175,43 @@ TEST_SUITE("isolation") {
           .toBe(
               std::string("\n  output of the isolated process:\n    a\n    b"));
       cest::expect(cest::detail::childOutputSuffix(" \n")).toBe(std::string());
+    });
+  });
+
+  cest::describe("hook durations", []() {
+    cest::it("go through a child's output and back", []() {
+      const cest::reporters::HookTiming sent{
+          "afterAll", "db.with \"quotes\"\nand a line", "dir/a.cpp",
+          std::chrono::nanoseconds(1234567)};
+      const auto report = cest::detail::parseChildOutput(
+          cest::detail::childMarker("hooktime",
+                                    cest::detail::encodeHookTiming(sent)) +
+          cest::detail::childMarker("passed", ""));
+      cest::expect(report.Status).toBe(std::string("passed"));
+      cest::expect(report.HookTimes.size()).toBe(std::size_t{1});
+      cest::reporters::HookTiming got;
+      cest::expect(cest::detail::decodeHookTiming(report.HookTimes[0], got))
+          .toBe(true);
+      cest::expect(got.Hook).toBe(sent.Hook);
+      cest::expect(got.Path).toBe(sent.Path);
+      cest::expect(got.File).toBe(sent.File);
+      cest::expect(got.Duration.count()).toBe(sent.Duration.count());
+    });
+
+    cest::it("reject a malformed payload", []() {
+      cest::reporters::HookTiming got;
+      for (const std::string &text : {std::string(), std::string("beforeAll"),
+                                      std::string("beforeAll\x1f"
+                                                  "12\x1f"
+                                                  "a.cpp"),
+                                      std::string("beforeAll\x1f"
+                                                  "x\x1f"
+                                                  "a.cpp\x1f"
+                                                  "p"),
+                                      std::string("beforeAll\x1f\x1f"
+                                                  "a.cpp\x1f"
+                                                  "p")})
+        cest::expect(cest::detail::decodeHookTiming(text, got)).toBe(false);
     });
   });
 

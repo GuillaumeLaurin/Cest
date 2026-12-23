@@ -133,6 +133,17 @@ public:
               << utils::reset() << "\n";
   }
 
+  void onHookTimed(const HookTiming &timing) override {
+    if (Slowest == 0)
+      return;
+    const std::string path =
+        (timing.Path.empty() ? std::string("(top level)") : timing.Path) +
+        " (" + timing.Hook + ")";
+    auto &slot = HookDurations[{timing.File, path}];
+    if (slot.Path.empty() || timing.Duration > slot.Duration)
+      slot = {timing.Duration, path, timing.File};
+  }
+
   void onBenchmark(const utils::BenchmarkResult &result) override {
     Benchmarks.push_back(result);
   }
@@ -354,6 +365,20 @@ public:
                 << "\n"
                 << detail::formatSlowest(ranked) << std::flush;
     }
+
+    if (Slowest > 0 && !HookDurations.empty()) {
+      std::vector<detail::SlowRecord> records;
+      records.reserve(HookDurations.size());
+      for (const auto &entry : HookDurations)
+        records.push_back(entry.second);
+      const auto ranked = detail::rankSlowest(std::move(records), Slowest);
+      std::cout << "\n"
+                << utils::bold() << "Slowest " << ranked.size()
+                << " beforeAll / afterAll hook"
+                << (ranked.size() == 1 ? "" : "s") << ":" << utils::reset()
+                << "\n"
+                << detail::formatSlowest(ranked) << std::flush;
+    }
   }
 
 private:
@@ -430,6 +455,10 @@ private:
   /// across the runs of --repeat.
   std::map<std::pair<std::string, std::string>, cest::detail::SlowRecord>
       Durations;
+  /// The same for the beforeAll and afterAll hooks of each suite, by file
+  /// and "path (hook)".
+  std::map<std::pair<std::string, std::string>, cest::detail::SlowRecord>
+      HookDurations;
 
   void recordDuration(const utils::TestCase &test,
                       std::chrono::nanoseconds duration) {
