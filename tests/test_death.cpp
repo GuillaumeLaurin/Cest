@@ -2,6 +2,7 @@
 // child process (fork on POSIX, this binary again on Windows).
 #include "cest/core.hpp"
 
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -153,5 +154,11 @@ TEST_SUITE("death tests") {
       cest::expect(cest::Void([] { std::abort(); })).toAbort();
       cest::expect(cest::Void([] { std::exit(4); })).toExit(4);
     });
+
+    // A timeout starts the watchdog thread; the child's exit() must not
+    // destroy it (std::terminate on a joinable std::thread).
+    cest::it("exits cleanly while the watchdog runs",
+             []() { cest::expect(cest::Void([] { std::exit(5); })).toExit(5); },
+             {.Timeout = std::chrono::milliseconds(10000)});
   });
 }

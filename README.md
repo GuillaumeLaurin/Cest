@@ -1462,6 +1462,41 @@ it("talks to the flaky service", [] { /* ... */ }, {.Retries = 3});
 - **Retries:** a failing test runs again, with its `beforeEach` / `afterEach` hooks, up to its retry count: first the test's own (`{.Retries = n}`, `-1` meaning "inherit"), then `--retries`. If a run passes, the test passes and the console marks it `(flaky: passed on attempt 2)`. The JUnit report puts the first failure in the test's `<system-out>`. If no run passes, the last failure is reported, followed by `failed 3 attempts`.
 - **Where retries happen:** in the process running the test, also with `--isolate` and `-j`. A crash or a timeout is not retried.
 
+### Asynchronous tests
+
+A test whose work finishes on another thread (a thread pool, a callback, an event loop) takes a `cest::Done`, as with Mocha's `done`. The test ends when `done()` is called:
+
+```cpp
+it("calls back", [](cest::Done done) {
+  client.fetch("/x", [done](Response r) {
+    expect(r.status).toBe(200);   // a failure here fails the test
+    done();
+  });
+}, {.Timeout = 2s});
+```
+
+- **`done()`** ends the test. `done("message")` or `done(std::exception_ptr)` ends it with a failure. `Done` is copyable and thread-safe: give copies to callbacks.
+- **Failures on other threads:** while the test waits, a failing `expect()` on another thread is recorded for the test (it does not throw there) and ends the wait. The test fails with its message and location.
+- **How long it waits:** until `done()`, or until the test's timeout (see "Timeouts"), which then fails it as for any test. Without a timeout, it fails after 5 seconds with `done() was not called within 5000 ms`.
+
+Futures have matchers of their own, which wait at most the test's timeout (5 seconds without one):
+
+```cpp
+expect(std::async(compute)).resolvesTo(42);
+expect(std::async(compute)).resolvesToSatisfy([](int v) { return v > 0; });
+expect(std::async(save)).resolves();                            // std::future<void> too
+expect(std::async(failing)).rejectsWith<std::runtime_error>();  // or a base class
+expect(future).Not().resolvesTo(0);
+```
+
+They take a `std::future` or a `std::shared_future`. A `std::future` can be read once, so its expectation consumes it.
+
+**Threading caveats:**
+
+- Only one asynchronous test runs at a time in a process. With `-j`, each worker is a separate process, so this does not limit parallel runs.
+- A thread that outlives its test must not touch the test's data or call `expect()`: once the test has ended, a failure there is thrown on that thread and terminates the program. Join your threads, or make sure they are done when `done()` is called.
+- Hooks (`beforeEach`, `afterEach`) are synchronous: they run before the test body and after `done()`.
+
 ### CTest and IDE integration
 
 `cest_discover_tests()` registers one CTest test per `it`, like CMake's `gtest_discover_tests()`. `ctest -R` can then run a single test, CTest's `-j` runs them in parallel, and IDE test explorers built on CTest list each test (VS Code with CMake Tools or C++ TestMate, CLion, Visual Studio).

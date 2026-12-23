@@ -26,6 +26,7 @@ add_executable(cest_tests
     test_info.cpp
     test_record_reporters.cpp
     test_typed.cpp
+    test_async.cpp
 )
 target_link_libraries(cest_tests PRIVATE Cest::Cest)
 
@@ -408,6 +409,23 @@ cest_add_exit_code_test(typed_filter cest_typed_fixture 0
   "Tests: +1 passed, 1 total" "--filter=adds zero <long>")
 cest_add_exit_code_test(typed_parallel cest_typed_fixture 1
   "halves <float>.*Tests: +1 failed, 6 passed, 7 total" --no-random -j 2)
+
+# Asynchronous tests: a cest::Done test passes, fails from another thread
+# or with done(error), and times out, in process, with --isolate and -j.
+add_executable(cest_async_fixture test_async_fixture.cpp)
+target_link_libraries(cest_async_fixture PRIVATE Cest::Cest)
+set(CEST_ASYNC_DONE
+  "fails on another thread\n *expect[(]4[)][.]toBe[(]5[)]\n *at [^\n]*test_async_fixture[.]cpp:21.*done[(]error[)]: connection refused.*done[(]error[)]: threw: bad reply.*Tests: +3 failed, 1 passed, 4 total")
+cest_add_exit_code_test(async_done cest_async_fixture 1
+  "${CEST_ASYNC_DONE}" --no-random --filter=done)
+cest_add_exit_code_test(async_done_isolate cest_async_fixture 1
+  "${CEST_ASYNC_DONE}" --no-random --filter=done --isolate)
+cest_add_exit_code_test(async_done_parallel cest_async_fixture 1
+  "${CEST_ASYNC_DONE}" --no-random --filter=done -j 2)
+cest_add_exit_code_test(async_timeout cest_async_fixture 1
+  "timed out after 300 ms.*Tests: +1 failed, 1 total" "--filter=times out" --isolate)
+cest_add_exit_code_test(async_default_wait cest_async_fixture 1
+  "done[(][)] was not called within 5000 ms; set a timeout to wait longer" "--filter=default time")
 
 # Snapshots: written, matched, updated, obsolete, --ci and -j, in a scratch
 # directory (see CheckSnapshots.cmake).
