@@ -121,14 +121,22 @@ public:
       NodeStack.pop_back();
   }
 
+  void onTestRetried(const utils::TestCase &, int attempts,
+                     const std::string &) override {
+    PendingAttempts = attempts;
+  }
+
   void onTestPass(const utils::TestCase &test,
                   std::chrono::nanoseconds duration) override {
+    const int attempts = PendingAttempts;
+    PendingAttempts = 1;
     if (!InTestSuiteFile)
       return;
     auto leaf = std::make_unique<Node>();
     leaf->Kind = NodeKind::TestPass;
     leaf->Name = test.Name;
     leaf->Duration = duration;
+    leaf->Attempts = attempts;
     NodeStack.back()->Children.push_back(std::move(leaf));
     ++Files.back().PassedCount;
   }
@@ -259,6 +267,7 @@ private:
     std::string Message;
     std::string SuiteName;
     std::chrono::nanoseconds Duration{0};
+    int Attempts = 1; ///< > 1: passed only when retried (flaky).
     bool Skipped = false;
     std::vector<std::unique_ptr<Node>> Children;
   };
@@ -298,6 +307,7 @@ private:
   bool FilterActive = false;
   int Excluded = 0;
   utils::SnapshotSummary Snapshots;
+  int PendingAttempts = 1; ///< From onTestRetried, for the next pass.
   std::chrono::steady_clock::time_point StartTime;
 
   std::vector<FailureRecord> Failures;
@@ -370,6 +380,9 @@ private:
       std::cout << utils::green() << "\xE2\x9C\x93 " << utils::reset()
                 << n.Name;
       appendDuration(std::cout, n.Duration);
+      if (n.Attempts > 1)
+        std::cout << " " << utils::yellow() << "(flaky: passed on attempt "
+                  << n.Attempts << ")" << utils::reset();
       std::cout << "\n";
       break;
     }

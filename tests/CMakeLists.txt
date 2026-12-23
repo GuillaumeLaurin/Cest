@@ -280,6 +280,38 @@ set(CEST_INFO_EXPECTED
 cest_add_exit_code_test(info_report cest_info_fixture 1 "${CEST_INFO_EXPECTED}" --no-random)
 cest_add_exit_code_test(info_isolate cest_info_fixture 1 "${CEST_INFO_EXPECTED}" --no-random --isolate)
 
+# Run controls: --bail stops after n failures, --repeat runs everything n
+# times, and retries (per test or --retries) run a failing test again and
+# report it as flaky when a later run passes.
+add_executable(cest_run_controls_fixture test_run_controls_fixture.cpp)
+target_link_libraries(cest_run_controls_fixture PRIVATE Cest::Cest)
+cest_add_exit_code_test(controls_bail cest_run_controls_fixture 1
+  "Tests: +1 failed, 1 passed, 2 total.*stopped after 1 failed test[(]s[)] [(]--bail[)]" --no-random --filter=controls --bail)
+cest_add_exit_code_test(controls_bail_isolate cest_run_controls_fixture 1
+  "Tests: +1 failed, 1 passed, 2 total" --no-random --filter=controls --bail --isolate)
+cest_add_exit_code_test(controls_bail_parallel cest_run_controls_fixture 1
+  "Tests: +1 failed, 1 passed, 2 total" --no-random --filter=controls --bail -j 2)
+cest_add_exit_code_test(controls_bail_two cest_run_controls_fixture 1
+  "Tests: +2 failed, 1 passed, 3 total" --no-random --filter=controls --bail=2)
+cest_add_exit_code_test(controls_repeat cest_run_controls_fixture 0
+  "run 3 of 3.*3 run[(]s[)], all passed" "--filter=passes first" --repeat=3)
+cest_add_exit_code_test(controls_repeat_failing cest_run_controls_fixture 1
+  "2 run[(]s[)], 2 failed [(]run 1, 2[)]" "--filter=fails first" --repeat=2)
+cest_add_exit_code_test(controls_repeat_bail cest_run_controls_fixture 1
+  "1 run[(]s[)], 1 failed [(]run 1[)]" "--filter=fails first" --repeat=5 --bail)
+cest_add_exit_code_test(controls_retry_option cest_run_controls_fixture 0
+  "passes on its second run [(][^)]*[)] [(]flaky: passed on attempt 2[)]" "--filter=second run")
+cest_add_exit_code_test(controls_retries_flag cest_run_controls_fixture 0
+  "passes on its third run [(][^)]*[)] [(]flaky: passed on attempt 3[)]" "--filter=third run" --retries=2)
+cest_add_exit_code_test(controls_retries_exhausted cest_run_controls_fixture 1
+  "toBeGreaterThan[(]2[)].*failed 2 attempts" "--filter=third run" --retries=1)
+cest_add_exit_code_test(controls_no_retries cest_run_controls_fixture 1
+  "Tests: +1 failed, 1 total" "--filter=third run")
+cest_add_exit_code_test(controls_retries_isolate cest_run_controls_fixture 0
+  "flaky: passed on attempt 2.*flaky: passed on attempt 3" --filter=flaky --retries=2 --isolate --no-random)
+cest_add_exit_code_test(controls_retries_parallel cest_run_controls_fixture 0
+  "flaky: passed on attempt 2.*flaky: passed on attempt 3" --filter=flaky --retries=2 -j 2 --no-random)
+
 # Snapshots: written, matched, updated, obsolete, --ci and -j, in a scratch
 # directory (see CheckSnapshots.cmake).
 add_executable(cest_snapshot_fixture test_snapshot_fixture.cpp)

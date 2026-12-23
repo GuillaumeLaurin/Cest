@@ -17,6 +17,8 @@ struct TestCase {
   bool Focussed = false;
   /// 0 = use the describe's or the command line's (see cest::setTimeout).
   std::chrono::milliseconds Timeout{0};
+  /// Times a failing run is retried; -1 = the command line's (--retries).
+  int Retries = -1;
 };
 
 } // namespace utils

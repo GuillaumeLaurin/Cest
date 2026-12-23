@@ -48,6 +48,9 @@ struct Options {
   bool NoCache = false;         ///< `--no-cache`.
   bool Isolate = false;         ///< `--isolate`: one process per test.
   long long TimeoutMs = 0;      ///< `--timeout=<ms>`, 0 = none.
+  long long Bail = 0;           ///< `--bail[=<n>]`: stop after n failed tests.
+  long long Repeat = 1;         ///< `--repeat=<n>`: run the tests n times.
+  long long Retries = 0;        ///< `--retries=<n>`: run a failing test again.
   bool UpdateSnapshots = false; ///< `-u` / `--update-snapshots`.
   bool Ci = false; ///< `--ci`: a missing snapshot fails, not written.
   /// `--snapshot-dir=<dir>`: the snapshot files go there, not next to the
@@ -112,6 +115,11 @@ inline const char *usage() {
          "<ms>\n"
          "                              (default for tests without their "
          "own)\n"
+         "  --bail[=<n>]                Stop after <n> failed tests "
+         "(default 1)\n"
+         "  --repeat=<n>                Run the tests <n> times\n"
+         "  --retries=<n>               Run a failing test up to <n> more "
+         "times\n"
          "  -u, --update-snapshots      Rewrite the snapshots that do not "
          "match,\n"
          "                              and remove the obsolete ones\n"
@@ -454,6 +462,27 @@ inline Options parse(int argc, const char *const *argv) {
         return opts;
       }
       opts.SnapshotDir = value;
+    } else if (name == "bail") {
+      if (value.empty()) {
+        opts.Bail = 1;
+      } else if (!detail::parseMilliseconds(value, opts.Bail) ||
+                 opts.Bail == 0) {
+        opts.Error = "'--bail' expects a positive number of failures, got '" +
+                     value + "'";
+        return opts;
+      }
+    } else if (name == "repeat") {
+      if (!detail::parseMilliseconds(value, opts.Repeat) || opts.Repeat == 0) {
+        opts.Error =
+            "'--repeat' expects a positive number of runs, got '" + value + "'";
+        return opts;
+      }
+    } else if (name == "retries") {
+      if (!detail::parseMilliseconds(value, opts.Retries)) {
+        opts.Error =
+            "'--retries' expects a number of retries, got '" + value + "'";
+        return opts;
+      }
     } else if (name == "jobs") {
       if (!detail::parseMilliseconds(value, opts.Jobs)) {
         opts.Error = "'--jobs' expects a number of jobs, got '" + value + "'";

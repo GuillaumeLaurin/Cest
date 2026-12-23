@@ -118,10 +118,18 @@ public:
       Names.pop_back();
   }
 
+  void onTestRetried(const utils::TestCase &, int attempts,
+                     const std::string &firstFailure) override {
+    PendingNote = "flaky: passed on attempt " + std::to_string(attempts) +
+                  "\nfirst failure:\n" + firstFailure;
+  }
+
   void onTestPass(const utils::TestCase &test,
                   std::chrono::nanoseconds duration) override {
     Case &c = addCase(fullName(test.Name), duration);
     c.Kind = CaseKind::Pass;
+    c.Note = std::move(PendingNote);
+    PendingNote.clear();
   }
 
   void onTestFail(const utils::TestCase &test, const std::string &err,
@@ -187,6 +195,7 @@ private:
     CaseKind Kind = CaseKind::Pass;
     std::string Message;
     std::string ErrorType = "HookError"; ///< `type` of an `<error>`.
+    std::string Note; ///< `<system-out>` of a pass, e.g. a flaky test.
   };
 
   struct FileRecord {
@@ -196,6 +205,7 @@ private:
   };
 
   std::string Path;
+  std::string PendingNote; ///< From onTestRetried, for the next pass.
   std::ostream *Out = nullptr;
   std::vector<FileRecord> Files;
   FileRecord *Current = nullptr;
@@ -325,7 +335,11 @@ private:
 
         switch (k.Kind) {
         case CaseKind::Pass:
-          os << "/>\n";
+          if (k.Note.empty())
+            os << "/>\n";
+          else
+            os << ">\n      <system-out>" << escape(k.Note)
+               << "</system-out>\n    </testcase>\n";
           break;
         case CaseKind::Skipped:
           os << ">\n      <skipped/>\n    </testcase>\n";
