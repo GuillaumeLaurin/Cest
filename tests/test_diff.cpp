@@ -124,6 +124,59 @@ TEST_SUITE("assertion diffs") {
     });
   });
 
+  describe("diff helpers", [] {
+    it("never cut a UTF-8 character when truncating", [] {
+      // "\xC3\xA9" (e acute) is two bytes: a cut at 5 would split one.
+      std::string text;
+      for (int i = 0; i < 5; ++i)
+        text += "\xC3\xA9";
+      const std::string cut = detail::truncateValue(text, 5);
+      expect(cut.substr(0, 4)).toBe(std::string("\xC3\xA9\xC3\xA9"));
+      expect(has(cut, "(6 more)")).toBe(true);
+      expect(detail::truncateValue("short", 5)).toBe(std::string("short"));
+    });
+
+    it("count characters, not bytes", [] {
+      expect(detail::displayWidth("a\xC3\xA9"
+                                  "b"))
+          .toBe(size_t(3));
+    });
+
+    it("give an empty line past the end", [] {
+      expect(detail::lineAt("a\nb", 1)).toBe(std::string("b"));
+      expect(detail::lineAt("a\nb", 5)).toBe(std::string());
+      expect(detail::lineAt("a\nb\n", 0)).toBe(std::string("a"));
+    });
+
+    it("diff only long or multi-line strings", [] {
+      expect(detail::stringDiff("abc", "abd")).toBe(std::string());
+      const std::string longText(50, 'x');
+      expect(
+          has(detail::stringDiff("x", longText), "first difference at index 1"))
+          .toBe(true);
+      expect(has(detail::stringDiff("a", "a\nb"), "line 1")).toBe(true);
+    });
+
+    it("keep UTF-8 characters whole around the difference", [] {
+      std::string a;
+      for (int i = 0; i < 30; ++i)
+        a += "\xC3\xA9";
+      std::string b = a;
+      b[41] = 'X'; // In the middle of the 21st character.
+      const std::string diff = detail::stringDiff(b, a);
+      expect(has(diff, "first difference at index 41")).toBe(true);
+      expect(has(diff, "^")).toBe(true);
+      // The windows start and end on character boundaries.
+      for (const std::string &line :
+           {std::string("expected: \""), std::string("received: \"")}) {
+        const auto at = diff.find(line) + line.size();
+        expect(static_cast<unsigned char>(diff[at]) == 0x80 ||
+               (static_cast<unsigned char>(diff[at]) & 0xC0) != 0x80)
+            .toBe(true);
+      }
+    });
+  });
+
   describe("containers", [] {
     it("name the first mismatching vector index", [] {
       const std::string msg = messageOf([] {

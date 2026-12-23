@@ -114,7 +114,7 @@ TEST_SUITE("bench") {
           .toBe(std::string("cest::bench.does not run without --benchmark"));
     });
 
-    cest::it("gives stable statistics on a fixed workload", []() {
+    cest::it("gives consistent statistics on a fixed workload", []() {
       BenchmarksOn on(20);
       const auto r = cest::bench("sum 1000", [](cest::BenchState &state) {
         state.measure([] { return sumTo(1000); });
@@ -126,8 +126,9 @@ TEST_SUITE("bench") {
       cest::expect(r.MinNs).toBeLessThanOrEqual(r.MedianNs);
       cest::expect(r.MinNs).toBeLessThanOrEqual(r.MeanNs);
       cest::expect(r.StdDevNs).toBeGreaterThanOrEqual(0.0);
-      // Each sample lasts at least 1 ms, so the samples are close.
-      cest::expect(r.StdDevNs).toBeLessThan(r.MeanNs);
+      cest::expect(r.MinNs).toBeGreaterThan(0.0);
+      // No bound on the deviation: on a loaded machine (CI, -j) one slow
+      // sample can make it larger than the mean.
     });
 
     cest::it("measures more for more work: doNotOptimize keeps it", []() {

@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -419,6 +421,47 @@ TEST_SUITE("Command line") {
     });
   });
 
+  cest::describe("command line errors", []() {
+    cest::it("rejects bad values", []() {
+      expectContains(parseArgs({"--slow-threshold=1234567890123"}).Error,
+                     "--slow-threshold");
+      expectContains(parseArgs({"--slow-threshold=12a"}).Error,
+                     "--slow-threshold");
+      expectContains(parseArgs({"--reporter=json:"}).Error,
+                     "empty file in '--reporter=json:'");
+      expectContains(parseArgs({"--reporter=console:x.txt"}).Error,
+                     "does not take a file");
+      expectContains(parseArgs({"--output="}).Error,
+                     "'--output' requires a file name");
+      expectContains(parseArgs({"--cache-path="}).Error,
+                     "'--cache-path' requires a directory");
+      expectContains(parseArgs({"--cest-death-child=0"}).Error,
+                     "expects a positive index");
+      expectContains(parseArgs({"--benchmark-samples=99999999999"}).Error,
+                     "'--benchmark-samples' expects");
+      expectContains(parseArgs({"--repeat=0"}).Error, "--repeat");
+    });
+
+    cest::it("takes the value of a long option from the next argument", []() {
+      const auto o = parseArgs({"--exclude-tag", "slow", "--tag", "fast"});
+      cest::expect(o.Error).toBe(std::string());
+      cest::expect(o.ExcludedTags.size()).toBe(size_t(1));
+      expectContains(parseArgs({"--exclude-tag"}).Error,
+                     "option '--exclude-tag' requires a value");
+      expectContains(parseArgs({"--snapshot-dir"}).Error,
+                     "option '--snapshot-dir' requires a value");
+    });
+
+    cest::it("allows --output only with a junit reporter", []() {
+      cest::expect(
+          parseArgs({"--reporter=json", "--reporter=junit", "--output=r.xml"})
+              .Error)
+          .toBe(std::string());
+      expectContains(parseArgs({"--reporter=json", "--output=r.xml"}).Error,
+                     "'--output' requires '--reporter=junit'");
+    });
+  });
+
   cest::describe("--benchmark", []() {
     cest::it("is off by default; --benchmark-samples implies it", []() {
       cest::expect(parseArgs({}).Benchmark).toBe(false);
@@ -534,6 +577,140 @@ TEST_SUITE("Command line") {
 
     cest::it("rejects stray positional arguments", []() {
       cest::expect(parseArgs({"stray"}).Error.empty()).toBeFalsy();
+    });
+  });
+}
+
+TEST_SUITE("File reporters: edge cases") {
+  cest::describe("class names and test names", []() {
+    cest::it("come from the file name, whatever its shape", []() {
+      std::ostringstream out;
+      cest::reporters::JUnitReporter r(out);
+      const auto unnamed = makeSuite("");
+      r.onRunStart(0, true);
+      for (const std::string &file :
+           {std::string(""), std::string("dir/.hidden"), std::string("plain"),
+            std::string("dir\\sub\\b.cpp")}) {
+        const auto root = makeSuite("", true, file);
+        r.onSuiteStart(root, 0);
+        r.onSuiteStart(unnamed, 1);
+        r.onTestPass(makeTest("t"), milliseconds(1));
+        r.onSuiteEnd(unnamed, 1);
+        r.onSuiteEnd(root, 0);
+      }
+      r.onSuiteEnd(unnamed, 1); // Unbalanced: ignored.
+      r.onRunEnd(4, 0, 0);
+      const std::string xml = out.str();
+      expectContains(xml, "classname=\"cest\"");
+      expectContains(xml, "classname=\".hidden\"");
+      expectContains(xml, "classname=\"plain\"");
+      expectContains(xml, "classname=\"b\"");
+      expectContains(xml, "name=\"t\"");
+    });
+  });
+
+  cest::describe("a report that cannot be written", []() {
+    cest::it("is reported on stderr, without throwing", []() {
+      const auto blocker =
+          std::filesystem::temp_directory_path() / "cest_report_blocker";
+      std::filesystem::remove_all(blocker);
+      {
+        std::ofstream(blocker) << "a file, not a directory";
+      }
+      const std::string target = (blocker / "report.xml").string();
+      std::ostringstream err;
+      auto *previous = std::cerr.rdbuf(err.rdbuf());
+      {
+        cest::reporters::JUnitReporter junit(target);
+        junit.onRunStart(0, true);
+        junit.onRunEnd(0, 0, 0);
+        cest::reporters::JsonReporter json(target);
+        json.onRunStart(0, true);
+        json.onRunEnd(0, 0, 0);
+      }
+      std::cerr.rdbuf(previous);
+      std::filesystem::remove_all(blocker);
+      expectContains(err.str(), "for writing the JUnit report");
+      expectContains(err.str(), "for writing the json report");
+    });
+  });
+}
+
+TEST_SUITE("Console reporter summaries") {
+  cest::describe("a run with every kind of result", []() {
+    cest::it("is summed up in the table, every test shown", []() {
+      cest::reporters::ConsoleReporter r(/*useTable=*/true,
+                                         /*autoCompact=*/false);
+      r.setSlowest(2);
+      const auto first = makeSuite("", true, "first.cpp");
+      const auto group = makeSuite("group");
+      const auto second = makeSuite("", true, "second.cpp");
+      cest::utils::BenchmarkResult skippedBench;
+      skippedBench.Name = "later";
+      skippedBench.TestPath = "group.passes";
+      skippedBench.Skipped = true;
+      const std::string out = captureCout([&]() {
+        r.onRunStart(0, true);
+        r.onFiltered(3);
+        r.onSuiteStart(first, 0);
+        r.onSuiteStart(group, 1);
+        r.onTestPass(makeTest("passes"), milliseconds(2));
+        r.onTestFail(makeTest("fails"), "expect(1).toBe(2)", milliseconds(1));
+        r.onTestSkip(makeTest("is skipped"));
+        r.onTestTodo(makeTest("is planned"));
+        r.onBenchmark(skippedBench);
+        r.onBenchmark(skippedBench);
+        r.onSuiteEnd(group, 1);
+        r.onHookError(first, "afterAll", "boom");
+        r.onSuiteEnd(first, 0);
+        r.onSuiteStart(second, 0);
+        r.onTestPass(makeTest("also passes"), milliseconds(1));
+        r.onSuiteEnd(second, 0);
+        r.onRunEnd(2, 1, 1);
+      });
+      expectContains(out, "also passes");
+      expectContains(out, "afterAll");
+      expectContains(out, "2 skipped; run with --benchmark to measure them");
+#if CEST_HAS_TABULATE
+      expectContains(out, "1 failed, 1 passed, 2 total");
+      expectContains(out, "3 tests excluded");
+#endif
+    });
+
+    cest::it("has a table for an empty run too", []() {
+      cest::reporters::ConsoleReporter r(/*useTable=*/true);
+      r.setSlowest(3);
+      const std::string out = captureCout([&]() {
+        r.onRunStart(0, true);
+        r.onRunEnd(0, 0, 0);
+      });
+#if CEST_HAS_TABULATE
+      expectContains(out, "0 total");
+#endif
+      cest::expect(out.find("Slowest")).toBe(std::string::npos);
+    });
+  });
+}
+
+TEST_SUITE("Console reporter outside a file") {
+  cest::describe("events before any test file", []() {
+    cest::it("are ignored", []() {
+      cest::reporters::ConsoleReporter r;
+      const auto describe = makeSuite("loose", false, "x.cpp");
+      const auto test = makeTest("stray");
+      const std::string out = captureCout([&]() {
+        r.onRunStart(0, true);
+        r.onSuiteStart(describe, 1);
+        r.onTestPass(test, milliseconds(1));
+        r.onTestFail(test, "expect(1).toBe(2)", milliseconds(1));
+        r.onTestSkip(test);
+        r.onTestTodo(test);
+        r.onTestRetried(test, 2, "first");
+        r.onTestCrash(test, "crashed: SIGSEGV", milliseconds(1));
+        r.onHookError(describe, "beforeAll", "boom");
+        r.onSuiteEnd(describe, 1);
+      });
+      cest::expect(out.find("stray")).toBe(std::string::npos);
     });
   });
 }
