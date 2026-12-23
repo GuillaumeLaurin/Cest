@@ -27,6 +27,7 @@ add_executable(cest_tests
     test_record_reporters.cpp
     test_typed.cpp
     test_async.cpp
+    test_float_tolerance.cpp
 )
 target_link_libraries(cest_tests PRIVATE Cest::Cest)
 
