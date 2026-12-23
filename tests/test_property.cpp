@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <optional>
 #include <ostream>
 #include <set>
@@ -275,14 +276,28 @@ TEST_SUITE("property") {
       const auto odd = cest::gen::filter(cest::gen::inRange(0, 1000),
                                          [](int x) { return x % 2 == 1; });
       cest::forAll(odd, [](int x) { cest::expect(x % 2).toBe(1); });
-      // Shrinking skips the values the filter rejects, so it can stop at a
-      // local minimum (13 rather than 11): check what it must guarantee.
-      const std::string shown = counterexample(failureOf([odd] {
-        cest::forAll(odd, [](int x) { cest::expect(x).toBeLessThan(11); });
-      }));
-      const int value = std::stoi(shown.substr(1));
-      cest::expect(value % 2).toBe(1);
-      cest::expect(value).toBeGreaterThanOrEqual(11);
+      // The rejected even values are looked past, so shrinking reaches the
+      // smallest odd counterexample whatever the seed.
+      for (std::uint64_t seed = 1; seed <= 20; ++seed) {
+        const std::string shown = counterexample(failureOf([odd, seed] {
+          cest::forAll(cest::PropertyOptions{.Seed = seed}, odd,
+                       [](int x) { cest::expect(x).toBeLessThan(11); });
+        }));
+        cest::expect(shown).toBe(std::string("(11)"));
+      }
+    });
+
+    cest::it("filter shrinks past runs of rejected values", []() {
+      // Six values in seven are rejected: the minimum is still reached.
+      const auto sevens = cest::gen::filter(cest::gen::inRange(0, 5000),
+                                            [](int x) { return x % 7 == 0; });
+      for (std::uint64_t seed = 1; seed <= 10; ++seed) {
+        const std::string shown = counterexample(failureOf([sevens, seed] {
+          cest::forAll(cest::PropertyOptions{.Seed = seed}, sevens,
+                       [](int x) { cest::expect(x).toBeLessThan(100); });
+        }));
+        cest::expect(shown).toBe(std::string("(105)"));
+      }
     });
 
     cest::it("filter fails when nothing passes", []() {

@@ -730,7 +730,7 @@ property failed after 4 case(s), shrunk 7 time(s)
 | `g.map(f)`, `map(g, f)` | `f(x)` | through `x` |
 | `g.filter(pred)`, `filter(g, pred)` | the values of `g` that satisfy `pred` (100 tries per value, then an error) | the simpler values that still satisfy `pred` |
 
-Shrinking through `filter` only visits values the filter keeps, so it can stop at a local minimum. When the filter rejects many values, generate them directly instead (`inRange(0, 50).map([](int x) { return 2 * x + 1; })` for odd numbers).
+Shrinking through `filter` looks past the values the filter rejects: when a simpler value is rejected, the values it shrinks to are tried in its place, up to 3 rejected values in a row. A filter that rejects most values still slows generation down (100 tries per case at most), so generate such values directly when you can (`inRange(0, 50).map([](int x) { return 2 * x + 1; })` for odd numbers).
 
 **Your types.** Specialise `cest::Arbitrary<T>` so that `forAll` can generate `T` parameters; `build` gives the struct shrinking field by field. A printer (`operator<<`, `std::formatter` or `cest::Printer`) shows it in the counterexample:
 
