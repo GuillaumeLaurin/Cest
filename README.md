@@ -2123,8 +2123,10 @@ TEST_SUITE(Math) {
 ```
 
 ```bash
-g++ -std=c++20 -I single_include my_tests.cpp -o my_tests && ./my_tests
+g++ -std=c++20 -pthread -I single_include my_tests.cpp -o my_tests && ./my_tests
 ```
+
+Cest uses threads (timeouts, asynchronous tests, `-j`): pass `-pthread` on Linux and FreeBSD. With CMake, `Cest::Cest` links `Threads::Threads` for you.
 
 To try Cest without installing anything, use [Compiler Explorer](https://godbolt.org). Choose a C++20 compiler, add `-std=c++20` to the compiler options, and include the single header by URL:
 

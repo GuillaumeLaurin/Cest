@@ -201,6 +201,8 @@ function(cest_add_table_detection_test name expected)
   add_executable(${name} test_table_fixture.cpp)
   target_include_directories(${name} PRIVATE "${PROJECT_SOURCE_DIR}/include")
   target_compile_features(${name} PRIVATE cxx_std_20)
+  # What Cest::Cest would bring: the runner uses threads.
+  target_link_libraries(${name} PRIVATE Threads::Threads)
   if(MSVC)
     target_compile_options(${name} PRIVATE /utf-8 /Zc:__cplusplus)
   endif()
@@ -239,6 +241,7 @@ if(CEST_SINGLE_HEADER_TESTS)
   target_include_directories(cest_single_header_tests PRIVATE
     "${PROJECT_SOURCE_DIR}/single_include")
   target_compile_features(cest_single_header_tests PRIVATE cxx_std_20)
+  target_link_libraries(cest_single_header_tests PRIVATE Threads::Threads)
   target_compile_definitions(cest_single_header_tests PRIVATE
     CEST_TEST_PROJECT_VERSION="${PROJECT_VERSION}")
   if(CEST_WITH_TABULATE)
