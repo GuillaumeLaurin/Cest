@@ -1,13 +1,22 @@
 #ifndef CEST_VERSION_HPP
 #define CEST_VERSION_HPP
 
+/**
+ * @file version.hpp
+ * @brief The version of Cest, as macros.
+ *
+ * Generated from cmake/version.hpp.in with the version given to project()
+ * in CMakeLists.txt: do not edit the generated file.
+ */
+
 #include "cest/macros/stringify.hpp"
 
-#define CEST_VERSION_MAJOR 0
-#define CEST_VERSION_MINOR 9
-#define CEST_VERSION_BUGFIX 0
-#define CEST_VERSION_BUILD 0
+#define CEST_VERSION_MAJOR @PROJECT_VERSION_MAJOR@   ///< M of M.m.p.
+#define CEST_VERSION_MINOR @PROJECT_VERSION_MINOR@   ///< m of M.m.p.
+#define CEST_VERSION_BUGFIX @PROJECT_VERSION_PATCH@  ///< p of M.m.p.
+#define CEST_VERSION_BUILD @CEST_VERSION_TWEAK@ ///< The tweak; 0 for none.
 
+/// @brief A suffix such as "-rc1"; empty for a release.
 #define CEST_VERSION_STATUS ""
 
 #if CEST_VERSION_BUILD != 0
@@ -21,32 +30,34 @@
   CEST_VERSION_STATUS
 #endif
 
-/* Version Legend:
-   M = Major, m = minor, p = patch, t = tweak, s = status ; [] - excluded if 0
- */
+/// @def CEST_PROJECT_VERSION
+/// @brief The version, `"M.m.p[.t]-s"`.
 
-// Format - M.m.p.t (used in Windows RC file)
+/// @brief Format M.m.p.t (used in the Windows resource file).
 #define CEST_FILEVERSION_STR                                                   \
   CEST_STRINGIFY(CEST_VERSION_MAJOR.CEST_VERSION_MINOR.CEST_VERSION_BUGFIX     \
                      .CEST_VERSION_BUILD)
-// Format - M.m.p[.t]-s
+/// @brief Format M.m.p[.t]-s.
 #define CEST_VERSION_STR CEST_PROJECT_VERSION
-// Format - vM.m.p[.t]-s
+/// @brief Format vM.m.p[.t]-s.
 #define CEST_VERSION_STR_2 "v" CEST_PROJECT_VERSION
 
-/*! Version number macro, can be used to check API compatibility, format -
- * MMmmpp. */
+/// @brief Version number, to check API compatibility: MMmmpp.
 #define CEST_VERSION                                                           \
   (CEST_VERSION_MAJOR * 10000 + CEST_VERSION_MINOR * 100 + CEST_VERSION_BUGFIX)
 
-/*! Compute the HEX representation from the given version numbers (for
-   comparison). Can be used like: #if CEST_VERSION_HEX >=
-   CEST_VERSION_CHECK(0, 37, 3) */
+/**
+ * @brief The HEX representation of a version, for comparisons:
+ * `CEST_VERSION_HEX >= CEST_VERSION_CHECK(0, 37, 3)`.
+ * @param major M.
+ * @param minor m.
+ * @param bugfix p.
+ */
 #define CEST_VERSION_CHECK(major, minor, bugfix)                               \
   ((major << 16) | (minor << 8) | (bugfix))
 
-/*! HEX representation of the current Cest version (for comparison).
-  CEST_VERSION_HEX is (major << 16) | (minor << 8) | bugfix. */
+/// @brief HEX representation of the current Cest version (for comparison):
+/// `(major << 16) | (minor << 8) | bugfix`.
 #define CEST_VERSION_HEX                                                       \
   CEST_VERSION_CHECK(CEST_VERSION_MAJOR, CEST_VERSION_MINOR,                   \
                      CEST_VERSION_BUGFIX)

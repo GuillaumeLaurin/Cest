@@ -26,8 +26,9 @@ TEST_SUITE("single header") {
   });
 
   cest::describe("version", []() {
-    cest::it("is defined", []() {
-      cest::expect(std::string(CEST_VERSION_STR).empty()).toBe(false);
+    cest::it("is the project() version", []() {
+      cest::expect(std::string(CEST_VERSION_STR))
+          .toBe(std::string(CEST_TEST_PROJECT_VERSION));
     });
   });
 }

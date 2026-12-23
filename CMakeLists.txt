@@ -10,18 +10,15 @@ include(CestInitDefaultVariables)
 
 cest_init_cest_variables_pre()
 
-cest_read_version(CEST_VERSION
-  CEST_VERSION_MAJOR CEST_VERSION_MINOR CEST_VERSION_PATCH CEST_VERSION_TWEAK
-  VERSION_HEADER "${CMAKE_CURRENT_SOURCE_DIR}/include/version.hpp"
-  PREFIX CEST
-  HEADER_FOR "${Cest_ns}"
-)
-
+# The version of Cest: version.hpp is generated from it (see CestVersion).
 project(${Cest_ns}
   DESCRIPTION "A header-only C++20 test library inspired by Jest"
   LANGUAGES CXX
-  VERSION ${CEST_VERSION}
+  VERSION 1.0.0
 )
+
+include(CestVersion)
+cest_generate_version_header()
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED YES)
@@ -168,8 +165,8 @@ cest_sources(${Cest_target}_headers)
 
 target_sources(${Cest_target} INTERFACE
   FILE_SET HEADERS
-  BASE_DIRS ${PROJECT_SOURCE_DIR}/include
-  FILES ${${Cest_target}_headers}
+  BASE_DIRS ${PROJECT_SOURCE_DIR}/include ${CEST_VERSION_HEADER_DIR}
+  FILES ${${Cest_target}_headers} ${CEST_VERSION_HEADER_DIR}/version.hpp
 )
 
 cest_sources_mock(${Mock_target}_headers)
@@ -218,7 +215,9 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
 endif()
 
 target_include_directories(${Cest_target}
-  INTERFACE "$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>"
+  INTERFACE
+    "$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>"
+    "$<BUILD_INTERFACE:${CEST_VERSION_HEADER_DIR}>"
 )
 
 # ---
@@ -235,7 +234,8 @@ target_compile_definitions(${Cest_target}
 # ---
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
-  cest_set_rc_flags("-I \"${PROJECT_SOURCE_DIR}/resources\"")
+  cest_set_rc_flags("-I \"${PROJECT_SOURCE_DIR}/resources\""
+    "-I \"${CEST_VERSION_HEADER_DIR}\"")
 endif()
 
 include(CestResourceAndManifest)
