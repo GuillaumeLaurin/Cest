@@ -28,6 +28,7 @@ add_executable(cest_tests
     test_typed.cpp
     test_async.cpp
     test_global.cpp
+    test_property.cpp
     test_float_tolerance.cpp
 )
 target_link_libraries(cest_tests PRIVATE Cest::Cest)
@@ -454,6 +455,27 @@ cest_add_exit_code_test(global_isolate cest_global_fixture 0
   "Tests: +1 passed, 1 total" "--filter=see the fixture" --isolate)
 cest_add_exit_code_test(global_parallel cest_global_fixture 1
   "Tests: +1 failed, 2 passed, 3 total" -j 2)
+
+# Property-based tests: --property-cases and --seed reach cest::forAll,
+# also in --isolate children and -j workers.
+add_executable(cest_property_fixture test_property_fixture.cpp)
+target_link_libraries(cest_property_fixture PRIVATE Cest::Cest)
+set(CEST_PROPERTY_SEED
+  "counterexample: [(]50[)]\n +seed: 1234 [(]rerun with --seed=1234[)]\n +expect[(]50[)][.]toBeLessThan[(]50[)]")
+cest_add_exit_code_test(property_cases cest_property_fixture 0
+  "Tests: +1 passed" --property-cases=7 "--filter=counts cases")
+cest_add_exit_code_test(property_cases_isolate cest_property_fixture 0
+  "Tests: +1 passed" --property-cases=7 "--filter=counts cases" --isolate)
+cest_add_exit_code_test(property_cases_default cest_property_fixture 1
+  "expect[(]100[)][.]toBe[(]7[)]" "--filter=counts cases")
+cest_add_exit_code_test(property_cases_bad cest_property_fixture 2
+  "'--property-cases' expects a positive number of cases" --property-cases=0)
+cest_add_exit_code_test(property_seed cest_property_fixture 1
+  "${CEST_PROPERTY_SEED}" --seed=1234 --filter=fails)
+cest_add_exit_code_test(property_seed_isolate cest_property_fixture 1
+  "${CEST_PROPERTY_SEED}" --seed=1234 --filter=fails --isolate)
+cest_add_exit_code_test(property_seed_parallel cest_property_fixture 1
+  "${CEST_PROPERTY_SEED}" --seed=1234 -j 2)
 
 # Asynchronous tests: a cest::Done test passes, fails from another thread
 # or with done(error), and times out, in process, with --isolate and -j.
