@@ -1,0 +1,165 @@
+#ifndef CEST_UTILS_LEAK_DETECTION_HPP
+#define CEST_UTILS_LEAK_DETECTION_HPP
+
+/**
+ * @file include/cest/utils/leak_detection.hpp
+ *
+ * The replaceable global operator new / operator delete of
+ * CEST_LEAK_DETECTION. core.hpp includes this file only in the source file
+ * that defines CEST_LEAK_DETECTION: there must be one such file per test
+ * binary, as for CEST_MAIN.
+ *
+ * Every block starts with a header that holds the requested size and the
+ * leak window (one test) that allocated it, so a test is only charged
+ * for its own allocations, whoever frees them. Under AddressSanitizer,
+ * ThreadSanitizer and MemorySanitizer, which replace operator new
+ * themselves, nothing is replaced and --detect-leaks says so.
+ */
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <new>
+
+#ifdef CEST_UNDER_ALLOCATOR_SANITIZER_
+
+namespace cest::detail {
+[[maybe_unused]] inline const bool GLeakDetectionUnderSanitizer =
+    (GLeakCounters.UnderSanitizer.store(true), true);
+} // namespace cest::detail
+
+#else
+
+namespace cest::detail {
+
+/// Stored right before the block given to the program.
+struct alignas(std::max_align_t) LeakHeader {
+  void *Raw;
+  std::size_t Size;
+  std::uint64_t Window;
+};
+
+inline void *leakAllocate(std::size_t size, std::size_t alignment) {
+  if (alignment < alignof(LeakHeader))
+    alignment = alignof(LeakHeader);
+  for (;;) {
+    void *raw = std::malloc(size + alignment + sizeof(LeakHeader));
+    if (raw != nullptr) {
+      const auto start =
+          reinterpret_cast<std::uintptr_t>(raw) + sizeof(LeakHeader);
+      const auto user =
+          (start + alignment - 1) & ~(std::uintptr_t(alignment) - 1);
+      auto *header = reinterpret_cast<LeakHeader *>(user) - 1;
+      auto &c = GLeakCounters;
+      const std::uint64_t window = c.Window.load(std::memory_order_acquire);
+      header->Raw = raw;
+      header->Size = size;
+      header->Window = window;
+      if (window != 0) {
+        c.Count.fetch_add(1, std::memory_order_relaxed);
+        c.Bytes.fetch_add(static_cast<long long>(size),
+                          std::memory_order_relaxed);
+      }
+      return reinterpret_cast<void *>(user);
+    }
+    std::new_handler handler = std::get_new_handler();
+    if (handler == nullptr)
+      return nullptr;
+    handler();
+  }
+}
+
+inline void leakFree(void *pointer) noexcept {
+  if (pointer == nullptr)
+    return;
+  auto *header = static_cast<LeakHeader *>(pointer) - 1;
+  auto &c = GLeakCounters;
+  if (header->Window != 0 &&
+      header->Window == c.Window.load(std::memory_order_acquire)) {
+    c.Count.fetch_sub(1, std::memory_order_relaxed);
+    c.Bytes.fetch_sub(static_cast<long long>(header->Size),
+                      std::memory_order_relaxed);
+  }
+  std::free(header->Raw);
+}
+
+inline void *leakAllocateOrThrow(std::size_t size, std::size_t alignment) {
+  void *p = leakAllocate(size, alignment);
+  if (p == nullptr)
+    throw std::bad_alloc();
+  return p;
+}
+
+[[maybe_unused]] inline const bool GLeakDetectionInstalled =
+    (GLeakCounters.Installed.store(true), true);
+
+} // namespace cest::detail
+
+// The replaceable forms of <new>: every allocation and deallocation of the
+// program goes through them.
+void *operator new(std::size_t size) {
+  return cest::detail::leakAllocateOrThrow(size, 0);
+}
+void *operator new[](std::size_t size) {
+  return cest::detail::leakAllocateOrThrow(size, 0);
+}
+void *operator new(std::size_t size, const std::nothrow_t &) noexcept {
+  return cest::detail::leakAllocate(size, 0);
+}
+void *operator new[](std::size_t size, const std::nothrow_t &) noexcept {
+  return cest::detail::leakAllocate(size, 0);
+}
+void *operator new(std::size_t size, std::align_val_t alignment) {
+  return cest::detail::leakAllocateOrThrow(size,
+                                           static_cast<std::size_t>(alignment));
+}
+void *operator new[](std::size_t size, std::align_val_t alignment) {
+  return cest::detail::leakAllocateOrThrow(size,
+                                           static_cast<std::size_t>(alignment));
+}
+void *operator new(std::size_t size, std::align_val_t alignment,
+                   const std::nothrow_t &) noexcept {
+  return cest::detail::leakAllocate(size, static_cast<std::size_t>(alignment));
+}
+void *operator new[](std::size_t size, std::align_val_t alignment,
+                     const std::nothrow_t &) noexcept {
+  return cest::detail::leakAllocate(size, static_cast<std::size_t>(alignment));
+}
+
+void operator delete(void *p) noexcept { cest::detail::leakFree(p); }
+void operator delete[](void *p) noexcept { cest::detail::leakFree(p); }
+void operator delete(void *p, const std::nothrow_t &) noexcept {
+  cest::detail::leakFree(p);
+}
+void operator delete[](void *p, const std::nothrow_t &) noexcept {
+  cest::detail::leakFree(p);
+}
+void operator delete(void *p, std::size_t) noexcept {
+  cest::detail::leakFree(p);
+}
+void operator delete[](void *p, std::size_t) noexcept {
+  cest::detail::leakFree(p);
+}
+void operator delete(void *p, std::align_val_t) noexcept {
+  cest::detail::leakFree(p);
+}
+void operator delete[](void *p, std::align_val_t) noexcept {
+  cest::detail::leakFree(p);
+}
+void operator delete(void *p, std::size_t, std::align_val_t) noexcept {
+  cest::detail::leakFree(p);
+}
+void operator delete[](void *p, std::size_t, std::align_val_t) noexcept {
+  cest::detail::leakFree(p);
+}
+void operator delete(void *p, std::align_val_t,
+                     const std::nothrow_t &) noexcept {
+  cest::detail::leakFree(p);
+}
+void operator delete[](void *p, std::align_val_t,
+                       const std::nothrow_t &) noexcept {
+  cest::detail::leakFree(p);
+}
+
+#endif // CEST_UNDER_ALLOCATOR_SANITIZER_
+
+#endif // CEST_UTILS_LEAK_DETECTION_HPP

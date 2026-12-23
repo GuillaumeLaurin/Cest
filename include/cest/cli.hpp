@@ -57,6 +57,7 @@ struct Options {
   long long Retries = 0;        ///< `--retries=<n>`: run a failing test again.
   long long Slowest = 0;       ///< `--slowest[=<n>]`: list the n slowest tests.
   long long PropertyCases = 0; ///< `--property-cases=<n>`, 0 = 100.
+  bool DetectLeaks = false;    ///< `--detect-leaks` (CEST_LEAK_DETECTION).
   bool UpdateSnapshots = false; ///< `-u` / `--update-snapshots`.
   bool Ci = false; ///< `--ci`: a missing snapshot fails, not written.
   /// `--snapshot-dir=<dir>`: the snapshot files go there, not next to the
@@ -138,6 +139,9 @@ inline const char *usage() {
          "                              (default 10)\n"
          "  --property-cases=<n>        Cases per cest::forAll call "
          "(default 100)\n"
+         "  --detect-leaks              Fail the tests that leak memory "
+         "(needs\n"
+         "                              CEST_LEAK_DETECTION)\n"
          "  --repeat=<n>                Run the tests <n> times\n"
          "  --retries=<n>               Run a failing test up to <n> more "
          "times\n"
@@ -359,6 +363,11 @@ inline Options parse(int argc, const char *const *argv) {
 
     if (arg == "--no-cache") {
       opts.NoCache = true;
+      continue;
+    }
+
+    if (arg == "--detect-leaks") {
+      opts.DetectLeaks = true;
       continue;
     }
 

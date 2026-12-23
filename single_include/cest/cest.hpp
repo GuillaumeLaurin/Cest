@@ -158,6 +158,7 @@ typedef struct Regex {
 
 
 #include <chrono>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -180,6 +181,9 @@ struct TestCase {
   bool ExpectFail = false;
   /// Its own tags, then (once the run starts) those of its describes.
   std::vector<std::string> Tags{};
+  /// Check this test for leaks (CEST_LEAK_DETECTION); empty = the
+  /// command line's (--detect-leaks).
+  std::optional<bool> DetectLeaks{};
 };
 
 } // namespace utils
@@ -2037,6 +2041,7 @@ struct Options {
   long long Retries = 0;        ///< `--retries=<n>`: run a failing test again.
   long long Slowest = 0;       ///< `--slowest[=<n>]`: list the n slowest tests.
   long long PropertyCases = 0; ///< `--property-cases=<n>`, 0 = 100.
+  bool DetectLeaks = false;    ///< `--detect-leaks` (CEST_LEAK_DETECTION).
   bool UpdateSnapshots = false; ///< `-u` / `--update-snapshots`.
   bool Ci = false; ///< `--ci`: a missing snapshot fails, not written.
   /// `--snapshot-dir=<dir>`: the snapshot files go there, not next to the
@@ -2118,6 +2123,9 @@ inline const char *usage() {
          "                              (default 10)\n"
          "  --property-cases=<n>        Cases per cest::forAll call "
          "(default 100)\n"
+         "  --detect-leaks              Fail the tests that leak memory "
+         "(needs\n"
+         "                              CEST_LEAK_DETECTION)\n"
          "  --repeat=<n>                Run the tests <n> times\n"
          "  --retries=<n>               Run a failing test up to <n> more "
          "times\n"
@@ -2339,6 +2347,11 @@ inline Options parse(int argc, const char *const *argv) {
 
     if (arg == "--no-cache") {
       opts.NoCache = true;
+      continue;
+    }
+
+    if (arg == "--detect-leaks") {
+      opts.DetectLeaks = true;
       continue;
     }
 
@@ -4397,6 +4410,7 @@ private:
 
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -4516,6 +4530,50 @@ private:
 namespace detail {
 
 /// A failure of a soft expectation, kept until the end of its test.
+/// Allocation counters of CEST_LEAK_DETECTION. Constant-initialised and
+/// trivially destructible, so the replaced operator new can use them at
+/// any time, also before main and after exit.
+struct LeakCounters {
+  std::atomic<bool> Installed{false};      ///< CEST_LEAK_DETECTION is on.
+  std::atomic<bool> UnderSanitizer{false}; ///< ... but turned off.
+  /// The window that counts, 0 when none; allocations remember theirs.
+  std::atomic<std::uint64_t> Window{0};
+  std::atomic<std::uint64_t> LastWindow{0};
+  std::atomic<long long> Count{0}; ///< Live allocations of the window.
+  std::atomic<long long> Bytes{0};
+};
+
+inline LeakCounters GLeakCounters;
+
+struct LeakReport {
+  long long Count = 0;
+  long long Bytes = 0;
+};
+
+/// Count the allocations from now on (see CEST_LEAK_DETECTION).
+inline void beginLeakWindow() {
+  auto &c = GLeakCounters;
+  c.Count.store(0, std::memory_order_relaxed);
+  c.Bytes.store(0, std::memory_order_relaxed);
+  c.Window.store(c.LastWindow.fetch_add(1) + 1, std::memory_order_release);
+}
+
+/// The allocations of the window still alive, and stop counting.
+inline LeakReport endLeakWindow() {
+  auto &c = GLeakCounters;
+  LeakReport report{c.Count.load(std::memory_order_acquire),
+                    c.Bytes.load(std::memory_order_acquire)};
+  c.Window.store(0, std::memory_order_release);
+  return report;
+}
+
+/// "leaked 2 allocations, 96 bytes, during the test".
+inline std::string describeLeaks(const LeakReport &leaks) {
+  return "leaked " + std::to_string(leaks.Count) + " allocation" +
+         (leaks.Count == 1 ? "" : "s") + ", " + std::to_string(leaks.Bytes) +
+         " byte" + (leaks.Bytes == 1 ? "" : "s") + ", during the test";
+}
+
 struct SoftFailure {
   std::string Message;
   SourceLocation Where{};
@@ -6649,6 +6707,14 @@ public:
     own.insert(own.end(), tags.begin(), tags.end());
   }
 
+  void setLastTestLeakCheck(std::optional<bool> detect) {
+    currentSuite().Tests.back().DetectLeaks = detect;
+  }
+
+  /// Check every test for memory leaks (--detect-leaks), unless it says
+  /// otherwise. Needs CEST_LEAK_DETECTION in one source file.
+  void setDetectLeaks(bool detect) { DetectLeaks = detect; }
+
   void setLastTestTags(const std::vector<std::string> &tags) {
     auto &own = currentSuite().Tests.back().Tags;
     own.insert(own.end(), tags.begin(), tags.end());
@@ -6739,6 +6805,7 @@ public:
     IsolatedChild = opts.IsolatedChild;
     Worker = opts.Worker;
     DefaultRetries = static_cast<int>(opts.Retries);
+    DetectLeaks = opts.DetectLeaks;
     setPropertyCases(static_cast<int>(opts.PropertyCases));
     FixedPropertySeed = opts.PropertySeed;
     BailAfter = opts.Bail;
@@ -7041,8 +7108,10 @@ private:
   int Todo = 0; ///< it.todo tests: reported, not counted as skipped.
   int HookErrorCount = 0;
 
-  bool Isolate = false;   ///< --isolate: run each test in a child.
-  int DefaultRetries = 0; ///< --retries.
+  bool Isolate = false;     ///< --isolate: run each test in a child.
+  int DefaultRetries = 0;   ///< --retries.
+  bool DetectLeaks = false; ///< --detect-leaks.
+  bool LeakWarningShown = false;
   /// The running test's timeout, 0 = none (see detail::asyncWaitLimit).
   std::chrono::milliseconds CurrentTimeout{0};
   long long BailAfter = 0; ///< --bail, 0 = never stop early.
@@ -7203,6 +7272,28 @@ private:
   /// Run every hook in `hooks`. If any throw, dispatch onHookError to all
   /// reporters and return false. The first failure's message is written to
   /// `errOut`.
+  /// Whether to check `t` for leaks; warns once when asked for without
+  /// CEST_LEAK_DETECTION.
+  bool leakCheckFor(const utils::TestCase &t) {
+    const bool wanted = t.DetectLeaks ? *t.DetectLeaks : DetectLeaks;
+    if (!wanted)
+      return false;
+    const auto &counters = detail::GLeakCounters;
+    if (counters.Installed.load(std::memory_order_relaxed))
+      return true;
+    if (!LeakWarningShown) {
+      LeakWarningShown = true;
+      std::cerr << "cest: warning: leak detection is off: "
+                << (counters.UnderSanitizer.load(std::memory_order_relaxed)
+                        ? "built with a sanitizer that replaces operator "
+                          "new (AddressSanitizer reports leaks itself)"
+                        : "define CEST_LEAK_DETECTION in one source file "
+                          "before including cest.hpp")
+                << "\n";
+    }
+    return false;
+  }
+
   /// What a global setup or teardown threw.
   static std::string thrownMessage() {
     try {
@@ -7413,7 +7504,14 @@ private:
         if (timeout.count() > 0)
           armWatchdog(start, timeout);
 
+        // Created before the leak window: in a debug MSVC STL, even an
+        // empty std::string allocates.
         std::string beforeEachErr;
+        std::string afterEachErr;
+        const bool checkLeaks = leakCheckFor(t);
+        if (checkLeaks)
+          detail::beginLeakWindow();
+
         if (!runHooks(effectiveBefore, s, "beforeEach", beforeEachErr)) {
           ok = false;
           errMsg = beforeEachErr;
@@ -7437,12 +7535,19 @@ private:
           detail::infoState().Unwound.clear();
         }
 
-        std::string afterEachErr;
         if (!runHooks(effectiveAfter, s, "afterEach", afterEachErr)) {
           if (ok) {
             ok = false;
             errMsg = afterEachErr;
           }
+        }
+        // Closed before the failure handling below allocates. A failed
+        // test is not checked: its message was allocated in the window.
+        const detail::LeakReport leaks =
+            checkLeaks ? detail::endLeakWindow() : detail::LeakReport{};
+        if (ok && leaks.Count > 0) {
+          ok = false;
+          errMsg = detail::describeLeaks(leaks);
         }
 
         // Soft failures fail the test too, listed before a hard failure.
@@ -7791,6 +7896,8 @@ private:
       args.push_back("--property-cases=" + std::to_string(PropertyCases));
     if (DefaultRetries > 0)
       args.push_back("--retries=" + std::to_string(DefaultRetries));
+    if (DetectLeaks)
+      args.push_back("--detect-leaks");
     if (UpdateSnapshots)
       args.push_back("--update-snapshots");
     if (SnapshotCi)
@@ -8495,6 +8602,9 @@ struct TestOptions {
   /// Tags, for --tag / --exclude-tag and CTest labels. Added to those of
   /// the enclosing describes (cest::setTags).
   std::vector<std::string> Tags{};
+  /// Check this test for memory leaks (needs CEST_LEAK_DETECTION): true or
+  /// false whatever --detect-leaks says; empty = --detect-leaks.
+  std::optional<bool> DetectLeaks{};
 };
 
 namespace methods {
@@ -8541,6 +8651,7 @@ public:
     Runner::instance().setLastTestTimeout(options.Timeout);
     Runner::instance().setLastTestRetries(options.Retries);
     Runner::instance().setLastTestTags(options.Tags);
+    Runner::instance().setLastTestLeakCheck(options.DetectLeaks);
   }
 
   void skip(const std::string &name, const Void &body,
@@ -8549,6 +8660,7 @@ public:
     Runner::instance().setLastTestTimeout(options.Timeout);
     Runner::instance().setLastTestRetries(options.Retries);
     Runner::instance().setLastTestTags(options.Tags);
+    Runner::instance().setLastTestLeakCheck(options.DetectLeaks);
   }
 
   void only(const std::string &name, const Void &body,
@@ -8557,6 +8669,7 @@ public:
     Runner::instance().setLastTestTimeout(options.Timeout);
     Runner::instance().setLastTestRetries(options.Retries);
     Runner::instance().setLastTestTags(options.Tags);
+    Runner::instance().setLastTestLeakCheck(options.DetectLeaks);
   }
 
   /// An asynchronous test: `fn` takes a cest::Done, and the test ends when
@@ -9797,6 +9910,186 @@ void forAll(First &&first, Rest &&...rest) {
 
 #endif // CEST_PROPERTY_HPP
 // ---- end include/cest/property.hpp ----
+
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+#define CEST_UNDER_ALLOCATOR_SANITIZER_ 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer) ||     \
+    __has_feature(memory_sanitizer)
+#define CEST_UNDER_ALLOCATOR_SANITIZER_ 1
+#endif
+#endif
+
+#if defined(CEST_LEAK_DETECTION) && !defined(CEST_LEAK_DETECTION_DEFINED_)
+#define CEST_LEAK_DETECTION_DEFINED_
+// ---- begin include/cest/utils/leak_detection.hpp ----
+#ifndef CEST_UTILS_LEAK_DETECTION_HPP
+#define CEST_UTILS_LEAK_DETECTION_HPP
+
+/**
+ * @file include/cest/utils/leak_detection.hpp
+ *
+ * The replaceable global operator new / operator delete of
+ * CEST_LEAK_DETECTION. core.hpp includes this file only in the source file
+ * that defines CEST_LEAK_DETECTION: there must be one such file per test
+ * binary, as for CEST_MAIN.
+ *
+ * Every block starts with a header that holds the requested size and the
+ * leak window (one test) that allocated it, so a test is only charged
+ * for its own allocations, whoever frees them. Under AddressSanitizer,
+ * ThreadSanitizer and MemorySanitizer, which replace operator new
+ * themselves, nothing is replaced and --detect-leaks says so.
+ */
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <new>
+
+#ifdef CEST_UNDER_ALLOCATOR_SANITIZER_
+
+namespace cest::detail {
+[[maybe_unused]] inline const bool GLeakDetectionUnderSanitizer =
+    (GLeakCounters.UnderSanitizer.store(true), true);
+} // namespace cest::detail
+
+#else
+
+namespace cest::detail {
+
+/// Stored right before the block given to the program.
+struct alignas(std::max_align_t) LeakHeader {
+  void *Raw;
+  std::size_t Size;
+  std::uint64_t Window;
+};
+
+inline void *leakAllocate(std::size_t size, std::size_t alignment) {
+  if (alignment < alignof(LeakHeader))
+    alignment = alignof(LeakHeader);
+  for (;;) {
+    void *raw = std::malloc(size + alignment + sizeof(LeakHeader));
+    if (raw != nullptr) {
+      const auto start =
+          reinterpret_cast<std::uintptr_t>(raw) + sizeof(LeakHeader);
+      const auto user =
+          (start + alignment - 1) & ~(std::uintptr_t(alignment) - 1);
+      auto *header = reinterpret_cast<LeakHeader *>(user) - 1;
+      auto &c = GLeakCounters;
+      const std::uint64_t window = c.Window.load(std::memory_order_acquire);
+      header->Raw = raw;
+      header->Size = size;
+      header->Window = window;
+      if (window != 0) {
+        c.Count.fetch_add(1, std::memory_order_relaxed);
+        c.Bytes.fetch_add(static_cast<long long>(size),
+                          std::memory_order_relaxed);
+      }
+      return reinterpret_cast<void *>(user);
+    }
+    std::new_handler handler = std::get_new_handler();
+    if (handler == nullptr)
+      return nullptr;
+    handler();
+  }
+}
+
+inline void leakFree(void *pointer) noexcept {
+  if (pointer == nullptr)
+    return;
+  auto *header = static_cast<LeakHeader *>(pointer) - 1;
+  auto &c = GLeakCounters;
+  if (header->Window != 0 &&
+      header->Window == c.Window.load(std::memory_order_acquire)) {
+    c.Count.fetch_sub(1, std::memory_order_relaxed);
+    c.Bytes.fetch_sub(static_cast<long long>(header->Size),
+                      std::memory_order_relaxed);
+  }
+  std::free(header->Raw);
+}
+
+inline void *leakAllocateOrThrow(std::size_t size, std::size_t alignment) {
+  void *p = leakAllocate(size, alignment);
+  if (p == nullptr)
+    throw std::bad_alloc();
+  return p;
+}
+
+[[maybe_unused]] inline const bool GLeakDetectionInstalled =
+    (GLeakCounters.Installed.store(true), true);
+
+} // namespace cest::detail
+
+// The replaceable forms of <new>: every allocation and deallocation of the
+// program goes through them.
+void *operator new(std::size_t size) {
+  return cest::detail::leakAllocateOrThrow(size, 0);
+}
+void *operator new[](std::size_t size) {
+  return cest::detail::leakAllocateOrThrow(size, 0);
+}
+void *operator new(std::size_t size, const std::nothrow_t &) noexcept {
+  return cest::detail::leakAllocate(size, 0);
+}
+void *operator new[](std::size_t size, const std::nothrow_t &) noexcept {
+  return cest::detail::leakAllocate(size, 0);
+}
+void *operator new(std::size_t size, std::align_val_t alignment) {
+  return cest::detail::leakAllocateOrThrow(size,
+                                           static_cast<std::size_t>(alignment));
+}
+void *operator new[](std::size_t size, std::align_val_t alignment) {
+  return cest::detail::leakAllocateOrThrow(size,
+                                           static_cast<std::size_t>(alignment));
+}
+void *operator new(std::size_t size, std::align_val_t alignment,
+                   const std::nothrow_t &) noexcept {
+  return cest::detail::leakAllocate(size, static_cast<std::size_t>(alignment));
+}
+void *operator new[](std::size_t size, std::align_val_t alignment,
+                     const std::nothrow_t &) noexcept {
+  return cest::detail::leakAllocate(size, static_cast<std::size_t>(alignment));
+}
+
+void operator delete(void *p) noexcept { cest::detail::leakFree(p); }
+void operator delete[](void *p) noexcept { cest::detail::leakFree(p); }
+void operator delete(void *p, const std::nothrow_t &) noexcept {
+  cest::detail::leakFree(p);
+}
+void operator delete[](void *p, const std::nothrow_t &) noexcept {
+  cest::detail::leakFree(p);
+}
+void operator delete(void *p, std::size_t) noexcept {
+  cest::detail::leakFree(p);
+}
+void operator delete[](void *p, std::size_t) noexcept {
+  cest::detail::leakFree(p);
+}
+void operator delete(void *p, std::align_val_t) noexcept {
+  cest::detail::leakFree(p);
+}
+void operator delete[](void *p, std::align_val_t) noexcept {
+  cest::detail::leakFree(p);
+}
+void operator delete(void *p, std::size_t, std::align_val_t) noexcept {
+  cest::detail::leakFree(p);
+}
+void operator delete[](void *p, std::size_t, std::align_val_t) noexcept {
+  cest::detail::leakFree(p);
+}
+void operator delete(void *p, std::align_val_t,
+                     const std::nothrow_t &) noexcept {
+  cest::detail::leakFree(p);
+}
+void operator delete[](void *p, std::align_val_t,
+                       const std::nothrow_t &) noexcept {
+  cest::detail::leakFree(p);
+}
+
+#endif // CEST_UNDER_ALLOCATOR_SANITIZER_
+
+#endif // CEST_UTILS_LEAK_DETECTION_HPP
+// ---- end include/cest/utils/leak_detection.hpp ----
+#endif
 
 #ifdef CEST_MAIN
 int main(int argc, char **argv) {

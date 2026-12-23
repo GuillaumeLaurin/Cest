@@ -18,6 +18,7 @@ function(cest_sources out_headers)
     cest/reporters/tap_reporter.hpp
     cest/utils/test_path.hpp
     cest/utils/float_compare.hpp
+    cest/utils/leak_detection.hpp
     cest/utils/type_name.hpp
     cest/utils/ordering.hpp
     cest/utils/failure_cache.hpp

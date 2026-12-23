@@ -477,6 +477,34 @@ cest_add_exit_code_test(property_seed_isolate cest_property_fixture 1
 cest_add_exit_code_test(property_seed_parallel cest_property_fixture 1
   "${CEST_PROPERTY_SEED}" --seed=1234 -j 2)
 
+# Leak detection (CEST_LEAK_DETECTION): leaks found with --detect-leaks
+# and per-test options, none on balanced code, also with --isolate and -j.
+# AddressSanitizer, ThreadSanitizer and MemorySanitizer replace operator new
+# themselves: there, the fixture only checks that detection says it is off.
+add_executable(cest_leak_fixture test_leak_fixture.cpp)
+target_link_libraries(cest_leak_fixture PRIVATE Cest::Cest)
+if("${CMAKE_CXX_FLAGS}" MATCHES "-fsanitize=[^ ]*(address|thread|memory)")
+  cest_add_exit_code_test(leaks_under_sanitizer cest_leak_fixture 1
+    "leak detection is off: built with a sanitizer.*Tests: +1 failed, 6 passed, 7 total"
+    --no-random --detect-leaks)
+else()
+  set(CEST_LEAKS_FOUND
+    "keeps one int[^\n]*\n *leaked 1 allocation, 4 bytes, during the test\n.*keeps an array, a nothrow and an aligned block[^\n]*\n *leaked 3 allocations, 80 bytes, during the test\n.*is checked without --detect-leaks[^\n]*\n *leaked 1 allocation, 4 bytes, during the test\n.*reports its failure, not a leak[^\n]*\n *expect[(]1[)][.]toBe[(]2[)].*Tests: +4 failed, 3 passed, 7 total")
+  cest_add_exit_code_test(leaks_detect cest_leak_fixture 1
+    "${CEST_LEAKS_FOUND}" --no-random --detect-leaks)
+  cest_add_exit_code_test(leaks_detect_isolate cest_leak_fixture 1
+    "${CEST_LEAKS_FOUND}" --no-random --detect-leaks --isolate)
+  cest_add_exit_code_test(leaks_detect_parallel cest_leak_fixture 1
+    "Tests: +4 failed, 3 passed, 7 total" --detect-leaks -j 2)
+  cest_add_exit_code_test(leaks_off cest_leak_fixture 1
+    "is checked without --detect-leaks[^\n]*\n *leaked 1 allocation, 4 bytes.*Tests: +2 failed, 5 passed, 7 total"
+    --no-random)
+endif()
+# Without CEST_LEAK_DETECTION, --detect-leaks warns and checks nothing.
+cest_add_exit_code_test(leaks_not_installed cest_runner_cli_fixture 0
+  "leak detection is off: define CEST_LEAK_DETECTION in one source file"
+  --detect-leaks --filter=pass)
+
 # Asynchronous tests: a cest::Done test passes, fails from another thread
 # or with done(error), and times out, in process, with --isolate and -j.
 add_executable(cest_async_fixture test_async_fixture.cpp)
