@@ -1639,6 +1639,7 @@ struct ChildReport {
   /// What the test's snapshots did, for the parent to record: status,
   /// file, test, name and value, separated by '\x1f'.
   std::vector<std::string> Snapshots;
+  std::vector<std::string> Benchmarks; ///< See utils::encodeBenchmark.
 };
 
 inline ChildReport parseChildOutput(const std::string &output) {
@@ -1666,6 +1667,8 @@ inline ChildReport parseChildOutput(const std::string &output) {
             split == std::string::npos ? "" : payload.substr(split + 1);
       } else if (status == "snapshot") {
         report.Snapshots.push_back(payload);
+      } else if (status == "bench") {
+        report.Benchmarks.push_back(payload);
       } else if (status == "time") {
         report.DurationNs = std::strtoll(payload.c_str(), nullptr, 10);
       } else if (status == "begin") {
@@ -1788,6 +1791,9 @@ public:
     write("failed", err);
   }
   void onTestSkip(const utils::TestCase &) override { write("skipped"); }
+  void onBenchmark(const utils::BenchmarkResult &result) override {
+    write("bench", utils::encodeBenchmark(result));
+  }
   void onTestRetried(const utils::TestCase &, int attempts,
                      const std::string &firstFailure) override {
     write("retried", std::to_string(attempts) + " " + firstFailure);
@@ -2247,6 +2253,20 @@ public:
   /// death expectations it ran so far.
   const std::string &currentTestPath() const { return CurrentTestPath; }
 
+  /// --benchmark: run the cest::bench measurements (skipped otherwise).
+  void setBenchmarks(bool enabled, int samples = 100) {
+    Benchmarks = enabled;
+    BenchmarkSamples = samples > 0 ? samples : 100;
+  }
+  bool benchmarksEnabled() const { return Benchmarks; }
+  int benchmarkSamples() const { return BenchmarkSamples; }
+
+  /// Give a cest::bench result to the reporters.
+  void reportBenchmark(const utils::BenchmarkResult &result) {
+    for (const auto &r : Reporters)
+      r->onBenchmark(result);
+  }
+
   /// The seed of cest::forAll: --seed when given, else the run's random
   /// seed, else one drawn for the run.
   std::uint64_t propertySeed() const { return PropertySeed; }
@@ -2399,6 +2419,7 @@ public:
     Worker = opts.Worker;
     DefaultRetries = static_cast<int>(opts.Retries);
     DetectLeaks = opts.DetectLeaks;
+    setBenchmarks(opts.Benchmark, static_cast<int>(opts.BenchmarkSamples));
     setPropertyCases(static_cast<int>(opts.PropertyCases));
     FixedPropertySeed = opts.PropertySeed;
     BailAfter = opts.Bail;
@@ -2748,6 +2769,8 @@ private:
   const utils::TestCase *CurrentTest = nullptr;
   std::string CurrentTestPath;
   std::uint64_t PropertySeed = 0;
+  bool Benchmarks = false;
+  int BenchmarkSamples = 100;
   std::optional<std::uint64_t> FixedPropertySeed; ///< From the parent.
   int PropertyCases = 100;
   std::uint64_t PropertyCall = 0;
@@ -3491,6 +3514,8 @@ private:
       args.push_back("--retries=" + std::to_string(DefaultRetries));
     if (DetectLeaks)
       args.push_back("--detect-leaks");
+    if (Benchmarks)
+      args.push_back("--benchmark-samples=" + std::to_string(BenchmarkSamples));
     if (UpdateSnapshots)
       args.push_back("--update-snapshots");
     if (SnapshotCi)
@@ -3546,6 +3571,12 @@ private:
       for (const auto &r : Reporters)
         r->onHookError(s, hook, message);
       ++HookErrorCount;
+    }
+
+    for (const auto &line : report.Benchmarks) {
+      utils::BenchmarkResult benchmark;
+      if (utils::decodeBenchmark(line, benchmark))
+        reportBenchmark(benchmark);
     }
 
     for (const auto &line : report.Snapshots) {
@@ -4764,6 +4795,7 @@ inline void setTags(const std::vector<std::string> &tags) {
   }                                                                            \
   }
 
+#include "cest/bench.hpp"
 #include "cest/property.hpp"
 
 #if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)

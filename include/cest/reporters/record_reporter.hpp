@@ -136,8 +136,13 @@ public:
 
   void onFocussed() override {}
 
+  void onBenchmark(const utils::BenchmarkResult &result) override {
+    Benchmarks.push_back(result);
+  }
+
   void onRunStart(uint64_t /*seed*/, bool /*passed*/) override {
     Records.clear();
+    Benchmarks.clear();
     Names.clear();
     File.clear();
     Seed.reset();
@@ -240,6 +245,9 @@ protected:
   virtual void write(std::ostream &os, int passed, int failed, int skipped) = 0;
 
   const std::vector<Record> &records() const { return Records; }
+  const std::vector<utils::BenchmarkResult> &benchmarks() const {
+    return Benchmarks;
+  }
   std::optional<uint64_t> seed() const { return Seed; }
   std::chrono::nanoseconds elapsed() const { return Elapsed; }
 
@@ -269,6 +277,7 @@ private:
   std::string Path;
   std::ostream *Out = nullptr;
   std::vector<Record> Records;
+  std::vector<utils::BenchmarkResult> Benchmarks;
   std::vector<std::string> Names;
   std::string File;
   std::optional<uint64_t> Seed;

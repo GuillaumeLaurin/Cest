@@ -453,6 +453,141 @@ inline std::string stringDiff(const std::string &actual,
 #ifndef CEST_REPORTERS_I_REPORTER_HPP
 #define CEST_REPORTERS_I_REPORTER_HPP
 
+// ---- begin include/cest/utils/benchmark.hpp ----
+#ifndef CEST_UTILS_BENCHMARK_HPP
+#define CEST_UTILS_BENCHMARK_HPP
+
+/**
+ * @file include/cest/utils/benchmark.hpp
+ *
+ * The result of one cest::bench, its statistics and its formatting, for
+ * the reporters and the --isolate / -j child protocol.
+ */
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+#include <vector>
+
+namespace cest {
+
+namespace utils {
+
+/// One cest::bench: skipped (without --benchmark), or measured. The times
+/// are per iteration, in nanoseconds.
+struct BenchmarkResult {
+  std::string Name;
+  std::string TestPath; ///< The test that ran it.
+  bool Skipped = false;
+  std::size_t Samples = 0;
+  std::uint64_t Iterations = 0; ///< Per sample.
+  double MeanNs = 0;
+  double StdDevNs = 0; ///< Sample standard deviation.
+  double MinNs = 0;
+  double MedianNs = 0;
+};
+
+/// Mean, sample standard deviation, minimum and median of `perIteration`.
+inline void computeBenchmarkStats(std::vector<double> perIteration,
+                                  BenchmarkResult &result) {
+  result.Samples = perIteration.size();
+  if (perIteration.empty())
+    return;
+  std::sort(perIteration.begin(), perIteration.end());
+  double sum = 0;
+  for (const double v : perIteration)
+    sum += v;
+  const double n = static_cast<double>(perIteration.size());
+  result.MeanNs = sum / n;
+  double squares = 0;
+  for (const double v : perIteration)
+    squares += (v - result.MeanNs) * (v - result.MeanNs);
+  result.StdDevNs = perIteration.size() > 1 ? std::sqrt(squares / (n - 1)) : 0;
+  result.MinNs = perIteration.front();
+  const std::size_t mid = perIteration.size() / 2;
+  result.MedianNs = perIteration.size() % 2 == 1
+                        ? perIteration[mid]
+                        : (perIteration[mid - 1] + perIteration[mid]) / 2;
+}
+
+/// `412.3 µs`: one decimal, in ns, µs, ms or s.
+inline std::string formatBenchDuration(double ns) {
+  const char *unit = "ns";
+  double value = ns;
+  if (std::abs(ns) >= 1e9) {
+    value = ns / 1e9;
+    unit = "s";
+  } else if (std::abs(ns) >= 1e6) {
+    value = ns / 1e6;
+    unit = "ms";
+  } else if (std::abs(ns) >= 1e3) {
+    value = ns / 1e3;
+    unit = "\xC2\xB5s";
+  }
+  char text[64];
+  std::snprintf(text, sizeof text, "%.1f %s", value, unit);
+  return text;
+}
+
+/// `bench std::sort 10k   mean 412.3 µs   σ 8.1 µs   min 401.0 µs   median
+/// 410.2 µs   (100 samples × 12 iterations)`.
+inline std::string formatBenchmark(const BenchmarkResult &r) {
+  return "bench " + r.Name + "   mean " + formatBenchDuration(r.MeanNs) +
+         "   \xCF\x83 " + formatBenchDuration(r.StdDevNs) + "   min " +
+         formatBenchDuration(r.MinNs) + "   median " +
+         formatBenchDuration(r.MedianNs) + "   (" + std::to_string(r.Samples) +
+         " samples \xC3\x97 " + std::to_string(r.Iterations) + " iteration" +
+         (r.Iterations == 1 ? "" : "s") + ")";
+}
+
+/// One line for the child protocol: the fields separated by '\x1f'.
+inline std::string encodeBenchmark(const BenchmarkResult &r) {
+  const auto number = [](double v) {
+    char text[40];
+    std::snprintf(text, sizeof text, "%.17g", v);
+    return std::string(text);
+  };
+  const char s = '\x1f';
+  return r.Name + s + r.TestPath + s + (r.Skipped ? "1" : "0") + s +
+         std::to_string(r.Samples) + s + std::to_string(r.Iterations) + s +
+         number(r.MeanNs) + s + number(r.StdDevNs) + s + number(r.MinNs) + s +
+         number(r.MedianNs);
+}
+
+/// Back from encodeBenchmark; false when the line is malformed.
+inline bool decodeBenchmark(const std::string &line, BenchmarkResult &r) {
+  std::vector<std::string> f;
+  std::size_t at = 0;
+  for (;;) {
+    const std::size_t end = line.find('\x1f', at);
+    f.push_back(line.substr(at, end == std::string::npos ? end : end - at));
+    if (end == std::string::npos)
+      break;
+    at = end + 1;
+  }
+  if (f.size() != 9)
+    return false;
+  r.Name = f[0];
+  r.TestPath = f[1];
+  r.Skipped = f[2] == "1";
+  r.Samples =
+      static_cast<std::size_t>(std::strtoull(f[3].c_str(), nullptr, 10));
+  r.Iterations = std::strtoull(f[4].c_str(), nullptr, 10);
+  r.MeanNs = std::strtod(f[5].c_str(), nullptr);
+  r.StdDevNs = std::strtod(f[6].c_str(), nullptr);
+  r.MinNs = std::strtod(f[7].c_str(), nullptr);
+  r.MedianNs = std::strtod(f[8].c_str(), nullptr);
+  return true;
+}
+
+} // namespace utils
+
+} // namespace cest
+
+#endif // CEST_UTILS_BENCHMARK_HPP
+// ---- end include/cest/utils/benchmark.hpp ----
 // ---- begin include/cest/utils/snapshot.hpp ----
 #ifndef CEST_UTILS_SNAPSHOT_HPP
 #define CEST_UTILS_SNAPSHOT_HPP
@@ -790,6 +925,14 @@ public:
     (void)summary;
   }
 
+  /**
+   * @brief Called for each cest::bench, while its test runs: measured with
+   *        --benchmark, else with `result.Skipped` set.
+   */
+  virtual void onBenchmark(const utils::BenchmarkResult &result) {
+    (void)result;
+  }
+
   virtual void onRunEnd(int passed, int failed, int skipped) = 0;
 };
 
@@ -923,8 +1066,13 @@ public:
               << utils::reset() << "\n";
   }
 
+  void onBenchmark(const utils::BenchmarkResult &result) override {
+    Benchmarks.push_back(result);
+  }
+
   void onRunStart(uint64_t /*seed*/, bool /*passed*/) override {
     StartTime = std::chrono::steady_clock::now();
+    Benchmarks.clear();
     FilesPassed = FilesFailed = 0;
     FilterActive = false;
     Excluded = 0;
@@ -1125,6 +1273,8 @@ public:
 
     std::cout << "Ran all test suites." << std::endl;
 
+    printBenchmarks();
+
     if (Slowest > 0 && !Durations.empty()) {
       std::vector<detail::SlowRecord> records;
       records.reserve(Durations.size());
@@ -1186,6 +1336,29 @@ private:
   bool AutoCompact = true;
   std::chrono::milliseconds SlowThreshold{0};
   std::size_t Slowest = 0;
+  std::vector<utils::BenchmarkResult> Benchmarks;
+
+  void printBenchmarks() {
+    if (Benchmarks.empty())
+      return;
+    std::size_t skipped = 0;
+    std::cout << "\n"
+              << utils::bold() << "Benchmarks:" << utils::reset() << "\n";
+    for (const auto &b : Benchmarks) {
+      if (b.Skipped) {
+        ++skipped;
+        std::cout << "  " << utils::gray() << "\xE2\x97\x8B " << b.Name << " ("
+                  << b.TestPath << ")" << utils::reset() << "\n";
+      } else {
+        std::cout << "  " << utils::formatBenchmark(b) << "\n";
+      }
+    }
+    if (skipped > 0)
+      std::cout << "  " << utils::gray() << skipped
+                << " skipped; run with --benchmark to measure "
+                << (skipped == 1 ? "it" : "them") << utils::reset() << "\n";
+    std::cout << std::flush;
+  }
   /// For --slowest: each test's slowest duration, by file and path. Kept
   /// across the runs of --repeat.
   std::map<std::pair<std::string, std::string>, cest::detail::SlowRecord>
@@ -2042,7 +2215,9 @@ struct Options {
   long long Slowest = 0;       ///< `--slowest[=<n>]`: list the n slowest tests.
   long long PropertyCases = 0; ///< `--property-cases=<n>`, 0 = 100.
   bool DetectLeaks = false;    ///< `--detect-leaks` (CEST_LEAK_DETECTION).
-  bool UpdateSnapshots = false; ///< `-u` / `--update-snapshots`.
+  bool Benchmark = false;      ///< `--benchmark`: run the cest::bench.
+  long long BenchmarkSamples = 0; ///< `--benchmark-samples=<n>`, 0 = 100.
+  bool UpdateSnapshots = false;   ///< `-u` / `--update-snapshots`.
   bool Ci = false; ///< `--ci`: a missing snapshot fails, not written.
   /// `--snapshot-dir=<dir>`: the snapshot files go there, not next to the
   /// test files.
@@ -2123,6 +2298,12 @@ inline const char *usage() {
          "                              (default 10)\n"
          "  --property-cases=<n>        Cases per cest::forAll call "
          "(default 100)\n"
+         "  --benchmark                 Run the cest::bench measurements "
+         "(skipped\n"
+         "                              otherwise)\n"
+         "  --benchmark-samples=<n>     Samples per benchmark (default 100;"
+         " implies\n"
+         "                              --benchmark)\n"
          "  --detect-leaks              Fail the tests that leak memory "
          "(needs\n"
          "                              CEST_LEAK_DETECTION)\n"
@@ -2350,6 +2531,11 @@ inline Options parse(int argc, const char *const *argv) {
       continue;
     }
 
+    if (arg == "--benchmark") {
+      opts.Benchmark = true;
+      continue;
+    }
+
     if (arg == "--detect-leaks") {
       opts.DetectLeaks = true;
       continue;
@@ -2515,6 +2701,17 @@ inline Options parse(int argc, const char *const *argv) {
                      value + "'";
         return opts;
       }
+    } else if (name == "benchmark-samples") {
+      if (!detail::parseMilliseconds(value, opts.BenchmarkSamples) ||
+          opts.BenchmarkSamples == 0 ||
+          opts.BenchmarkSamples > std::numeric_limits<int>::max()) {
+        opts.Error =
+            "'--benchmark-samples' expects a positive number of samples, "
+            "got '" +
+            value + "'";
+        return opts;
+      }
+      opts.Benchmark = true; // Asking for samples asks for benchmarks.
     } else if (name == "property-cases") {
       if (!detail::parseMilliseconds(value, opts.PropertyCases) ||
           opts.PropertyCases == 0 ||
@@ -2768,8 +2965,13 @@ public:
 
   void onFocussed() override {}
 
+  void onBenchmark(const utils::BenchmarkResult &result) override {
+    Benchmarks.push_back(result);
+  }
+
   void onRunStart(uint64_t /*seed*/, bool /*passed*/) override {
     Records.clear();
+    Benchmarks.clear();
     Names.clear();
     File.clear();
     Seed.reset();
@@ -2872,6 +3074,9 @@ protected:
   virtual void write(std::ostream &os, int passed, int failed, int skipped) = 0;
 
   const std::vector<Record> &records() const { return Records; }
+  const std::vector<utils::BenchmarkResult> &benchmarks() const {
+    return Benchmarks;
+  }
   std::optional<uint64_t> seed() const { return Seed; }
   std::chrono::nanoseconds elapsed() const { return Elapsed; }
 
@@ -2901,6 +3106,7 @@ private:
   std::string Path;
   std::ostream *Out = nullptr;
   std::vector<Record> Records;
+  std::vector<utils::BenchmarkResult> Benchmarks;
   std::vector<std::string> Names;
   std::string File;
   std::optional<uint64_t> Seed;
@@ -3101,6 +3307,13 @@ protected:
       first = false;
       writeEntry(os, r);
     }
+    os << (first ? "" : "\n  ") << "],\n  \"benchmarks\": [";
+    first = true;
+    for (const auto &b : benchmarks()) {
+      os << (first ? "\n" : ",\n");
+      first = false;
+      writeBenchmark(os, b);
+    }
     os << (first ? "" : "\n  ") << "]\n}\n";
   }
 
@@ -3111,6 +3324,28 @@ private:
     os << std::fixed << std::setprecision(3)
        << std::chrono::duration<double, std::milli>(d).count();
     return os.str();
+  }
+
+  static std::string number(double v) {
+    std::ostringstream os;
+    os.imbue(std::locale::classic());
+    os << std::fixed << std::setprecision(3) << v;
+    return os.str();
+  }
+
+  static void writeBenchmark(std::ostream &os,
+                             const utils::BenchmarkResult &b) {
+    os << "    {\"name\": \"" << detail::jsonEscape(b.Name)
+       << "\", \"test\": \"" << detail::jsonEscape(b.TestPath)
+       << "\", \"skipped\": " << (b.Skipped ? "true" : "false");
+    if (!b.Skipped)
+      os << ", \"samples\": " << b.Samples
+         << ", \"iterations\": " << b.Iterations
+         << ", \"meanNs\": " << number(b.MeanNs)
+         << ", \"stdDevNs\": " << number(b.StdDevNs)
+         << ", \"minNs\": " << number(b.MinNs)
+         << ", \"medianNs\": " << number(b.MedianNs);
+    os << "}";
   }
 
   static void writeEntry(std::ostream &os, const Record &r) {
@@ -6046,6 +6281,7 @@ struct ChildReport {
   /// What the test's snapshots did, for the parent to record: status,
   /// file, test, name and value, separated by '\x1f'.
   std::vector<std::string> Snapshots;
+  std::vector<std::string> Benchmarks; ///< See utils::encodeBenchmark.
 };
 
 inline ChildReport parseChildOutput(const std::string &output) {
@@ -6073,6 +6309,8 @@ inline ChildReport parseChildOutput(const std::string &output) {
             split == std::string::npos ? "" : payload.substr(split + 1);
       } else if (status == "snapshot") {
         report.Snapshots.push_back(payload);
+      } else if (status == "bench") {
+        report.Benchmarks.push_back(payload);
       } else if (status == "time") {
         report.DurationNs = std::strtoll(payload.c_str(), nullptr, 10);
       } else if (status == "begin") {
@@ -6195,6 +6433,9 @@ public:
     write("failed", err);
   }
   void onTestSkip(const utils::TestCase &) override { write("skipped"); }
+  void onBenchmark(const utils::BenchmarkResult &result) override {
+    write("bench", utils::encodeBenchmark(result));
+  }
   void onTestRetried(const utils::TestCase &, int attempts,
                      const std::string &firstFailure) override {
     write("retried", std::to_string(attempts) + " " + firstFailure);
@@ -6654,6 +6895,20 @@ public:
   /// death expectations it ran so far.
   const std::string &currentTestPath() const { return CurrentTestPath; }
 
+  /// --benchmark: run the cest::bench measurements (skipped otherwise).
+  void setBenchmarks(bool enabled, int samples = 100) {
+    Benchmarks = enabled;
+    BenchmarkSamples = samples > 0 ? samples : 100;
+  }
+  bool benchmarksEnabled() const { return Benchmarks; }
+  int benchmarkSamples() const { return BenchmarkSamples; }
+
+  /// Give a cest::bench result to the reporters.
+  void reportBenchmark(const utils::BenchmarkResult &result) {
+    for (const auto &r : Reporters)
+      r->onBenchmark(result);
+  }
+
   /// The seed of cest::forAll: --seed when given, else the run's random
   /// seed, else one drawn for the run.
   std::uint64_t propertySeed() const { return PropertySeed; }
@@ -6806,6 +7061,7 @@ public:
     Worker = opts.Worker;
     DefaultRetries = static_cast<int>(opts.Retries);
     DetectLeaks = opts.DetectLeaks;
+    setBenchmarks(opts.Benchmark, static_cast<int>(opts.BenchmarkSamples));
     setPropertyCases(static_cast<int>(opts.PropertyCases));
     FixedPropertySeed = opts.PropertySeed;
     BailAfter = opts.Bail;
@@ -7155,6 +7411,8 @@ private:
   const utils::TestCase *CurrentTest = nullptr;
   std::string CurrentTestPath;
   std::uint64_t PropertySeed = 0;
+  bool Benchmarks = false;
+  int BenchmarkSamples = 100;
   std::optional<std::uint64_t> FixedPropertySeed; ///< From the parent.
   int PropertyCases = 100;
   std::uint64_t PropertyCall = 0;
@@ -7898,6 +8156,8 @@ private:
       args.push_back("--retries=" + std::to_string(DefaultRetries));
     if (DetectLeaks)
       args.push_back("--detect-leaks");
+    if (Benchmarks)
+      args.push_back("--benchmark-samples=" + std::to_string(BenchmarkSamples));
     if (UpdateSnapshots)
       args.push_back("--update-snapshots");
     if (SnapshotCi)
@@ -7953,6 +8213,12 @@ private:
       for (const auto &r : Reporters)
         r->onHookError(s, hook, message);
       ++HookErrorCount;
+    }
+
+    for (const auto &line : report.Benchmarks) {
+      utils::BenchmarkResult benchmark;
+      if (utils::decodeBenchmark(line, benchmark))
+        reportBenchmark(benchmark);
     }
 
     for (const auto &line : report.Snapshots) {
@@ -9171,6 +9437,154 @@ inline void setTags(const std::vector<std::string> &tags) {
   }                                                                            \
   }
 
+// ---- begin include/cest/bench.hpp ----
+#ifndef CEST_BENCH_HPP
+#define CEST_BENCH_HPP
+
+/**
+ * @file include/cest/bench.hpp
+ *
+ * Micro-benchmarks inside tests: cest::bench(name, fn) measures the part
+ * of fn passed to state.measure(), with a warm-up, adaptive iterations and
+ * statistics, when the run has --benchmark. Included by core.hpp, after
+ * the Runner.
+ */
+#include <chrono>
+#include <cstdint>
+#include <stdexcept>
+#include <string>
+#include <type_traits>
+#include <vector>
+
+#if defined(_MSC_VER) && !defined(__clang__)
+#include <atomic>
+#endif
+
+namespace cest {
+
+/**
+ * @brief Make the compiler believe `value` is used, so that the work that
+ *        computes it is not optimised away.
+ */
+template <typename T> inline void doNotOptimize(const T &value) {
+#if defined(__GNUC__) || defined(__clang__)
+  asm volatile("" : : "r,m"(value) : "memory");
+#else
+  static const void *volatile Sink;
+  Sink = &value;
+  std::atomic_signal_fence(std::memory_order_seq_cst);
+#endif
+}
+
+/// Given to a cest::bench function: pass the part to measure to measure().
+class BenchState {
+public:
+  /// Run `work` as many times as the sample needs, timed. Call it once per
+  /// call of the benchmark function; the code around it is setup.
+  template <typename Work> void measure(Work &&work) {
+    if (Measured)
+      throw std::logic_error(
+          "cest::bench: state.measure() was called twice in one call of the "
+          "benchmark function");
+    Measured = true;
+    const auto start = std::chrono::steady_clock::now();
+    for (std::uint64_t i = 0; i < Iterations; ++i) {
+      if constexpr (std::is_void_v<std::invoke_result_t<Work &>>) {
+        work();
+      } else {
+        doNotOptimize(work());
+      }
+    }
+    Elapsed = std::chrono::steady_clock::now() - start;
+  }
+
+  /// Times the measured part runs in this sample.
+  std::uint64_t iterations() const { return Iterations; }
+
+private:
+  template <typename Fn>
+  friend utils::BenchmarkResult bench(const std::string &, Fn &&);
+
+  std::uint64_t Iterations = 1;
+  bool Measured = false;
+  std::chrono::nanoseconds Elapsed{0};
+};
+
+namespace detail {
+
+/// Shortest sample, and the warm-up before the samples.
+inline constexpr long long BenchMinSampleNs = 1'000'000;
+inline constexpr long long BenchWarmUpNs = 10'000'000;
+
+} // namespace detail
+
+/**
+ * @brief Measure the part of `fn` given to `state.measure()`. Without
+ *        --benchmark it is not run, only listed as skipped. Returns the
+ *        result (times per iteration, in nanoseconds), also reported.
+ *
+ * @code
+ * cest::bench("std::sort 10k", [&](cest::BenchState &state) {
+ *   auto copy = data;                       // setup, not measured
+ *   state.measure([&] { std::sort(copy.begin(), copy.end()); });
+ * });
+ * @endcode
+ */
+template <typename Fn>
+utils::BenchmarkResult bench(const std::string &name, Fn &&fn) {
+  Runner &runner = Runner::instance();
+  utils::BenchmarkResult result;
+  result.Name = name;
+  result.TestPath = runner.currentTestPath();
+  if (!runner.benchmarksEnabled()) {
+    result.Skipped = true;
+    runner.reportBenchmark(result);
+    return result;
+  }
+
+  BenchState state;
+  const auto sample = [&](std::uint64_t iterations) {
+    state.Iterations = iterations;
+    state.Measured = false;
+    state.Elapsed = std::chrono::nanoseconds(0);
+    fn(state);
+    if (!state.Measured)
+      throw std::logic_error("cest::bench: the benchmark function must call "
+                             "state.measure(...)");
+    return state.Elapsed;
+  };
+
+  // Calibration: grow the iterations until a sample lasts 1 ms, then warm
+  // up for 10 ms in all.
+  std::uint64_t iterations = 1;
+  std::chrono::nanoseconds warm{0};
+  for (;;) {
+    const auto elapsed = sample(iterations);
+    warm += elapsed;
+    if (elapsed.count() >= detail::BenchMinSampleNs ||
+        iterations >= (1ULL << 40))
+      break;
+    iterations *= elapsed.count() * 10 < detail::BenchMinSampleNs ? 10 : 2;
+  }
+  while (warm.count() < detail::BenchWarmUpNs)
+    warm += sample(iterations);
+
+  std::vector<double> perIteration;
+  const int samples = runner.benchmarkSamples();
+  perIteration.reserve(static_cast<std::size_t>(samples));
+  for (int i = 0; i < samples; ++i)
+    perIteration.push_back(static_cast<double>(sample(iterations).count()) /
+                           static_cast<double>(iterations));
+  result.Iterations = iterations;
+  utils::computeBenchmarkStats(std::move(perIteration), result);
+  runner.reportBenchmark(result);
+  return result;
+}
+
+} // namespace cest
+
+#endif // CEST_BENCH_HPP
+// ---- end include/cest/bench.hpp ----
 // ---- begin include/cest/property.hpp ----
 #ifndef CEST_PROPERTY_HPP
 #define CEST_PROPERTY_HPP

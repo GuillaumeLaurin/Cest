@@ -76,6 +76,13 @@ protected:
       first = false;
       writeEntry(os, r);
     }
+    os << (first ? "" : "\n  ") << "],\n  \"benchmarks\": [";
+    first = true;
+    for (const auto &b : benchmarks()) {
+      os << (first ? "\n" : ",\n");
+      first = false;
+      writeBenchmark(os, b);
+    }
     os << (first ? "" : "\n  ") << "]\n}\n";
   }
 
@@ -86,6 +93,28 @@ private:
     os << std::fixed << std::setprecision(3)
        << std::chrono::duration<double, std::milli>(d).count();
     return os.str();
+  }
+
+  static std::string number(double v) {
+    std::ostringstream os;
+    os.imbue(std::locale::classic());
+    os << std::fixed << std::setprecision(3) << v;
+    return os.str();
+  }
+
+  static void writeBenchmark(std::ostream &os,
+                             const utils::BenchmarkResult &b) {
+    os << "    {\"name\": \"" << detail::jsonEscape(b.Name)
+       << "\", \"test\": \"" << detail::jsonEscape(b.TestPath)
+       << "\", \"skipped\": " << (b.Skipped ? "true" : "false");
+    if (!b.Skipped)
+      os << ", \"samples\": " << b.Samples
+         << ", \"iterations\": " << b.Iterations
+         << ", \"meanNs\": " << number(b.MeanNs)
+         << ", \"stdDevNs\": " << number(b.StdDevNs)
+         << ", \"minNs\": " << number(b.MinNs)
+         << ", \"medianNs\": " << number(b.MedianNs);
+    os << "}";
   }
 
   static void writeEntry(std::ostream &os, const Record &r) {

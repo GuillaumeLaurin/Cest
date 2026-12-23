@@ -969,6 +969,46 @@ it("reads a row", [] {
 
 **With `--isolate` and `-j`, global hooks run once per process that runs tests, as `beforeAll` does.** The parent process only starts the children and reports, so it runs no hook. With `-j <n>`, each of the `n` workers runs the setups before its first test and the teardowns after its last one. With `--isolate`, every test's child runs them, so a slow setup is paid once per test. State cannot be shared between processes this way: when the children need one server, start it outside the tests (a CTest fixture, a script) and pass its address in the environment.
 
+## Benchmarks
+
+Quick measurements can live next to the tests, as with Catch2's `BENCHMARK`. `cest::bench` measures only the part given to `state.measure()`. The code around it is setup and runs once per sample, untimed:
+
+```cpp
+it("sorts quickly", [] {
+  std::vector<int> data = randomData(10'000);
+  cest::bench("std::sort 10k", [&](cest::BenchState &state) {
+    auto copy = data;                                    // setup, not measured
+    state.measure([&] { std::sort(copy.begin(), copy.end()); });
+  });
+});
+```
+
+```
+my_tests --benchmark               # measure (benchmarks are skipped otherwise)
+my_tests --benchmark-samples=20    # 20 samples instead of 100; implies --benchmark
+```
+
+```text
+Benchmarks:
+  bench std::sort 10k   mean 412.3 µs   σ 8.1 µs   min 401.0 µs   median 410.2 µs   (100 samples × 1 iteration)
+```
+
+- **Skipped by default:** without `--benchmark`, the function is not called, so a normal run stays fast. The summary lists the skipped benchmarks with their test.
+- **How it measures:**
+  - it first raises the iterations per sample until a sample lasts at least 1 ms, then warms up for at least 10 ms;
+  - then it takes the samples (100 by default);
+  - the times are per iteration: mean, sample standard deviation (σ), minimum and median.
+- **`cest::doNotOptimize(value)`** makes the compiler treat `value` as used, so the work computing it is not removed. The value a `measure` lambda returns gets the same treatment.
+- **The result:** `cest::bench` returns it as a `cest::utils::BenchmarkResult` (times in nanoseconds), for assertions such as an upper bound.
+- **Reporters** receive every result through `onBenchmark`. The JSON reporter writes a `"benchmarks"` array that tools can compare between runs:
+
+  ```json
+  {"name": "std::sort 10k", "test": "sorting.sorts quickly", "skipped": false, "samples": 100, "iterations": 1, "meanNs": 412300.000, "stdDevNs": 8100.000, "minNs": 401000.000, "medianNs": 410200.000}
+  ```
+- **With `--isolate` and `-j`,** each benchmark runs in its child process or worker, and the parent reports it.
+
+There is no comparison with a baseline. For stable numbers, build in Release and keep the machine quiet; the benchmarks run in the test's thread, with its hooks.
+
 ## Leak detection
 
 A test that leaks memory passes unless a sanitizer build runs. As in CppUTest, Cest can count the allocations of each test and fail the ones that do not free them:
@@ -1827,6 +1867,11 @@ Every CI system understands JUnit XML. `--reporter=junit` writes one `<testsuite
     {"path": "math.afterAll", "file": "tests/test_math.cpp", "status": "hookError",
      "durationMs": 0.000, "attempts": 1, "message": "afterAll threw: boom",
      "location": null}
+  ],
+  "benchmarks": [
+    {"name": "std::sort 10k", "test": "sorting.sorts quickly", "skipped": false,
+     "samples": 100, "iterations": 1, "meanNs": 412300.000, "stdDevNs": 8100.000,
+     "minNs": 401000.000, "medianNs": 410200.000}
   ]
 }
 ```
@@ -1834,6 +1879,7 @@ Every CI system understands JUnit XML. `--reporter=junit` writes one `<testsuite
 - **`seed`:** the seed of the random order, or `null` with `--no-random`.
 - **`tests`:** every reported test, in run order. `status` is `passed`, `failed`, `skipped`, `todo` or `crashed`. `attempts` is more than `1` for a test that passed when retried. `message` is `null` unless the test failed. `location` is `null` when the failure has no assertion location. `path` and `file` are as in the JUnit report.
 - **`hookErrors`:** the hooks that threw, with `path` set to `<describe>.<hook>`.
+- **`benchmarks`:** every `cest::bench` (see "Benchmarks"). A skipped one has only `name`, `test` and `"skipped": true`. The times are per iteration, in nanoseconds.
 
 ### TAP reporter
 

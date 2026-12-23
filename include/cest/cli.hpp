@@ -58,7 +58,9 @@ struct Options {
   long long Slowest = 0;       ///< `--slowest[=<n>]`: list the n slowest tests.
   long long PropertyCases = 0; ///< `--property-cases=<n>`, 0 = 100.
   bool DetectLeaks = false;    ///< `--detect-leaks` (CEST_LEAK_DETECTION).
-  bool UpdateSnapshots = false; ///< `-u` / `--update-snapshots`.
+  bool Benchmark = false;      ///< `--benchmark`: run the cest::bench.
+  long long BenchmarkSamples = 0; ///< `--benchmark-samples=<n>`, 0 = 100.
+  bool UpdateSnapshots = false;   ///< `-u` / `--update-snapshots`.
   bool Ci = false; ///< `--ci`: a missing snapshot fails, not written.
   /// `--snapshot-dir=<dir>`: the snapshot files go there, not next to the
   /// test files.
@@ -139,6 +141,12 @@ inline const char *usage() {
          "                              (default 10)\n"
          "  --property-cases=<n>        Cases per cest::forAll call "
          "(default 100)\n"
+         "  --benchmark                 Run the cest::bench measurements "
+         "(skipped\n"
+         "                              otherwise)\n"
+         "  --benchmark-samples=<n>     Samples per benchmark (default 100;"
+         " implies\n"
+         "                              --benchmark)\n"
          "  --detect-leaks              Fail the tests that leak memory "
          "(needs\n"
          "                              CEST_LEAK_DETECTION)\n"
@@ -366,6 +374,11 @@ inline Options parse(int argc, const char *const *argv) {
       continue;
     }
 
+    if (arg == "--benchmark") {
+      opts.Benchmark = true;
+      continue;
+    }
+
     if (arg == "--detect-leaks") {
       opts.DetectLeaks = true;
       continue;
@@ -531,6 +544,17 @@ inline Options parse(int argc, const char *const *argv) {
                      value + "'";
         return opts;
       }
+    } else if (name == "benchmark-samples") {
+      if (!detail::parseMilliseconds(value, opts.BenchmarkSamples) ||
+          opts.BenchmarkSamples == 0 ||
+          opts.BenchmarkSamples > std::numeric_limits<int>::max()) {
+        opts.Error =
+            "'--benchmark-samples' expects a positive number of samples, "
+            "got '" +
+            value + "'";
+        return opts;
+      }
+      opts.Benchmark = true; // Asking for samples asks for benchmarks.
     } else if (name == "property-cases") {
       if (!detail::parseMilliseconds(value, opts.PropertyCases) ||
           opts.PropertyCases == 0 ||

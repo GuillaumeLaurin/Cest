@@ -10,8 +10,8 @@ endif()
 
 set(ENV{NO_COLOR} "1")
 
-# run(<args...>): sets RUN_OUT to stdout, without durations and the Time:
-# line, which differ from run to run.
+# run(<args...>): sets RUN_OUT to stdout, without durations, the Time: line
+# and the measured benchmarks, which differ from run to run.
 function(run)
   execute_process(
     COMMAND "${EXE}" --no-cache --no-random ${ARGN}
@@ -25,6 +25,7 @@ function(run)
   endif()
   string(REGEX REPLACE "\\([^)\n]*\\)" "" out "${out}")
   string(REGEX REPLACE "\nTime:[^\n]*" "" out "${out}")
+  string(REGEX REPLACE "\n  bench [^\n]*" "" out "${out}")
   set(RUN_OUT "${out}" PARENT_SCOPE)
 endfunction()
 
