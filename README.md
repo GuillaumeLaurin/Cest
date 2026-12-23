@@ -870,7 +870,7 @@ expect(sender).toHaveBeenCalledTimes(1);
 expect(sender).toHaveBeenCalledWith(std::string("alice"), std::string("hi"));
 ```
  
-Jest-style API available: `mockReturnValue`, `mockReturnValueOnce` (queue), `mockImplementation`, `mockClear`, `mockReset`, `calls()`, `callCount()`. Matchers: `toHaveBeenCalled`, `toHaveBeenCalledTimes`, `toHaveBeenCalledWith`, `toHaveBeenLastCalledWith`, `toHaveBeenNthCalledWith` (see [Checking one call](#checking-one-call)). All three `...CalledWith` matchers accept [argument matchers](#argument-matchers). Mock copies share the call history (internal `shared_ptr`), so passing the mock by value to your system-under-test works as expected.
+Jest-style API available: `mockReturnValue`, `mockReturnValueOnce`, `mockImplementation`, `mockImplementationOnce`, `mockThrow`, `mockThrowOnce` (see [Implementations and results](#implementations-and-results)), `mockClear`, `mockReset`, `calls()`, `callCount()`. Matchers: `toHaveBeenCalled`, `toHaveBeenCalledTimes`, `toHaveBeenCalledWith`, `toHaveBeenLastCalledWith`, `toHaveBeenNthCalledWith` (see [Checking one call](#checking-one-call)). All three `...CalledWith` matchers accept [argument matchers](#argument-matchers). Mock copies share the call history (internal `shared_ptr`), so passing the mock by value to your system-under-test works as expected.
  
 This tier ships in the `Cest::Cest` (core) target — no extra link required.
  
@@ -889,6 +889,49 @@ expect(save).Not().toHaveBeenNthCalledWith(2, "draft-1");
 ```
 
 A mock with fewer than `n` calls fails `toHaveBeenNthCalledWith(n, ...)` (`received: only 1 call(s)`) and passes its `.Not()` form. A mock that was never called fails `toHaveBeenLastCalledWith` in the same way (`received: no calls`).
+
+#### Implementations and results
+
+What a call does is decided in this order:
+
+1. **The `...Once` entries**, in the order they were added: `mockImplementationOnce(fn)`, `mockReturnValueOnce(value)` and `mockThrowOnce(error)` each serve one call.
+2. **The implementation:** the last of `mockImplementation(fn)`, `mockReturnValue(value)` and `mockThrow(error)`. As in Jest, `mockReturnValue` replaces an implementation set before it.
+3. **Otherwise** the mock returns `R{}`. A strict mock fails the test instead (see below).
+
+```cpp
+MockFn<int(int)> fetch;
+fetch.mockReturnValue(0)
+    .mockImplementationOnce([](int id) { return id * 2; })
+    .mockThrowOnce(std::runtime_error("timeout"));
+
+fetch(4);                      // 8
+fetch(4);                      // throws std::runtime_error("timeout")
+fetch(4);                      // 0
+```
+
+Each call's outcome is recorded next to its arguments: `results()` gives, per call, whether it returned (`Returned`) and a copy of the value (`Value`, when the return type can be copied). A call that threw did not return. The return matchers use them:
+
+```cpp
+expect(fetch).toHaveReturned();                  // at least one call returned
+expect(fetch).toHaveReturnedTimes(2);            // calls that threw do not count
+expect(fetch).toHaveReturnedWith(8);             // a value, or an argument matcher
+expect(fetch).toHaveLastReturnedWith(cest::that<int>([](int v) { return v >= 0; }));
+expect(fetch).Not().toHaveReturnedWith(-1);
+```
+
+A failure lists what each call gave back, for example `received: [3 result(s): 8, threw, 0]`. `mockClear` forgets the results with the calls; `mockReset` also drops the implementation and the `...Once` entries.
+
+**Strict mocks**, like gmock's `StrictMock`, fail the running test on a call that nothing was configured for:
+
+```cpp
+auto charge = MockFn<bool(int)>::strict("charge");
+charge.mockReturnValueOnce(true);
+charge(10);                    // true
+charge(20);                    // fails: unexpected call (20) of strict mock charge: it has
+                               // no implementation, return value or once entry
+```
+
+The call is still recorded. Inside `cest::soft` or with soft expectations, the failure is soft and the mock returns `R{}`.
 
 #### Argument matchers
 
