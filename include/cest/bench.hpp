@@ -114,20 +114,24 @@ utils::BenchmarkResult bench(const std::string &name, Fn &&fn) {
     return state.Elapsed;
   };
 
-  // Calibration: grow the iterations until a sample lasts 1 ms, then warm
-  // up for 10 ms in all.
+  // Calibration: grow the iterations until a sample lasts 1 ms (or the
+  // optimiser removed the work, and no count is enough), then warm up for
+  // 10 ms in all. The warm-up counts the wall time of the whole calls,
+  // setup included: a measured part that takes no time still ends it.
+  const auto warmStart = std::chrono::steady_clock::now();
+  const auto warmedFor = [&warmStart] {
+    return (std::chrono::steady_clock::now() - warmStart).count();
+  };
   std::uint64_t iterations = 1;
-  std::chrono::nanoseconds warm{0};
   for (;;) {
     const auto elapsed = sample(iterations);
-    warm += elapsed;
     if (elapsed.count() >= detail::BenchMinSampleNs ||
         iterations >= (1ULL << 40))
       break;
     iterations *= elapsed.count() * 10 < detail::BenchMinSampleNs ? 10 : 2;
   }
-  while (warm.count() < detail::BenchWarmUpNs)
-    warm += sample(iterations);
+  while (warmedFor() < detail::BenchWarmUpNs)
+    sample(iterations);
 
   std::vector<double> perIteration;
   const int samples = runner.benchmarkSamples();
