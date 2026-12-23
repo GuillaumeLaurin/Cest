@@ -11,7 +11,7 @@ PROJECT_BRIEF          = "A header-only C++20 test library inspired by Jest"
 OUTPUT_DIRECTORY       = @CEST_DOCS_OUTPUT_DIR@
 CREATE_SUBDIRS         = NO
 FULL_PATH_NAMES        = YES
-STRIP_FROM_PATH        = @PROJECT_SOURCE_DIR@/include
+STRIP_FROM_PATH        = @PROJECT_SOURCE_DIR@/include @CEST_VERSION_HEADER_DIR@
 STRIP_FROM_INC_PATH    = @PROJECT_SOURCE_DIR@/include
 
 MARKDOWN_SUPPORT       = YES
@@ -32,7 +32,8 @@ CASE_SENSE_NAMES       = YES
 SORT_MEMBER_DOCS       = NO
 MAX_INITIALIZER_LINES  = 25
 
-INPUT                  = @PROJECT_SOURCE_DIR@/docs/index.md @PROJECT_SOURCE_DIR@/include
+INPUT                  = @PROJECT_SOURCE_DIR@/docs/index.md @PROJECT_SOURCE_DIR@/include \
+                         @CEST_VERSION_HEADER_DIR@/version.hpp
 RECURSIVE              = YES
 FILE_PATTERNS          = *.hpp *.md
 

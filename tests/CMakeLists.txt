@@ -32,8 +32,11 @@ add_executable(cest_tests
     test_edge_cases.cpp
     test_bench.cpp
     test_float_tolerance.cpp
+    test_version.cpp
 )
 target_link_libraries(cest_tests PRIVATE Cest::Cest)
+target_compile_definitions(cest_tests PRIVATE
+  CEST_TEST_PROJECT_VERSION="${PROJECT_VERSION}")
 
 add_executable(cest_runner_cli_fixture test_runner_cli.cpp)
 target_link_libraries(cest_runner_cli_fixture PRIVATE Cest::Cest)
@@ -233,6 +236,8 @@ if(CEST_SINGLE_HEADER_TESTS)
   target_include_directories(cest_single_header_tests PRIVATE
     "${PROJECT_SOURCE_DIR}/single_include")
   target_compile_features(cest_single_header_tests PRIVATE cxx_std_20)
+  target_compile_definitions(cest_single_header_tests PRIVATE
+    CEST_TEST_PROJECT_VERSION="${PROJECT_VERSION}")
   if(CEST_WITH_TABULATE)
     target_link_libraries(cest_single_header_tests PRIVATE tabulate::tabulate)
     target_compile_definitions(cest_single_header_tests PRIVATE

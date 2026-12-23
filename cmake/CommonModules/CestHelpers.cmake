@@ -99,65 +99,6 @@ function(cest_set_lto_compile_definition target)
 
 endfunction()
 
-function(cest_read_version out_version out_major out_minor out_patch out_tweak)
-
-  # Arguments
-  set(oneValueArgs VERSION_HEADER PREFIX HEADER_FOR)
-  cmake_parse_arguments(PARSE_ARGV 5 CEST "" "${oneValueArgs}" "")
-
-  if(DEFINED CEST_UNPARSED_ARGUMENTS)
-    message(FATAL_ERROR "The ${CMAKE_CURRENT_FUNCTION}() was passed extra arguments: \
-            ${CEST_UNPARSED_ARGUMENTS}")
-  endif()
-
-  # Debug setup
-  list(APPEND CMAKE_MESSAGE_CONTEXT VersionHeader)
-  set(mainMessage "Reading Version Header for ${CEST_HEADER_FOR}")
-  message(DEBUG ${mainMessage})
-  list(APPEND CMAKE_MESSAGE_INDENT "  ")
-
-  # ---
-
-  file(STRINGS ${CEST_VERSION_HEADER} versionFileContent
-       REGEX "^#define ${CEST_PREFIX}.*_VERSION_[A-Z]+ +[0-9]+"
-  )
-
-  message(DEBUG "Version file content - ${versionFileContent}")
-
-  set(regex ".+_MAJOR +([0-9]+);.+_MINOR +([0-9]+);.+_BUGFIX +([0-9]+);.+_BUILD +([0-9]+)")
-  string(REGEX MATCHALL "${regex}" match "${versionFileContent}")
-
-  if(NOT match)
-    message(FATAL_ERROR "Could not detect project version number \
-            from ${CEST_VERSION_HEADER} in ${CMAKE_CURRENT_FUNCTION}().")
-  endif()
-
-  message(DEBUG "Matched version string - ${match}")
-
-  set(version "${CMAKE_MATCH_1}.${CMAKE_MATCH_2}.${CMAKE_MATCH_3}.${CMAKE_MATCH_4}")
-
-  # ---
-
-  message(DEBUG "${out_version} - ${version}")
-  message(DEBUG "${out_major} - ${CMAKE_MATCH_1}")
-  message(DEBUG "${out_minor} - ${CMAKE_MATCH_2}")
-  message(DEBUG "${out_patch} - ${CMAKE_MATCH_3}")
-  message(DEBUG "${out_tweak} - ${CMAKE_MATCH_4}")
-
-  # Debug finish
-  list(POP_BACK CMAKE_MESSAGE_INDENT)
-  message(DEBUG "${mainMessage} - done")
-  list(POP_BACK CMAKE_MESSAGE_CONTEXT)
-
-  # Return values
-  set(${out_version} ${version} PARENT_SCOPE)
-  set(${out_major} ${CMAKE_MATCH_1} PARENT_SCOPE)
-  set(${out_minor} ${CMAKE_MATCH_2} PARENT_SCOPE)
-  set(${out_patch} ${CMAKE_MATCH_3} PARENT_SCOPE)
-  set(${out_tweak} ${CMAKE_MATCH_4} PARENT_SCOPE)
-
-endfunction()
-
 macro(cest_set_rc_flags)
 
   # Remove RC flags from the previous call

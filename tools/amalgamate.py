@@ -4,7 +4,9 @@
     python3 tools/amalgamate.py
 
 Writes single_include/cest/cest.hpp: version.hpp, cest.hpp and mocks.hpp with
-every header of include/ they reach inlined once, in include order. Standard
+every header of include/ they reach inlined once, in include order.
+version.hpp is cmake/version.hpp.in rendered with the version given to
+project() in CMakeLists.txt, as CMake's configure_file() does. Standard
 and platform includes (#include <...>) are kept as they are. The file is not
 committed: the release workflow generates it, tests it and attaches it to the
 release.
@@ -17,18 +19,39 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 INCLUDE_DIR = ROOT / "include"
 OUTPUT = ROOT / "single_include" / "cest" / "cest.hpp"
+VERSION_TEMPLATE = ROOT / "cmake" / "version.hpp.in"
 ROOTS = ["version.hpp", "cest.hpp", "mocks.hpp"]
 
 LOCAL_INCLUDE = re.compile(r'^\s*#\s*include\s*"([^"]+)"\s*$')
 
 
 def version():
-    text = (INCLUDE_DIR / "version.hpp").read_text(encoding="utf-8")
-    parts = []
-    for name in ("MAJOR", "MINOR", "BUGFIX"):
-        match = re.search(r"#define CEST_VERSION_%s (\d+)" % name, text)
-        parts.append(match.group(1) if match else "?")
-    return ".".join(parts)
+    """The VERSION given to project() in CMakeLists.txt."""
+    text = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
+    match = re.search(r"\bproject\([^)]*\bVERSION\s+(\d+(?:\.\d+){0,3})", text)
+    if not match:
+        sys.exit("amalgamate: no VERSION in the project() of CMakeLists.txt")
+    return match.group(1)
+
+
+def version_header():
+    """cmake/version.hpp.in with its @VARIABLES@ replaced."""
+    parts = (version().split(".") + ["0", "0", "0"])[:4]
+    values = {
+        "PROJECT_VERSION_MAJOR": parts[0],
+        "PROJECT_VERSION_MINOR": parts[1],
+        "PROJECT_VERSION_PATCH": parts[2],
+        "CEST_VERSION_TWEAK": parts[3],
+    }
+    text = VERSION_TEMPLATE.read_text(encoding="utf-8")
+
+    def replace(match):
+        if match.group(1) not in values:
+            sys.exit("amalgamate: unknown variable @%s@ in %s" %
+                     (match.group(1), VERSION_TEMPLATE))
+        return values[match.group(1)]
+
+    return re.sub(r"@([A-Z_]+)@", replace, text)
 
 
 def inline(relative, seen, out):
@@ -37,11 +60,15 @@ def inline(relative, seen, out):
     if relative in seen:
         return
     seen.add(relative)
-    path = INCLUDE_DIR / relative
-    if not path.is_file():
-        sys.exit("amalgamate: %s includes missing header %s" % (path, relative))
+    if relative == "version.hpp":
+        text = version_header()
+    else:
+        path = INCLUDE_DIR / relative
+        if not path.is_file():
+            sys.exit("amalgamate: missing header include/%s" % relative)
+        text = path.read_text(encoding="utf-8")
     out.append("// ---- begin include/%s ----\n" % relative)
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in text.splitlines():
         match = LOCAL_INCLUDE.match(line)
         if match:
             inline(match.group(1), seen, out)

@@ -39,7 +39,6 @@ function(cest_sources out_headers)
     cest/types.hpp
     cest/type_traits.hpp
     cest.hpp
-    version.hpp
   )
 
   list(SORT headers)
