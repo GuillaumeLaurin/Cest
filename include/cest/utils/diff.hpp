@@ -1,29 +1,43 @@
 #ifndef CEST_UTILS_DIFF_HPP
 #define CEST_UTILS_DIFF_HPP
 
+/**
+ * @file cest/utils/diff.hpp
+ * @brief Shortens long values and shows where two strings differ.
+ */
+
 #include <algorithm>
 #include <cstddef>
 #include <string>
 
 namespace cest::detail {
 
-/// Strings longer than this get a positioned diff instead of just being
+/// @brief Strings longer than this get a positioned diff instead of just being
 /// printed.
 inline constexpr std::size_t DiffStringThreshold = 40;
-/// Printed values longer than this are cut with a `… (N more)` marker.
+/// @brief Printed values longer than this are cut with a `… (N more)` marker.
 inline constexpr std::size_t MaxValueLength = 500;
-/// Characters shown on each side of the first difference of a long string.
+/// @brief Characters shown on each side of the first difference of a long
+/// string.
 inline constexpr std::size_t DiffContext = 20;
 
+/// @brief "…" (U+2026) in UTF-8.
 inline constexpr const char *Ellipsis = "\xE2\x80\xA6"; // U+2026
 
-/// True for the continuation bytes of a UTF-8 sequence.
+/// @brief Whether `c` continues a UTF-8 sequence.
+/// @param c A byte.
+/// @return True for the bytes 10xxxxxx.
 inline bool isUtf8Continuation(char c) {
   return (static_cast<unsigned char>(c) & 0xC0U) == 0x80U;
 }
 
-/// Cuts `text` to at most `max` bytes (never in the middle of a UTF-8
-/// character) and appends `… (N more)` where N is the number of bytes dropped.
+/**
+ * @brief Cuts `text` to at most `max` bytes (never in the middle of a UTF-8
+ * character) and appends `… (N more)`, N being the number of bytes dropped.
+ * @param text The printed value.
+ * @param max The longest value kept whole.
+ * @return `text`, shortened if needed.
+ */
 inline std::string truncateValue(const std::string &text,
                                  std::size_t max = MaxValueLength) {
   if (text.size() <= max)
@@ -35,7 +49,9 @@ inline std::string truncateValue(const std::string &text,
          std::to_string(text.size() - cut) + " more)";
 }
 
-/// Makes control characters visible so a diff line stays on one line.
+/// @brief Makes control characters visible so a diff line stays on one line.
+/// @param text Any text.
+/// @return `text` with \\n, \\r and \\t escaped.
 inline std::string escapeForDiff(const std::string &text) {
   std::string out;
   for (char c : text) {
@@ -56,7 +72,9 @@ inline std::string escapeForDiff(const std::string &text) {
   return out;
 }
 
-/// Number of characters (not bytes) in an already-escaped string.
+/// @brief The number of characters (not bytes) of an escaped string.
+/// @param text UTF-8 text.
+/// @return Its width in characters.
 inline std::size_t displayWidth(const std::string &text) {
   std::size_t width = 0;
   for (char c : text)
@@ -65,8 +83,13 @@ inline std::size_t displayWidth(const std::string &text) {
   return width;
 }
 
-/// Index of the first byte at which the two strings differ (the length of the
-/// shorter one when one is a prefix of the other).
+/**
+ * @brief Where two strings start to differ.
+ * @param a A string.
+ * @param b Another string.
+ * @return The index of the first differing byte, or the length of the
+ *         shorter one when it is a prefix of the other.
+ */
 inline std::size_t firstDifference(const std::string &a, const std::string &b) {
   const std::size_t n = (std::min)(a.size(), b.size());
   std::size_t i = 0;
@@ -75,7 +98,12 @@ inline std::size_t firstDifference(const std::string &a, const std::string &b) {
   return i;
 }
 
-/// Splits `text` at '\n'; a trailing newline does not add an empty line.
+/**
+ * @brief A line of `text`; a trailing newline does not add an empty line.
+ * @param text Text split at '\\n'.
+ * @param line The line number, from 0.
+ * @return The line, without its newline; empty past the end.
+ */
 inline std::string lineAt(const std::string &text, std::size_t line) {
   std::size_t start = 0;
   for (std::size_t l = 0; l < line; ++l) {
@@ -96,6 +124,10 @@ inline std::string lineAt(const std::string &text, std::size_t line) {
  * Multi-line strings are compared line by line and the first differing line
  * is shown; single-line strings are shown around the first differing
  * character with a caret under it.
+ *
+ * @param actual The received string.
+ * @param expected The expected string.
+ * @return The description, or an empty string for short strings.
  */
 inline std::string stringDiff(const std::string &actual,
                               const std::string &expected) {

@@ -3,8 +3,8 @@
 // -*- C++ -*- Header-only
 
 /**
- * @file include/cest/utils/windows.hpp
- * Includes <windows.h> without leaking its macros into the user's code.
+ * @file cest/utils/windows.hpp
+ * @brief Includes <windows.h> without leaking its macros into the user's code.
  *
  * Cest only needs a handful of Win32 functions. Including <windows.h> as is
  * would define the `min` / `max` macros (breaking `std::min`, `std::max` and

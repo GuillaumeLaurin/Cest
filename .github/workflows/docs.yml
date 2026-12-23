@@ -1,0 +1,50 @@
+name: Docs
+
+# Builds the Doxygen API reference (cmake --build build --target docs) and
+# publishes it to GitHub Pages on every published release. Run it by hand
+# (workflow_dispatch) to publish the docs of main without a release.
+# Pages must use "GitHub Actions" as its source (Settings > Pages).
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build the API reference
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Doxygen and Graphviz
+        run: sudo apt-get update && sudo apt-get install -y doxygen graphviz
+
+      - name: Configure
+        run: cmake -B build -DCEST_BUILD_DOCS=ON
+
+      - name: Build the docs
+        run: cmake --build build --target docs
+
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: build/docs/html
+
+  deploy:
+    name: Publish to GitHub Pages
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

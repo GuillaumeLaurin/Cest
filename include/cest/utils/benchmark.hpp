@@ -2,9 +2,8 @@
 #define CEST_UTILS_BENCHMARK_HPP
 
 /**
- * @file include/cest/utils/benchmark.hpp
- *
- * The result of one cest::bench, its statistics and its formatting, for
+ * @file cest/utils/benchmark.hpp
+ * @brief The result of one cest::bench, its statistics and its formatting, for
  * the reporters and the --isolate / -j child protocol.
  */
 #include <algorithm>
@@ -19,21 +18,25 @@ namespace cest {
 
 namespace utils {
 
-/// One cest::bench: skipped (without --benchmark), or measured. The times
-/// are per iteration, in nanoseconds.
+/// @brief One cest::bench: skipped (without --benchmark), or measured. The
+/// times are per iteration, in nanoseconds.
 struct BenchmarkResult {
-  std::string Name;
-  std::string TestPath; ///< The test that ran it.
-  bool Skipped = false;
-  std::size_t Samples = 0;
+  std::string Name;             ///< The name given to bench().
+  std::string TestPath;         ///< The test that ran it.
+  bool Skipped = false;         ///< Not measured: --benchmark was not given.
+  std::size_t Samples = 0;      ///< Number of timed samples.
   std::uint64_t Iterations = 0; ///< Per sample.
-  double MeanNs = 0;
-  double StdDevNs = 0; ///< Sample standard deviation.
-  double MinNs = 0;
-  double MedianNs = 0;
+  double MeanNs = 0;            ///< Mean time of one iteration.
+  double StdDevNs = 0;          ///< Sample standard deviation.
+  double MinNs = 0;             ///< Fastest iteration (of a sample's mean).
+  double MedianNs = 0;          ///< Median time of one iteration.
 };
 
-/// Mean, sample standard deviation, minimum and median of `perIteration`.
+/**
+ * @brief Fills the statistics of `result`.
+ * @param perIteration The time of one iteration in each sample, in ns.
+ * @param result Receives Samples, MeanNs, StdDevNs, MinNs and MedianNs.
+ */
 inline void computeBenchmarkStats(std::vector<double> perIteration,
                                   BenchmarkResult &result) {
   result.Samples = perIteration.size();
@@ -56,7 +59,9 @@ inline void computeBenchmarkStats(std::vector<double> perIteration,
                         : (perIteration[mid - 1] + perIteration[mid]) / 2;
 }
 
-/// `412.3 µs`: one decimal, in ns, µs, ms or s.
+/// @brief Formats a duration with one decimal, in ns, µs, ms or s.
+/// @param ns The duration in nanoseconds.
+/// @return E.g. `412.3 µs`.
 inline std::string formatBenchDuration(double ns) {
   const char *unit = "ns";
   double value = ns;
@@ -75,8 +80,12 @@ inline std::string formatBenchDuration(double ns) {
   return text;
 }
 
-/// `bench std::sort 10k   mean 412.3 µs   σ 8.1 µs   min 401.0 µs   median
-/// 410.2 µs   (100 samples × 12 iterations)`.
+/**
+ * @brief The line the reporters print for a benchmark.
+ * @param r A measured benchmark.
+ * @return E.g. `bench std::sort 10k   mean 412.3 µs   σ 8.1 µs   min
+ *         401.0 µs   median 410.2 µs   (100 samples × 12 iterations)`.
+ */
 inline std::string formatBenchmark(const BenchmarkResult &r) {
   return "bench " + r.Name + "   mean " + formatBenchDuration(r.MeanNs) +
          "   \xCF\x83 " + formatBenchDuration(r.StdDevNs) + "   min " +
@@ -86,7 +95,9 @@ inline std::string formatBenchmark(const BenchmarkResult &r) {
          (r.Iterations == 1 ? "" : "s") + ")";
 }
 
-/// One line for the child protocol: the fields separated by '\x1f'.
+/// @brief Encodes a result for the child protocol.
+/// @param r The result.
+/// @return One line, its fields separated by '\\x1f'.
 inline std::string encodeBenchmark(const BenchmarkResult &r) {
   const auto number = [](double v) {
     char text[40];
@@ -100,7 +111,10 @@ inline std::string encodeBenchmark(const BenchmarkResult &r) {
          number(r.MedianNs);
 }
 
-/// Back from encodeBenchmark; false when the line is malformed.
+/// @brief Decodes a line of encodeBenchmark().
+/// @param line The encoded line.
+/// @param r Receives the result.
+/// @return False when the line is malformed.
 inline bool decodeBenchmark(const std::string &line, BenchmarkResult &r) {
   std::vector<std::string> f;
   std::size_t at = 0;

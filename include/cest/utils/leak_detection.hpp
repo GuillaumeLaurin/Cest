@@ -2,9 +2,8 @@
 #define CEST_UTILS_LEAK_DETECTION_HPP
 
 /**
- * @file include/cest/utils/leak_detection.hpp
- *
- * The replaceable global operator new / operator delete of
+ * @file cest/utils/leak_detection.hpp
+ * @brief The replaceable global operator new / operator delete of
  * CEST_LEAK_DETECTION. core.hpp includes this file only in the source file
  * that defines CEST_LEAK_DETECTION: there must be one such file per test
  * binary, as for CEST_MAIN.
@@ -23,6 +22,7 @@
 #ifdef CEST_UNDER_ALLOCATOR_SANITIZER_
 
 namespace cest::detail {
+/// @brief Tells --detect-leaks that a sanitizer owns operator new.
 [[maybe_unused]] inline const bool GLeakDetectionUnderSanitizer =
     (GLeakCounters.UnderSanitizer.store(true), true);
 } // namespace cest::detail
@@ -31,13 +31,20 @@ namespace cest::detail {
 
 namespace cest::detail {
 
-/// Stored right before the block given to the program.
+/// @brief Stored right before the block given to the program.
 struct alignas(std::max_align_t) LeakHeader {
-  void *Raw;
-  std::size_t Size;
-  std::uint64_t Window;
+  void *Raw;            ///< What malloc returned, to free it.
+  std::size_t Size;     ///< The size the program asked for.
+  std::uint64_t Window; ///< The leak window that allocated it; 0 = none.
 };
 
+/**
+ * @brief Allocates a block with its LeakHeader, and counts it in the open
+ * leak window. Calls the new_handler until it succeeds, like operator new.
+ * @param size The size asked for.
+ * @param alignment The alignment, or 0 for the default.
+ * @return The block, or nullptr when it cannot be allocated.
+ */
 inline void *leakAllocate(std::size_t size, std::size_t alignment) {
   if (alignment < alignof(LeakHeader))
     alignment = alignof(LeakHeader);
@@ -73,6 +80,9 @@ inline void *leakAllocate(std::size_t size, std::size_t alignment) {
   }
 }
 
+/// @brief Frees a block of leakAllocate(), uncounting it if its window is
+/// still open.
+/// @param pointer The block, or nullptr.
 inline void leakFree(void *pointer) noexcept {
   if (pointer == nullptr)
     return;
@@ -87,7 +97,11 @@ inline void leakFree(void *pointer) noexcept {
   std::free(header->Raw);
 }
 
-/// For the nothrow forms: a new_handler may throw std::bad_alloc.
+/// @brief leakAllocate() for the nothrow forms: a new_handler may throw
+/// std::bad_alloc.
+/// @param size The size asked for.
+/// @param alignment The alignment, or 0 for the default.
+/// @return The block, or nullptr.
 inline void *leakAllocateNoThrow(std::size_t size,
                                  std::size_t alignment) noexcept {
   try {
@@ -97,6 +111,11 @@ inline void *leakAllocateNoThrow(std::size_t size,
   }
 }
 
+/// @brief leakAllocate() for the throwing forms.
+/// @param size The size asked for.
+/// @param alignment The alignment, or 0 for the default.
+/// @return The block.
+/// @throws std::bad_alloc When it cannot be allocated.
 inline void *leakAllocateOrThrow(std::size_t size, std::size_t alignment) {
   void *p = leakAllocate(size, alignment);
   if (p == nullptr)
@@ -104,6 +123,7 @@ inline void *leakAllocateOrThrow(std::size_t size, std::size_t alignment) {
   return p;
 }
 
+/// @brief Tells --detect-leaks that the counting operator new is in place.
 [[maybe_unused]] inline const bool GLeakDetectionInstalled =
     (GLeakCounters.Installed.store(true), true);
 

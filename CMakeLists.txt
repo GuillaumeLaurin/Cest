@@ -154,6 +154,13 @@ feature_option(CEST_SINGLE_HEADER_TESTS
   "Build the tests of the single header (run tools/amalgamate.py first)" OFF
 )
 
+feature_option(CEST_BUILD_DOCS
+  "Add the 'docs' target: the Doxygen API reference (needs Doxygen)" OFF
+)
+if(CEST_BUILD_DOCS)
+  include(CestDocs)
+endif()
+
 # ---
 
 include(CestSources)

@@ -1,6 +1,12 @@
 #ifndef CEST_UTILS_FAILURE_CACHE_HPP
 #define CEST_UTILS_FAILURE_CACHE_HPP
 
+/**
+ * @file cest/utils/failure_cache.hpp
+ * @brief Remembers the tests that failed, for `--failed-first` and
+ * `--only-failures`.
+ */
+
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
@@ -26,11 +32,16 @@ namespace utils {
  */
 class FailureCache {
 public:
+  /// @brief The name of the cache file inside its directory.
   static constexpr const char *FileName = "last-failures.txt";
 
+  /// @brief A cache stored in `directory` (created when saving).
+  /// @param directory Where the cache file lives, e.g. `.cest-cache`.
   explicit FailureCache(std::string directory)
       : Directory(std::move(directory)) {}
 
+  /// @brief The path of the cache file.
+  /// @return `<directory>/last-failures.txt`.
   std::filesystem::path file() const {
     return std::filesystem::path(Directory) / FileName;
   }
@@ -41,6 +52,10 @@ public:
    * A missing file is not an error (nothing failed, or this is the first
    * run). An unreadable or binary file is: `warning` is filled in and an
    * empty list is returned, so the caller can warn and carry on.
+   *
+   * @param warning Set to a message when the file cannot be used; cleared
+   *        otherwise.
+   * @return The test paths, one per non-empty line.
    */
   std::vector<std::string> load(std::string &warning) const {
     warning.clear();
@@ -78,6 +93,9 @@ public:
   /**
    * @brief Replace the cache with `failures`. An empty list leaves an empty
    *        file, which is what "all tests pass now" looks like.
+   * @param failures The test paths to store.
+   * @param error Set to a message when the file cannot be written; cleared
+   *        otherwise.
    * @return false (and `error` set) if the file cannot be written.
    */
   bool save(const std::vector<std::string> &failures,
@@ -107,6 +125,8 @@ public:
    * @param previous  The cache before the run.
    * @param ran       Paths of every test that was executed (passed or failed).
    * @param failedNow Paths of the tests that failed in this run.
+   * @return The failures to store, without duplicates: the previous ones
+   *         that did not run, then this run's.
    */
   static std::vector<std::string>
   merge(const std::vector<std::string> &previous,

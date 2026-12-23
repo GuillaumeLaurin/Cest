@@ -2,10 +2,9 @@
 #define CEST_UTILS_FLOAT_COMPARE_HPP
 
 /**
- * @file include/cest/utils/float_compare.hpp
- *
- * Floating-point comparisons with an absolute, relative or ULP tolerance,
- * for toBeWithinAbsolute, toBeWithinRelative and toBeWithinUlps.
+ * @file cest/utils/float_compare.hpp
+ * @brief Floating-point comparisons with an absolute, relative or ULP
+ * tolerance, for toBeWithinAbsolute, toBeWithinRelative and toBeWithinUlps.
  */
 #include <algorithm>
 #include <cmath>
@@ -21,7 +20,9 @@ namespace cest {
 
 namespace detail {
 
-/// `x` with enough digits to tell it from its neighbours.
+/// @brief Prints `x` with enough digits to tell it from its neighbours.
+/// @param x A floating-point value.
+/// @return Its text, with max_digits10 significant digits.
 template <typename T> std::string fullPrecision(T x) {
   std::ostringstream os;
   os.precision(std::numeric_limits<T>::max_digits10);
@@ -29,30 +30,44 @@ template <typename T> std::string fullPrecision(T x) {
   return os.str();
 }
 
-/// a == b for values that are not NaN, without -Wfloat-equal.
+/// @brief a == b for values that are not NaN, without -Wfloat-equal.
+/// @param a A value.
+/// @param b Another value.
+/// @return Whether neither is less than the other.
 template <typename T> bool sameValue(T a, T b) { return !(a < b) && !(b < a); }
 
+/// @brief a + b, or the largest std::uint64_t on overflow.
+/// @param a A count.
+/// @param b Another count.
+/// @return The saturated sum.
 inline std::uint64_t saturatingAdd(std::uint64_t a, std::uint64_t b) {
   return a > std::numeric_limits<std::uint64_t>::max() - b
              ? std::numeric_limits<std::uint64_t>::max()
              : a + b;
 }
 
+/// @brief a * b, or the largest std::uint64_t on overflow.
+/// @param a A count.
+/// @param b Another count.
+/// @return The saturated product.
 inline std::uint64_t saturatingMul(std::uint64_t a, std::uint64_t b) {
   return a != 0 && b > std::numeric_limits<std::uint64_t>::max() / a
              ? std::numeric_limits<std::uint64_t>::max()
              : a * b;
 }
 
-/// The binade of a finite `x >= 0`: [Bottom, Bottom * 2) with values
+/// @brief The binade of a finite `x >= 0`: [Bottom, Bottom * 2) with values
 /// Spacing apart, numbered Index. The subnormals (and 0) form the binade
 /// below the smallest normal one.
 template <typename T> struct Binade {
-  int Index;
-  T Bottom;
-  T Spacing;
+  int Index; ///< Its exponent: x = f * 2^Index with f in [0.5, 1).
+  T Bottom;  ///< The smallest value of the binade.
+  T Spacing; ///< The distance between two neighbours in it.
 };
 
+/// @brief The binade of `x`.
+/// @param x A finite value, `x >= 0`.
+/// @return Its index, bottom and spacing.
 template <typename T> Binade<T> binadeOf(T x) {
   constexpr int Digits = std::numeric_limits<T>::digits;
   constexpr int MinExp = std::numeric_limits<T>::min_exponent;
@@ -63,9 +78,14 @@ template <typename T> Binade<T> binadeOf(T x) {
   return {e, std::ldexp(T(1), e - 1), std::ldexp(T(1), e - Digits)};
 }
 
-/// How many representable values separate finite `a` and `b`, with
-/// 0 <= a <= b. Every step is exact: it divides a difference within one
-/// binade by that binade's spacing.
+/**
+ * @brief How many representable values separate finite `a` and `b`. Every
+ * step is exact: it divides a difference within one binade by that binade's
+ * spacing.
+ * @param a A value, 0 <= a <= b.
+ * @param b A value, b >= a.
+ * @return The number of steps, saturated.
+ */
 template <typename T> std::uint64_t ulpsBetweenPositive(T a, T b) {
   const Binade<T> low = binadeOf(a);
   const Binade<T> high = binadeOf(b);
@@ -87,9 +107,14 @@ template <typename T> std::uint64_t ulpsBetweenPositive(T a, T b) {
   return saturatingAdd(total, steps(high.Bottom, b, high.Spacing));
 }
 
-/// The number of representable values between `a` and `b`: 0 when they
-/// are equal (+0 and -0 too), saturated at the largest std::uint64_t.
-/// Empty when one is NaN, or one is infinite and they differ.
+/**
+ * @brief The number of representable values between `a` and `b`.
+ * @param a A value.
+ * @param b Another value.
+ * @return 0 when they are equal (+0 and -0 too), saturated at the largest
+ *         std::uint64_t; empty when one is NaN, or one is infinite and they
+ *         differ.
+ */
 template <typename T> std::optional<std::uint64_t> ulpDistance(T a, T b) {
   static_assert(std::is_floating_point_v<T>);
   if (std::isnan(a) || std::isnan(b))
@@ -111,7 +136,7 @@ template <typename T> std::optional<std::uint64_t> ulpDistance(T a, T b) {
   return ulpsBetweenPositive(x, y);
 }
 
-/// A floating-point type, or a range of one (std::vector<double>, ...).
+/// @brief A floating-point type, or a range of one (std::vector<double>, ...).
 template <typename T>
 concept FloatOrFloatRange =
     std::is_floating_point_v<T> || requires(const T &range) {
@@ -120,14 +145,20 @@ concept FloatOrFloatRange =
       std::end(range);
     };
 
-/// The outcome of one comparison: whether it matched, and the distance
-/// to show in a failure.
+/// @brief The outcome of one comparison: whether it matched, and the
+/// distance to show in a failure.
 struct FloatComparison {
-  bool Matches = false;
-  std::string Distance;
+  bool Matches = false; ///< Whether the values are within the tolerance.
+  std::string Distance; ///< The distance, as shown in a failure.
 };
 
-/// Infinities match only themselves; NaN matches nothing.
+/**
+ * @brief Compares NaN and infinities: infinities match only themselves, NaN
+ * matches nothing.
+ * @param a The received value.
+ * @param b The expected value.
+ * @return The outcome when one of them is NaN or infinite, else empty.
+ */
 template <typename T> std::optional<FloatComparison> special(T a, T b) {
   if (std::isnan(a) || std::isnan(b))
     return FloatComparison{false, "NaN is never within a tolerance"};
@@ -138,6 +169,13 @@ template <typename T> std::optional<FloatComparison> special(T a, T b) {
   return std::nullopt;
 }
 
+/**
+ * @brief |actual - expected| <= margin.
+ * @param actual The received value.
+ * @param expected The expected value.
+ * @param margin The largest accepted difference.
+ * @return Whether it matches, and the absolute distance.
+ */
 template <typename T>
 FloatComparison withinAbsolute(T actual, T expected, T margin) {
   if (auto s = special(actual, expected))
@@ -146,7 +184,13 @@ FloatComparison withinAbsolute(T actual, T expected, T margin) {
   return {distance <= margin, fullPrecision(distance)};
 }
 
-/// |actual - expected| <= epsilon * max(|actual|, |expected|).
+/**
+ * @brief |actual - expected| <= epsilon * max(|actual|, |expected|).
+ * @param actual The received value.
+ * @param expected The expected value.
+ * @param epsilon The largest accepted relative difference.
+ * @return Whether it matches, and the relative and absolute distances.
+ */
 template <typename T>
 FloatComparison withinRelative(T actual, T expected, T epsilon) {
   if (auto s = special(actual, expected))
@@ -159,6 +203,13 @@ FloatComparison withinRelative(T actual, T expected, T epsilon) {
                                            " absolute)"};
 }
 
+/**
+ * @brief At most `ulps` representable values between the two.
+ * @param actual The received value.
+ * @param expected The expected value.
+ * @param ulps The largest accepted distance in ULPs.
+ * @return Whether it matches, and the distance in ULPs.
+ */
 template <typename T>
 FloatComparison withinUlps(T actual, T expected, std::uint64_t ulps) {
   if (auto s = special(actual, expected))

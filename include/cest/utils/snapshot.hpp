@@ -1,6 +1,11 @@
 #ifndef CEST_UTILS_SNAPSHOT_HPP
 #define CEST_UTILS_SNAPSHOT_HPP
 
+/**
+ * @file cest/utils/snapshot.hpp
+ * @brief Snapshot files: their format, reading and writing them.
+ */
+
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -14,29 +19,35 @@ namespace cest {
 
 namespace utils {
 
-/// A snapshot's key: the test path and the snapshot's name (its number in
-/// the test, "1", "2"..., or the name given to toMatchSnapshot).
+/// @brief A snapshot's key: the test path and the snapshot's name (its number
+/// in the test, "1", "2"..., or the name given to toMatchSnapshot).
 using SnapshotKey = std::pair<std::string, std::string>;
 
-/// The snapshots of one file, sorted by key, so a file is written the same
-/// way whatever the order the tests ran in.
+/// @brief The snapshots of one file, sorted by key, so a file is written the
+/// same way whatever the order the tests ran in.
 using SnapshotEntries = std::map<SnapshotKey, std::string>;
 
-/// What the snapshots of a run did, for the summary line.
+/// @brief What the snapshots of a run did, for the summary line.
 struct SnapshotSummary {
-  int Passed = 0;
-  int Failed = 0;
+  int Passed = 0;   ///< Snapshots that matched.
+  int Failed = 0;   ///< Snapshots that did not match.
   int Written = 0;  ///< New snapshots, written on their first run.
   int Updated = 0;  ///< Mismatches rewritten by --update-snapshots.
   int Obsolete = 0; ///< Unused snapshots, left in place.
   int Removed = 0;  ///< Unused snapshots removed by --update-snapshots.
-  /// `<snapshot file>: <test path> (<name>)` of each obsolete snapshot.
+  /// @brief `<snapshot file>: <test path> (<name>)` of each obsolete one.
   std::vector<std::string> ObsoleteNames;
 
+  /// @brief The snapshots checked or written.
+  /// @return Passed + Failed + Written + Updated.
   int total() const { return Passed + Failed + Written + Updated; }
 };
 
-/// "1 failed, 2 written, 3 passed, 6 total", the Snapshots: summary line.
+/**
+ * @brief The "Snapshots:" summary line.
+ * @param s What the snapshots did.
+ * @return E.g. "1 failed, 2 written, 3 passed, 6 total".
+ */
 inline std::string formatSnapshotSummary(const SnapshotSummary &s) {
   std::string out;
   const auto add = [&out](int count, const char *what) {
@@ -52,12 +63,17 @@ inline std::string formatSnapshotSummary(const SnapshotSummary &s) {
   return out + std::to_string(s.total()) + " total";
 }
 
+/// @brief The first line of every snapshot file.
 inline constexpr const char *SnapshotHeader =
     "# Cest snapshots, v1. Update them with --update-snapshots (-u).";
 
-/// `<dir>/__snapshots__/<file name>.snap` for the source file `<dir>/<file
-/// name>`.
-/// With `directory` (--snapshot-dir): `<directory>/<file name>.snap`.
+/**
+ * @brief Where the snapshots of a source file are stored.
+ * @param sourceFile The test's source file, `<dir>/<file name>`.
+ * @param directory The --snapshot-dir, or empty.
+ * @return `<dir>/__snapshots__/<file name>.snap`, or
+ *         `<directory>/<file name>.snap` when `directory` is given.
+ */
 inline std::filesystem::path
 snapshotPathFor(const std::string &sourceFile,
                 const std::string &directory = std::string()) {
@@ -80,6 +96,9 @@ snapshotPathFor(const std::string &sourceFile,
  *
  * One block per snapshot, sorted by key, each value line after "| " (an
  * empty line is a lone "|"). Lines end with LF.
+ *
+ * @param entries The snapshots to write.
+ * @return The file's text.
  */
 inline std::string formatSnapshots(const SnapshotEntries &entries) {
   std::string out = std::string(SnapshotHeader) + "\n";
@@ -99,8 +118,14 @@ inline std::string formatSnapshots(const SnapshotEntries &entries) {
   return out;
 }
 
-/// Read the text formatSnapshots writes. CRLF line ends (a checkout with
-/// autocrlf) are read as LF. False, with `error` set, if it is malformed.
+/**
+ * @brief Reads the text formatSnapshots() writes. CRLF line ends (a
+ * checkout with autocrlf) are read as LF.
+ * @param text The file's text.
+ * @param out Receives the snapshots.
+ * @param error Set to "line N: why" when the text is malformed.
+ * @return False, with `error` set, if the text is malformed.
+ */
 inline bool parseSnapshots(const std::string &text, SnapshotEntries &out,
                            std::string &error) {
   out.clear();
@@ -163,7 +188,13 @@ inline bool parseSnapshots(const std::string &text, SnapshotEntries &out,
   return true;
 }
 
-/// Read a snapshot file. A file that does not exist has no snapshots.
+/**
+ * @brief Reads a snapshot file. A file that does not exist has no snapshots.
+ * @param path The snapshot file.
+ * @param out Receives the snapshots.
+ * @param error Set when the file cannot be read or is malformed.
+ * @return False, with `error` set, on failure.
+ */
 inline bool readSnapshotFile(const std::filesystem::path &path,
                              SnapshotEntries &out, std::string &error) {
   out.clear();
@@ -184,8 +215,14 @@ inline bool readSnapshotFile(const std::filesystem::path &path,
   return true;
 }
 
-/// Write a snapshot file, creating its directory. A file left without
-/// snapshots is removed, and so is its directory if that is then empty.
+/**
+ * @brief Writes a snapshot file, creating its directory. A file left without
+ * snapshots is removed, and so is its directory if that is then empty.
+ * @param path The snapshot file.
+ * @param entries Its snapshots.
+ * @param error Set when the file cannot be written.
+ * @return False, with `error` set, on failure.
+ */
 inline bool writeSnapshotFile(const std::filesystem::path &path,
                               const SnapshotEntries &entries,
                               std::string &error) {

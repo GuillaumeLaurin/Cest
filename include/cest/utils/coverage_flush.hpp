@@ -2,7 +2,8 @@
 #define CEST_UTILS_COVERAGE_FLUSH_HPP
 
 /**
- * @file include/cest/utils/coverage_flush.hpp
+ * @file cest/utils/coverage_flush.hpp
+ * @brief Writes the coverage counters before an abrupt exit.
  *
  * In a coverage build, write the coverage counters before the process ends
  * with std::_Exit or TerminateProcess, which skip the writer that gcov and
@@ -20,7 +21,8 @@ extern "C" int __llvm_profile_write_file(void);
 
 namespace cest::detail {
 
-/// Write the coverage counters now, in a coverage build.
+/// @brief Writes the coverage counters now, in a coverage build; does
+/// nothing in any other build.
 inline void flushCoverage() noexcept {
 #if defined(CEST_COVERAGE_GCOV)
   __gcov_dump();
