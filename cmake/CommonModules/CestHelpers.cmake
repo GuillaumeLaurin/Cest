@@ -47,6 +47,8 @@ endmacro()
 function(cest_generate_find_dependency_calls out_dependency_calls)
 
   set(findDependencyCalls)
+  # Filled by cest_find_package(), one "<package> <args>" item per package.
+  get_property(packageDependencies GLOBAL PROPERTY CEST_PACKAGE_DEPENDENCIES)
 
   string(REGEX REPLACE "([^;]+)" "find_dependency(\\1)" findDependencyCalls
     "${packageDependencies}")
