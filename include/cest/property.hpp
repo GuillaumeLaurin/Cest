@@ -95,19 +95,34 @@ public:
     });
   }
 
-  /// The same tree, without the values that fail `pred` (nor below them).
+  /// The same tree, without the values that fail `pred`. A rejected
+  /// value is skipped, not cut: the values it shrinks to take its place
+  /// (up to FilterSkipDepth rejected values in a row), so shrinking does
+  /// not stop just because the next simpler value is filtered out.
   template <typename P> Shrinkable filter(P pred) const {
     const Shrinkable self = *this;
     return Shrinkable(value(), [self, pred]() {
       std::vector<Shrinkable> out;
-      for (const auto &child : self.shrinks())
-        if (pred(child.value()))
-          out.push_back(child.filter(pred));
+      collectFiltered(self, pred, 0, out);
       return out;
     });
   }
 
+  /// How many rejected values in a row filter() looks past.
+  static constexpr int FilterSkipDepth = 3;
+
 private:
+  template <typename P>
+  static void collectFiltered(const Shrinkable &node, const P &pred,
+                              int skipped, std::vector<Shrinkable> &out) {
+    for (const auto &child : node.shrinks()) {
+      if (pred(child.value()))
+        out.push_back(child.filter(pred));
+      else if (skipped < FilterSkipDepth)
+        collectFiltered(child, pred, skipped + 1, out);
+    }
+  }
+
   std::shared_ptr<const T> Value;
   Children Shrink;
 };
