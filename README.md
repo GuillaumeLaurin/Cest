@@ -250,6 +250,34 @@ expect(0.1 + 0.2).toBeCloseTo(0.3);          // precision 2 (default)
 expect(1.0 / 3.0).toBeCloseTo(0.333, 3);     // precision 3
 ```
 
+`toBeCloseTo` counts decimal places, which does not suit very large or very small values. Three matchers take the tolerance that fits, as Catch2's `WithinAbs`, `WithinRel` and `WithinULP` do:
+
+| Matcher | Passes when |
+|---|---|
+| `toBeWithinAbsolute(expected, margin)` | `\|value - expected\| <= margin` |
+| `toBeWithinRelative(expected, epsilon)` | `\|value - expected\| <= epsilon * max(\|value\|, \|expected\|)` |
+| `toBeWithinUlps(expected, n)` | at most `n` representable values lie between them |
+
+```cpp
+expect(0.1 + 0.2).toBeWithinAbsolute(0.3, 1e-12);
+expect(orbit.radius()).toBeWithinRelative(1.496e11, 1e-6);
+expect(std::sqrt(2.0) * std::sqrt(2.0)).toBeWithinUlps(2.0, 4);
+expect(results).toBeWithinUlps(std::vector<double>{1, 2, 3}, 2);  // element by element
+```
+
+- **Types:** `float`, `double` and `long double`, and containers of them, compared element by element with a container of expected values (a size difference fails). The expected value is converted to the type of the actual value.
+- **Edge cases:** `+0` and `-0` are equal (0 ULPs apart), subnormals count as representable values, and values of opposite signs are as many ULPs apart as both are from 0. NaN is never within a tolerance; an infinity is only within one of itself.
+- **Messages** show both values at full precision and the distance:
+
+```text
+expect(1).toBeWithinUlps(1, 4)
+  actual:   1.0000000000000011
+  expected: 1
+  distance: 5 ULP(s)
+```
+
+For a container, the message names the first element out of tolerance (`element [1]: 2.5 vs 2, distance 0.5`).
+
 `toBeNaN()` — passes if the value satisfies `std::isnan`.
 
 `toBeFinite()` — passes if the value satisfies `std::isfinite`.

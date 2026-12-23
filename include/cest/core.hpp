@@ -34,6 +34,7 @@
 
 #include "cest/utils/test_path.hpp"
 
+#include "cest/utils/float_compare.hpp"
 #include "cest/utils/type_name.hpp"
 
 #include "cest/utils/ordering.hpp"
@@ -957,6 +958,45 @@ public:
                                     detail::toStringSafe(tolerance));
   }
 
+  /// |value - expected| <= margin. On a container of floating-point
+  /// values, element by element against a container of expected values.
+  template <typename Expected, typename Margin>
+    requires detail::FloatOrFloatRange<Actual>
+  void toBeWithinAbsolute(const Expected &expected,
+                          const Margin &margin) const {
+    compareFloats("toBeWithinAbsolute", expected,
+                  detail::fullPrecision(static_cast<long double>(margin)),
+                  [&margin](auto a, auto b) {
+                    using T = decltype(a);
+                    return detail::withinAbsolute(a, b, static_cast<T>(margin));
+                  });
+  }
+
+  /// |value - expected| <= epsilon * max(|value|, |expected|), element by
+  /// element on containers.
+  template <typename Expected, typename Epsilon>
+    requires detail::FloatOrFloatRange<Actual>
+  void toBeWithinRelative(const Expected &expected,
+                          const Epsilon &epsilon) const {
+    compareFloats("toBeWithinRelative", expected,
+                  detail::fullPrecision(static_cast<long double>(epsilon)),
+                  [&epsilon](auto a, auto b) {
+                    using T = decltype(a);
+                    return detail::withinRelative(a, b,
+                                                  static_cast<T>(epsilon));
+                  });
+  }
+
+  /// At most `ulps` representable values between value and expected,
+  /// element by element on containers. ±0 are 0 ULPs apart.
+  template <typename Expected>
+    requires detail::FloatOrFloatRange<Actual>
+  void toBeWithinUlps(const Expected &expected, std::uint64_t ulps) const {
+    compareFloats(
+        "toBeWithinUlps", expected, std::to_string(ulps),
+        [ulps](auto a, auto b) { return detail::withinUlps(a, b, ulps); });
+  }
+
   template <typename A = Actual,
             std::enable_if_t<std::is_floating_point_v<A>, int> = 0>
   void toBeNaN() {
@@ -1110,6 +1150,55 @@ public:
   }
 
 private:
+  /// Compare a value, or two containers element by element, with
+  /// `compare(actual, expected)` (a detail::FloatComparison).
+  template <typename Expected, typename Compare>
+  void compareFloats(const char *matcher, const Expected &expected,
+                     const std::string &tolerance,
+                     const Compare &compare) const {
+    if constexpr (std::is_floating_point_v<Actual>) {
+      static_assert(std::is_arithmetic_v<Expected>,
+                    "compare a floating-point value with a number");
+      const auto expectedValue = static_cast<Actual>(expected);
+      const detail::FloatComparison c = compare(this->Value, expectedValue);
+      if (c.Matches == this->Negated)
+        this->fail(matcher,
+                   detail::fullPrecision(expectedValue) + ", " + tolerance,
+                   "actual:   " + detail::fullPrecision(this->Value) +
+                       "\n  expected: " + detail::fullPrecision(expectedValue) +
+                       "\n  distance: " + c.Distance);
+    } else {
+      using T = std::remove_cvref_t<decltype(*std::begin(this->Value))>;
+      std::string mismatch;
+      std::size_t actualSize = 0, expectedSize = 0;
+      auto e = std::begin(expected);
+      const auto eEnd = std::end(expected);
+      for (const auto &a : this->Value) {
+        ++actualSize;
+        if (e == eEnd)
+          continue;
+        ++expectedSize;
+        const T b = static_cast<T>(*e++);
+        if (!mismatch.empty())
+          continue;
+        const detail::FloatComparison c = compare(a, b);
+        if (!c.Matches)
+          mismatch = "element [" + std::to_string(actualSize - 1) +
+                     "]: " + detail::fullPrecision(a) + " vs " +
+                     detail::fullPrecision(b) + ", distance " + c.Distance;
+      }
+      for (; e != eEnd; ++e)
+        ++expectedSize;
+      if (actualSize != expectedSize)
+        mismatch = "sizes differ: " + std::to_string(actualSize) + " vs " +
+                   std::to_string(expectedSize) + " expected";
+      if (mismatch.empty() == this->Negated)
+        this->fail(matcher, detail::toStringSafe(expected) + ", " + tolerance,
+                   mismatch.empty() ? std::string("every element is within")
+                                    : mismatch);
+    }
+  }
+
   /// Wait for the future (at most the test's timeout) and pass its value
   /// to `check`. False, with `outcome` set, when it is not ready, has no
   /// state, or holds an exception.
