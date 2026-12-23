@@ -3348,6 +3348,7 @@ private:
     }
     std::fflush(stdout);
     std::fflush(stderr);
+    detail::flushCoverage();
     std::_Exit(ExitCrashed);
   }
 
@@ -4443,12 +4444,15 @@ inline void readDeathOutput(const std::string &output, DeathResult &result) {
     callable();
   } catch (const std::exception &e) {
     std::cout << childMarker("threw", e.what()) << std::flush;
+    flushCoverage();
     std::_Exit(0);
   } catch (...) {
     std::cout << childMarker("threw", "unknown exception") << std::flush;
+    flushCoverage();
     std::_Exit(0);
   }
   std::cout << childMarker("returned") << std::flush;
+  flushCoverage();
   std::_Exit(0);
 }
 
@@ -4457,6 +4461,7 @@ inline void onDeathChildAbort(int) {
   const std::string line = childMarker("aborted");
   std::fwrite(line.data(), 1, line.size(), stdout);
   std::fflush(stdout);
+  flushCoverage();
   std::_Exit(3);
 }
 #endif

@@ -2000,6 +2000,19 @@ the report leaves out the framework headers (`include/cest/`), `examples/`,
 variable `CEST_COVERAGE_EXCLUDE`, or per target with `EXCLUDE`. To measure
 `cest` itself, configure with `-DCEST_COVERAGE_INCLUDE_FRAMEWORK=ON`.
 
+**Totals and threshold.** After the lcov or llvm-cov summary, the target prints its own totals:
+
+```text
+-- Coverage: lines 93.6% (6448 of 6888)
+-- Coverage: functions 93.4% (751 of 804)
+-- Coverage: branches 86.8% (2445 of 2816)
+```
+
+- **What they count:** these count each function of the source once, hit when any of its instantiations ran. lcov and llvm-cov count every template instantiation, which makes header-only code look less covered than it is.
+- **The threshold:** `-DCEST_COVERAGE_FAIL_UNDER=90` makes the target fail when lines or functions are under 90%, and `CEST_COVERAGE_FAIL_UNDER_BRANCHES` does the same for branches. Both take whole percentages. The repository's own job uses `CEST_COVERAGE_FAIL_UNDER=90`.
+- **Branches:** branch coverage is collected by default; turn `CEST_COVERAGE_BRANCHES` off to skip it with GCC.
+- **Abrupt exits:** in a coverage build, the counters are also written before a crashing, timed-out or death-test child process ends with `_Exit`, so the code those children run counts.
+
 **In your own project**, create the target from your test executables:
 
 ```cmake

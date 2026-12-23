@@ -266,7 +266,10 @@ endif()
 
 if(CEST_ENABLE_COVERAGE AND BUILD_TESTS)
   get_directory_property(cest_test_targets DIRECTORY tests BUILDSYSTEM_TARGETS)
-  cest_add_coverage_target(coverage DEPENDS ${cest_test_targets})
+  # single_include/ is a generated copy of include/, compiled by one test:
+  # counted, it would measure the same code twice.
+  cest_add_coverage_target(coverage DEPENDS ${cest_test_targets}
+                           EXCLUDE "*/single_include/*")
 endif()
 
 if(CEST_EXAMPLE)

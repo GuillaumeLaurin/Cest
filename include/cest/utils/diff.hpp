@@ -41,13 +41,13 @@ inline std::string escapeForDiff(const std::string &text) {
   for (char c : text) {
     switch (c) {
     case '\n':
-      out += "\n";
+      out += "\\n";
       break;
     case '\r':
-      out += "\r";
+      out += "\\r";
       break;
     case '\t':
-      out += "\t";
+      out += "\\t";
       break;
     default:
       out += c;

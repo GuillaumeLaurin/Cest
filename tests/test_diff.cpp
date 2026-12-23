@@ -49,6 +49,32 @@ TEST_SUITE("assertion diffs") {
       expect(caret - caretLineStart).toBe(col);
     });
 
+    it("show control characters escaped, the caret still aligned", [] {
+      const std::string expected =
+          "col\tone\tcol two and some more text after it";
+      std::string received = expected;
+      received[12] = 'X';
+      const std::string msg =
+          messageOf([&] { expect(received).toBe(expected); });
+      const auto recv = msg.find("received: \"");
+      const auto lineStart = msg.rfind('\n', recv) + 1;
+      const auto lineEnd = msg.find('\n', recv);
+      const std::string line = msg.substr(lineStart, lineEnd - lineStart);
+      expect(has(line, "col\\tone\\tcol Xwo")).toBe(true);
+      expect(has(line, "\t")).toBe(false);
+      const auto caret = msg.find('^');
+      const auto caretLineStart = msg.rfind('\n', caret) + 1;
+      expect(caret - caretLineStart).toBe(msg.find('X', recv) - lineStart);
+    });
+
+    it("keep each line of a multi-line diff on one line", [] {
+      const std::string msg = messageOf([] {
+        expect(std::string("a\r\nb\tc\n")).toBe(std::string("a\r\nb c\n"));
+      });
+      expect(has(msg, "- expected: b c\n")).toBe(true);
+      expect(has(msg, "+ received: b\\tc")).toBe(true);
+    });
+
     it("elide the surroundings of a far-away difference", [] {
       const std::string a(100, 'a');
       std::string b = a;
