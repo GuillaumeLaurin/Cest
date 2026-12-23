@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Build the single-header version of Cest.
 
-    python3 tools/amalgamate.py [--check]
+    python3 tools/amalgamate.py
 
 Writes single_include/cest/cest.hpp: version.hpp, cest.hpp and mocks.hpp with
 every header of include/ they reach inlined once, in include order. Standard
-and platform includes (#include <...>) are kept as they are. With --check,
-nothing is written: the script fails if the committed file is out of date.
+and platform includes (#include <...>) are kept as they are. The file is not
+committed: the release workflow generates it, tests it and attaches it to the
+release.
 """
 
 import pathlib
@@ -66,14 +67,6 @@ def build():
 
 def main():
     text = build()
-    if "--check" in sys.argv[1:]:
-        current = OUTPUT.read_text(encoding="utf-8") if OUTPUT.is_file() else ""
-        if current.replace("\r\n", "\n") != text:
-            sys.exit("amalgamate: %s is out of date; run "
-                     "python3 tools/amalgamate.py and commit it" %
-                     OUTPUT.relative_to(ROOT))
-        print("amalgamate: %s is up to date" % OUTPUT.relative_to(ROOT))
-        return
     OUTPUT.parent.mkdir(parents=True, exist_ok=True)
     with open(OUTPUT, "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
