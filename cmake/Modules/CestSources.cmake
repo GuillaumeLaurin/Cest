@@ -36,6 +36,7 @@ function(cest_sources out_headers)
     cest/utils/windows.hpp
     cest/core.hpp
     cest/core/failure.hpp
+    cest/core/info.hpp
     cest/core/leak_window.hpp
     cest/core/printers.hpp
     cest/fixture.hpp
