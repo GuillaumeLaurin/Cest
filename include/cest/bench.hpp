@@ -5,14 +5,18 @@
  * @file cest/bench.hpp
  * @brief Micro-benchmarks inside tests: cest::bench(name, fn) measures the part
  * of fn passed to state.measure(), with a warm-up, adaptive iterations and
- * statistics, when the run has --benchmark. Included by core.hpp, after
- * the Runner.
+ * statistics, when the run has --benchmark. Included by core.hpp.
  */
+#include "cest/core/runner.hpp"
+#include "cest/utils/benchmark.hpp"
+
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #if defined(_MSC_VER) && !defined(__clang__)

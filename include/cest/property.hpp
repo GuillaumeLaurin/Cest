@@ -10,12 +10,19 @@
  * the (lazily computed) simpler values it can shrink to. map, filter,
  * oneOf, tuple and build shrink through it, with no shrinker to write.
  *
- * Included by core.hpp, after the Runner.
+ * Included by core.hpp.
  */
+#include "cest/core/arguments.hpp"
+#include "cest/core/failure.hpp"
+#include "cest/core/runner.hpp"
+#include "cest/utils/source_location.hpp"
+
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <functional>
+#include <initializer_list>
 #include <limits>
 #include <memory>
 #include <optional>
