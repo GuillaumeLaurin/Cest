@@ -6,6 +6,7 @@ function(cest_sources out_headers)
   list(APPEND headers
     cest/macros/stringify.hpp
     cest/macros/compiler_detect.hpp
+    cest/macros/suite.hpp
     cest/macros/unique_name.hpp
     cest/bench.hpp
     cest/cli.hpp
