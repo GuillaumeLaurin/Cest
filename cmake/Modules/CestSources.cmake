@@ -35,6 +35,7 @@ function(cest_sources out_headers)
     cest/utils/source_location.hpp
     cest/utils/windows.hpp
     cest/core.hpp
+    cest/core/arguments.hpp
     cest/core/async.hpp
     cest/core/child_protocol.hpp
     cest/core/death_test.hpp
