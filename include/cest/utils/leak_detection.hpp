@@ -14,6 +14,9 @@
  * ThreadSanitizer and MemorySanitizer, which replace operator new
  * themselves, nothing is replaced and --detect-leaks says so.
  */
+#include "cest/core/leak_window.hpp"
+
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
