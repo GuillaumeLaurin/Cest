@@ -39,6 +39,7 @@ function(cest_sources out_headers)
     cest/core/child_protocol.hpp
     cest/core/expect.hpp
     cest/core/failure.hpp
+    cest/core/global_hooks.hpp
     cest/core/info.hpp
     cest/core/leak_window.hpp
     cest/core/printers.hpp
