@@ -589,7 +589,7 @@ inline Options parse(int argc, const char *const *argv) {
     } else if (name == "benchmark-samples") {
       if (!detail::parseMilliseconds(value, opts.BenchmarkSamples) ||
           opts.BenchmarkSamples == 0 ||
-          opts.BenchmarkSamples > std::numeric_limits<int>::max()) {
+          opts.BenchmarkSamples > (std::numeric_limits<int>::max)()) {
         opts.Error =
             "'--benchmark-samples' expects a positive number of samples, "
             "got '" +
@@ -600,7 +600,7 @@ inline Options parse(int argc, const char *const *argv) {
     } else if (name == "property-cases") {
       if (!detail::parseMilliseconds(value, opts.PropertyCases) ||
           opts.PropertyCases == 0 ||
-          opts.PropertyCases > std::numeric_limits<int>::max()) {
+          opts.PropertyCases > (std::numeric_limits<int>::max)()) {
         opts.Error =
             "'--property-cases' expects a positive number of cases, got '" +
             value + "'";

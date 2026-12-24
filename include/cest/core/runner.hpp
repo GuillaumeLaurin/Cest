@@ -1968,8 +1968,8 @@ private:
       WorkQueue.emplace_back(
           paths.begin() + static_cast<std::ptrdiff_t>(i),
           paths.begin() +
-              static_cast<std::ptrdiff_t>(std::min(i + size, paths.size())));
-    const std::size_t threads = std::min(jobs, WorkQueue.size());
+              static_cast<std::ptrdiff_t>((std::min)(i + size, paths.size())));
+    const std::size_t threads = (std::min)(jobs, WorkQueue.size());
     for (std::size_t i = 0; i < threads; ++i)
       WorkerThreads.emplace_back([this]() { workerLoop(); });
   }

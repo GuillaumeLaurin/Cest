@@ -565,8 +565,8 @@ struct Arbitrary<
   /// @return The generator.
   static gen::Gen<I> make() {
     return gen::Gen<I>([](gen::Random &random, std::size_t size) {
-      constexpr I Min = std::numeric_limits<I>::min();
-      constexpr I Max = std::numeric_limits<I>::max();
+      constexpr I Min = (std::numeric_limits<I>::min)();
+      constexpr I Max = (std::numeric_limits<I>::max)();
       I value;
       if (random.chance(0.05)) {
         const I special[] = {I(0), I(1), Min, Max,
