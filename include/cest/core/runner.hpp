@@ -94,6 +94,7 @@ public:
     utils::Suite s;
     s.Name = name;
     s.Skipped = currentSuite().Skipped;
+    s.Focussed = currentSuite().Focussed;
     Stack.push_back(std::move(s));
   }
 
@@ -2294,6 +2295,7 @@ private:
       if (test.Focussed) {
         HasFocus = true;
         s.HasFocussedDescendant = true;
+        s.Focussed = false;
       }
     }
   }

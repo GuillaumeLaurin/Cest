@@ -7,6 +7,13 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed
+
+- `describe.only` now runs the tests of its nested `describe` blocks. They
+  were silently ignored, so a run may now report failures it was hiding.
+- An `it.only` directly inside a `describe.only` no longer runs the other
+  tests beside it.
+
 ## [1.1.0] - 2026-12-23
 
 Fixes for the platforms the vcpkg port supports beyond 64-bit Linux, macOS
