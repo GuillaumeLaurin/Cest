@@ -41,8 +41,8 @@ template <typename T> bool sameValue(T a, T b) { return !(a < b) && !(b < a); }
 /// @param b Another count.
 /// @return The saturated sum.
 inline std::uint64_t saturatingAdd(std::uint64_t a, std::uint64_t b) {
-  return a > std::numeric_limits<std::uint64_t>::max() - b
-             ? std::numeric_limits<std::uint64_t>::max()
+  return a > (std::numeric_limits<std::uint64_t>::max)() - b
+             ? (std::numeric_limits<std::uint64_t>::max)()
              : a + b;
 }
 
@@ -51,8 +51,8 @@ inline std::uint64_t saturatingAdd(std::uint64_t a, std::uint64_t b) {
 /// @param b Another count.
 /// @return The saturated product.
 inline std::uint64_t saturatingMul(std::uint64_t a, std::uint64_t b) {
-  return a != 0 && b > std::numeric_limits<std::uint64_t>::max() / a
-             ? std::numeric_limits<std::uint64_t>::max()
+  return a != 0 && b > (std::numeric_limits<std::uint64_t>::max)() / a
+             ? (std::numeric_limits<std::uint64_t>::max)()
              : a * b;
 }
 
@@ -71,7 +71,7 @@ template <typename T> struct Binade {
 template <typename T> Binade<T> binadeOf(T x) {
   constexpr int Digits = std::numeric_limits<T>::digits;
   constexpr int MinExp = std::numeric_limits<T>::min_exponent;
-  if (x < std::numeric_limits<T>::min())
+  if (x < (std::numeric_limits<T>::min)())
     return {MinExp - 1, T(0), std::ldexp(T(1), MinExp - Digits)};
   int e = 0;
   (void)std::frexp(x, &e); // x = f * 2^e, f in [0.5, 1).
@@ -98,7 +98,7 @@ template <typename T> std::uint64_t ulpsBetweenPositive(T a, T b) {
                                       << (std::numeric_limits<T>::digits - 1);
   // To the top of a's binade, through the full binades, then into b's.
   const T lowTop = low.Index == std::numeric_limits<T>::min_exponent - 1
-                       ? std::numeric_limits<T>::min()
+                       ? (std::numeric_limits<T>::min)()
                        : low.Bottom * 2;
   std::uint64_t total = steps(a, lowTop, low.Spacing);
   total = saturatingAdd(total, saturatingMul(static_cast<std::uint64_t>(
@@ -196,7 +196,7 @@ FloatComparison withinRelative(T actual, T expected, T epsilon) {
   if (auto s = special(actual, expected))
     return *s;
   const T distance = std::abs(actual - expected);
-  const T scale = std::max(std::abs(actual), std::abs(expected));
+  const T scale = (std::max)(std::abs(actual), std::abs(expected));
   const T relative = sameValue(scale, T(0)) ? T(0) : distance / scale;
   return {distance <= epsilon * scale, fullPrecision(relative) + " relative (" +
                                            fullPrecision(distance) +

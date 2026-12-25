@@ -6,6 +6,9 @@ function(cest_sources out_headers)
   list(APPEND headers
     cest/macros/stringify.hpp
     cest/macros/compiler_detect.hpp
+    cest/macros/matcher.hpp
+    cest/macros/suite.hpp
+    cest/macros/unique_name.hpp
     cest/bench.hpp
     cest/cli.hpp
     cest/property.hpp
@@ -35,6 +38,18 @@ function(cest_sources out_headers)
     cest/utils/source_location.hpp
     cest/utils/windows.hpp
     cest/core.hpp
+    cest/core/arguments.hpp
+    cest/core/async.hpp
+    cest/core/child_protocol.hpp
+    cest/core/death_test.hpp
+    cest/core/dsl.hpp
+    cest/core/expect.hpp
+    cest/core/failure.hpp
+    cest/core/global_hooks.hpp
+    cest/core/info.hpp
+    cest/core/leak_window.hpp
+    cest/core/printers.hpp
+    cest/core/runner.hpp
     cest/fixture.hpp
     cest/types.hpp
     cest/type_traits.hpp

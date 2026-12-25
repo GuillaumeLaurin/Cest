@@ -10,12 +10,19 @@
  * the (lazily computed) simpler values it can shrink to. map, filter,
  * oneOf, tuple and build shrink through it, with no shrinker to write.
  *
- * Included by core.hpp, after the Runner.
+ * Included by core.hpp.
  */
+#include "cest/core/arguments.hpp"
+#include "cest/core/failure.hpp"
+#include "cest/core/runner.hpp"
+#include "cest/utils/source_location.hpp"
+
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <functional>
+#include <initializer_list>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -558,8 +565,8 @@ struct Arbitrary<
   /// @return The generator.
   static gen::Gen<I> make() {
     return gen::Gen<I>([](gen::Random &random, std::size_t size) {
-      constexpr I Min = std::numeric_limits<I>::min();
-      constexpr I Max = std::numeric_limits<I>::max();
+      constexpr I Min = (std::numeric_limits<I>::min)();
+      constexpr I Max = (std::numeric_limits<I>::max)();
       I value;
       if (random.chance(0.05)) {
         const I special[] = {I(0), I(1), Min, Max,

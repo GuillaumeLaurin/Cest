@@ -94,7 +94,7 @@ inline std::vector<SlowRecord> rankSlowest(std::vector<SlowRecord> records,
 inline std::string formatSlowest(const std::vector<SlowRecord> &ranked) {
   std::size_t width = 0;
   for (const auto &r : ranked)
-    width = std::max(width, r.Path.size());
+    width = (std::max)(width, r.Path.size());
   std::string out;
   for (const auto &r : ranked) {
     char seconds[32];
