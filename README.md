@@ -1250,6 +1250,8 @@ int fake_multiply(int, int) { return 999; }
 }
 real_multiply(6, 7);      // -> 42 (restored)
 ```
+
+Store the guard: without a variable, it is destroyed at the end of the statement and the patch is removed at once. The compiler warns about it.
  
 Hot-patching has hard requirements that conflict with several modern compiler defaults (Control Flow Guard, Incremental Linking, function inlining). To keep the user from having to discover and apply each flag manually, the library exposes two CMake facets: `Cest::Mock` and `Cest::MockStrict`.
  

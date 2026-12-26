@@ -231,7 +231,7 @@ inline void flushICache(void *addr, size_t len) {
  * The guards of one function can be destroyed in any order: the most recent
  * one left is active.
  */
-class HotpatchGuard {
+class [[nodiscard("store the guard: the patch ends with it")]] HotpatchGuard {
 public:
   /// @brief A guard that restores nothing.
   HotpatchGuard() = default;
@@ -335,7 +335,7 @@ template <typename Fn> HotpatchGuard hotpatch(Fn *target, Fn *replacement) {
 /// @brief Hot-patching is not available on this platform. Move-only, with
 /// a destructor, like the real guard: `auto guard = hotpatch(...)` is not an
 /// unused variable here either.
-class HotpatchGuard {
+class [[nodiscard("store the guard: the patch ends with it")]] HotpatchGuard {
 public:
   HotpatchGuard() = default;
   HotpatchGuard(HotpatchGuard &&) noexcept = default;
