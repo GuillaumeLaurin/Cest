@@ -21,6 +21,7 @@ struct Calculator {
 };
 
 int mockAdd(int, int) { return 999; }
+int otherAdd(int, int) { return 7; }
 int mockMultiply(int a, int b) {
   return a + b;
 } // intentional bug: + instead of *
@@ -120,6 +121,38 @@ TEST_SUITE("hotpatch: HotpatchGuard lifecycle") {
       cest::expect(add(2, 3)).toBe(999);
 
       outer = cest::HotpatchGuard{};
+      cest::expect(add(2, 3)).toBe(5);
+    });
+  });
+
+  cest::describe("several guards on the same function", []() {
+    cest::it("a reassigned guard uses the new replacement", []() {
+      {
+        auto guard = cest::hotpatch(&add, &mockAdd);
+        guard = cest::hotpatch(&add, &otherAdd);
+        cest::expect(add(2, 3)).toBe(7);
+      }
+      cest::expect(add(2, 3)).toBe(5);
+    });
+
+    cest::it("the first guard can be destroyed first", []() {
+      auto first = cest::hotpatch(&add, &mockAdd);
+      auto second = cest::hotpatch(&add, &otherAdd);
+      first.restore();
+      cest::expect(add(2, 3)).toBe(7);
+      second.restore();
+      cest::expect(add(2, 3)).toBe(5);
+    });
+
+    cest::it("a guard in the middle leaves the two others alone", []() {
+      auto first = cest::hotpatch(&add, &mockAdd);
+      auto middle = cest::hotpatch(&add, &mockMultiply);
+      auto last = cest::hotpatch(&add, &otherAdd);
+      middle.restore();
+      cest::expect(add(2, 3)).toBe(7);
+      last.restore();
+      cest::expect(add(2, 3)).toBe(999);
+      first.restore();
       cest::expect(add(2, 3)).toBe(5);
     });
   });

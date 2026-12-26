@@ -62,8 +62,10 @@ CEST_NOINLINE int callNow(Clock &c) { return c.now(); }
 CEST_NOINLINE Big callMake(Factory &f, int x) { return f.make(x); }
 
 int fakeFetch(Service *self, int x) { return self->Base + x; }
+int otherFetch(Service *, int) { return -1; }
 int fakeVersion(const Service *) { return 2; }
 int fakeNow(Clock *) { return 42; }
+int otherNow(Clock *) { return 43; }
 Big fakeMake(Factory *, int x) { return {x + 1, x + 2, x + 3, x + 4}; }
 
 // The template forms, with the slot where the member pointer holds none.
@@ -269,6 +271,68 @@ TEST_SUITE("VTableGuard") {
         cest::expect(callNow(b)).toBe(42);
       }
       cest::expect(callNow(a)).toBe(0);
+    });
+  });
+
+  cest::describe("several guards on the same target", []() {
+    cest::it("a reassigned guard uses the new replacement", []() {
+      Service s;
+      {
+        auto guard =
+            patchInstanceWith<&fakeFetch>(&s, &Service::fetch, FetchSlot);
+        guard = patchInstanceWith<&otherFetch>(&s, &Service::fetch, FetchSlot);
+        cest::expect(callFetch(s, 1)).toBe(-1);
+      }
+      cest::expect(callFetch(s, 1)).toBe(1);
+    });
+
+    cest::it("the first guard can be destroyed first", []() {
+      Service s;
+      auto first =
+          patchInstanceWith<&fakeFetch>(&s, &Service::fetch, FetchSlot);
+      auto second =
+          patchInstanceWith<&otherFetch>(&s, &Service::fetch, FetchSlot);
+      first.restore();
+      cest::expect(callFetch(s, 1)).toBe(-1);
+      second.restore();
+      cest::expect(callFetch(s, 1)).toBe(1);
+    });
+
+    cest::it("two methods of one instance are restored separately", []() {
+      Service s;
+      auto fetch =
+          patchInstanceWith<&fakeFetch>(&s, &Service::fetch, FetchSlot);
+      auto version =
+          patchInstanceWith<&fakeVersion>(&s, &Service::version, VersionSlot);
+      fetch.restore();
+      cest::expect(callFetch(s, 1)).toBe(1);
+      cest::expect(callVersion(s)).toBe(2);
+      version.restore();
+      cest::expect(callVersion(s)).toBe(1);
+    });
+
+    cest::it("forClass guards can be destroyed in any order", []() {
+      Clock clock;
+      auto first = patchClassWith<&fakeNow>(&clock, &Clock::now, NowSlot);
+      auto second = patchClassWith<&otherNow>(&clock, &Clock::now, NowSlot);
+      first.restore();
+      cest::expect(callNow(clock)).toBe(43);
+      second.restore();
+      cest::expect(callNow(clock)).toBe(0);
+    });
+
+    cest::it("forClass reaches the class through a patched instance", []() {
+      Clock patched;
+      Clock sibling;
+      auto instance =
+          patchInstanceWith<&fakeNow>(&patched, &Clock::now, NowSlot);
+      auto all = patchClassWith<&otherNow>(&patched, &Clock::now, NowSlot);
+      cest::expect(callNow(patched)).toBe(42);
+      cest::expect(callNow(sibling)).toBe(43);
+      instance.restore();
+      cest::expect(callNow(patched)).toBe(43);
+      all.restore();
+      cest::expect(callNow(patched)).toBe(0);
     });
   });
 

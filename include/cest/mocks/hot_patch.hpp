@@ -25,9 +25,12 @@
  *  * Apply __declspec(noinline) to target functions in tests, or build with
  *    /Od, to keep the optimizer from inlining or eliding the target.
  */
+#include "cest/mocks/patch_list.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <memory>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -225,58 +228,57 @@ inline void flushICache(void *addr, size_t len) {
 /**
  * @brief Restores a patched function when destroyed (RAII). Returned by
  * hotpatch() and hotpatchMethod(); keep it alive while the patch must hold.
+ * The guards of one function can be destroyed in any order: the most recent
+ * one left is active.
  */
 class HotpatchGuard {
 public:
   /// @brief A guard that restores nothing.
   HotpatchGuard() = default;
 
-  /// @brief Takes over a patch.
+  /// @brief Takes over a patch that was just installed.
   /// @param target The patched function.
-  /// @param saved Its original bytes.
+  /// @param saved The bytes the patch replaced.
   HotpatchGuard(void *target, std::vector<uint8_t> saved)
-      : Target(target), Saved(std::move(saved)) {}
+      : Patch(Patches::add(target, std::move(saved))) {}
 
   /// @brief Moves the patch into this guard.
   /// @param o The guard to take it from.
-  HotpatchGuard(HotpatchGuard &&o) noexcept { swap(o); }
+  HotpatchGuard(HotpatchGuard &&o) noexcept = default;
 
-  /// @brief Swaps the patches of the two guards.
-  /// @param o The other guard.
+  /// @brief Removes this guard's patch, then takes over `o`'s.
+  /// @param o The guard to take it from.
   /// @return This guard.
   HotpatchGuard &operator=(HotpatchGuard &&o) noexcept {
-    swap(o);
+    if (this != &o) {
+      restore();
+      Patch = std::move(o.Patch);
+    }
     return *this;
   }
 
   HotpatchGuard(const HotpatchGuard &) = delete;
   HotpatchGuard &operator=(const HotpatchGuard &) = delete;
 
-  /// @brief Restores the original code.
+  /// @brief Removes the patch.
   ~HotpatchGuard() { restore(); }
 
-  /// @brief Restores the original code now; later calls do nothing.
+  /// @brief Removes the patch now; later calls do nothing.
   void restore() {
-    if (!Target || Saved.empty())
+    if (!Patch)
       return;
 
-    detail::withRwx(Target, Saved.size(),
-                    [&] { std::memcpy(Target, Saved.data(), Saved.size()); });
-
-    detail::flushICache(Target, Saved.size());
-
-    Target = nullptr;
-    Saved.clear();
+    void *target = Patch->Target;
+    Patches::remove(std::move(Patch), [&](const std::vector<uint8_t> &saved) {
+      detail::withRwx(target, saved.size(),
+                      [&] { std::memcpy(target, saved.data(), saved.size()); });
+      detail::flushICache(target, saved.size());
+    });
   }
 
 private:
-  void *Target = nullptr;
-  std::vector<uint8_t> Saved;
-
-  void swap(HotpatchGuard &o) noexcept {
-    std::swap(Target, o.Target);
-    Saved.swap(o.Saved);
-  }
+  using Patches = detail::PatchList<std::vector<uint8_t>>;
+  std::unique_ptr<Patches::Patch> Patch;
 };
 
 namespace detail {
