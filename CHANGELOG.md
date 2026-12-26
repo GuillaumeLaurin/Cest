@@ -33,6 +33,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - The guards of `hotpatch`, `hotpatchMethod` and `VTableGuard` can be
   reassigned, and destroyed in any order. The function could stay patched for
   good, or the object could keep a pointer to a freed table.
+- The compiler warns when the guard returned by `hotpatch` or
+  `hotpatchMethod` is not stored: the patch was removed at once, silently.
 
 ## [1.1.0] - 2026-12-23
 
