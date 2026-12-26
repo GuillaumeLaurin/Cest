@@ -56,6 +56,7 @@ public:
     state().Context = context;
     state().Reported = false;
     install();
+    hookExit();
   }
 
   /// @brief Restores the handlers that were installed before.
@@ -73,6 +74,7 @@ private:
     Callback Function = nullptr;
     void *Context = nullptr;
     volatile std::sig_atomic_t Reported = false;
+    bool ExitHooked = false;
 #if defined(_WIN32)
     LPTOP_LEVEL_EXCEPTION_FILTER PreviousFilter = nullptr;
     void (*PreviousAbort)(int) = nullptr;
@@ -81,6 +83,7 @@ private:
     struct sigaction Previous[5];
     stack_t PreviousStack{};
     bool HasStack = false;
+    pid_t Process = 0;
 #endif
   };
 
@@ -103,6 +106,39 @@ private:
     ::TerminateProcess(::GetCurrentProcess(), ExitCode);
 #endif
     std::_Exit(ExitCode);
+  }
+
+  /// exit() called during a run would end it early with the caller's code,
+  /// which may be 0.
+  static void onExit() { reportExit("std::exit was called"); }
+
+  static void reportExit(const char *what) {
+    const State &s = state();
+    if (s.Function == nullptr) {
+      return;
+    }
+#if !defined(_WIN32)
+    // A child forked by a test (or a death test) may exit as it likes.
+    if (::getpid() != s.Process)
+      return;
+#endif
+    report(what);
+  }
+
+  /// An atexit handler cannot be removed: register it once, and let it do
+  /// nothing outside a run.
+  static void hookExit() {
+    State &s = state();
+#if !defined(_WIN32)
+    s.Process = ::getpid();
+#endif
+    if (s.ExitHooked)
+      return;
+    s.ExitHooked = true;
+    std::atexit(&onExit);
+#if !defined(__APPLE__)
+    std::at_quick_exit([] { reportExit("std::quick_exit was called"); });
+#endif
   }
 
 #if defined(_WIN32)

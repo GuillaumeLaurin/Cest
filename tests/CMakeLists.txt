@@ -289,6 +289,24 @@ if(NOT CMAKE_CXX_FLAGS MATCHES "-fsanitize")
                    -P ${CMAKE_CURRENT_SOURCE_DIR}/CheckCrashJUnit.cmake)
 endif()
 
+# A test or hook that calls exit(0) must not end the run with success.
+add_executable(cest_exit_fixture test_exit_fixture.cpp)
+target_link_libraries(cest_exit_fixture PRIVATE Cest::Cest)
+cest_add_exit_code_test(exit_in_test cest_exit_fixture 4
+  "test \"exit[.]calls exit\" crashed: std::exit was called" --no-random --filter=exit.)
+cest_add_exit_code_test(exit_summary cest_exit_fixture 4
+  "Tests: +1 failed, 1 passed, 2 total" --no-random --filter=exit.)
+cest_add_exit_code_test(exit_in_hook cest_exit_fixture 4
+  "beforeAll of \"hook\" crashed: std::exit was called" --filter=hook)
+cest_add_exit_code_test(exit_isolate cest_exit_fixture 1
+  "crashed: std::exit was called.*Tests: +1 failed, 2 passed, 3 total" --isolate --no-random --filter=exit.)
+cest_add_exit_code_test(exit_parallel cest_exit_fixture 1
+  "crashed: std::exit was called.*Tests: +1 failed, 2 passed, 3 total" -j 2 --no-random --filter=exit.)
+if(NOT APPLE)
+  cest_add_exit_code_test(exit_quick cest_exit_fixture 4
+    "test \"quick[.]calls quick_exit\" crashed: std::quick_exit was called" --filter=quick)
+endif()
+
 # Timeouts: the most specific timeout applies (it options, then
 # cest::setTimeout, then --timeout); a test past it is reported by name and
 # ends the run with 4, or with --isolate fails alone.
