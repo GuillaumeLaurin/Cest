@@ -8,6 +8,8 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #define EXPECT_THROWS(expr) cest::expect(cest::Void([&]() { expr; })).toThrow()
@@ -177,6 +179,58 @@ TEST_SUITE("expect: toStrictEqual") {
           .Not()
           .toStrictEqual(std::array<int, 3>{1, 2, 99});
     });
+  });
+}
+
+namespace {
+/// Puts every element in one bucket, so that the order of insertion decides
+/// the order of iteration.
+struct OneBucket {
+  std::size_t operator()(int) const { return 0; }
+};
+using IntSet = std::unordered_set<int, OneBucket>;
+using IntMap = std::unordered_map<int, int, OneBucket>;
+
+std::string strictEqualMessage(const auto &value, const auto &expected) {
+  try {
+    cest::expect(value).toStrictEqual(expected);
+  } catch (const cest::AssertionError &e) {
+    return e.what();
+  }
+  return std::string();
+}
+} // namespace
+
+TEST_SUITE("expect: unordered containers") {
+  cest::it("are equal in any order", []() {
+    const IntSet a{1, 2, 3};
+    const IntSet b{3, 2, 1};
+    cest::expect(*a.begin()).Not().toBe(*b.begin());
+    cest::expect(a).toStrictEqual(b);
+    cest::expect(IntMap{{1, 10}, {2, 20}})
+        .toStrictEqual(IntMap{{2, 20}, {1, 10}});
+    cest::expect(std::unordered_multiset<int, OneBucket>{1, 2, 2})
+        .toStrictEqual(std::unordered_multiset<int, OneBucket>{2, 1, 2});
+  });
+  cest::it("are equal in any order inside another container", []() {
+    const std::vector<IntSet> sets{{1, 2, 3}, {4, 5}};
+    cest::expect(sets).toStrictEqual(std::vector<IntSet>{{3, 2, 1}, {5, 4}});
+    cest::expect(sets).toContainEqual(IntSet{5, 4});
+    cest::expect(sets).Not().toContainEqual(IntSet{4, 6});
+  });
+  cest::it("differ when an element does", []() {
+    cest::expect(IntSet{1, 2}).Not().toStrictEqual(IntSet{1, 3});
+    cest::expect(IntSet{1, 2}).Not().toStrictEqual(IntSet{1, 2, 3});
+    cest::expect(IntMap{{1, 10}}).Not().toStrictEqual(IntMap{{1, 11}});
+  });
+  cest::it("name the element that differs, not an index", []() {
+    cest::expect(strictEqualMessage(IntSet{1, 2}, IntSet{3, 2, 1}))
+        .toMatch("missing element: 3");
+    cest::expect(strictEqualMessage(IntSet{1, 2, 3}, IntSet{2, 1}))
+        .toMatch("unexpected element: 3");
+    cest::expect(
+        strictEqualMessage(IntMap{{1, 10}, {2, 20}}, IntMap{{2, 21}, {1, 10}}))
+        .toMatch("mismatch at key 2: got ");
   });
 }
 
