@@ -19,6 +19,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - `toBe` and `toEqual` compare floating-point values of different types, and
   `long double`, correctly. Equal values could be reported as different, and
   the comparison could read out of bounds.
+- Matchers compare signed and unsigned integers by value, without a
+  `-Wsign-compare` warning: `expect(-1).toBeLessThan(1u)` passes. A test that
+  relied on the conversion now fails: compare `find()` with
+  `std::string::npos`, not `-1`.
 
 ## [1.1.0] - 2026-12-23
 
