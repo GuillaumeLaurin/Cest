@@ -169,6 +169,7 @@ protected:
     mutable std::mutex Mutex;     ///< Guards the other members.
     std::vector<ArgsTuple> Calls; ///< The arguments of each call.
     std::vector<Result> Results;  ///< What each call gave back.
+    std::size_t Cleared = 0;      ///< Calls forgotten by clear() and reset().
     std::deque<ImplType> Once;    ///< ...Once entries, consumed in order.
     /// Shared, not copied per call, so that a mutable lambda keeps its
     /// state.
@@ -216,8 +217,7 @@ protected:
   /// @brief Forgets the calls, the results and the configuration.
   void reset() {
     std::lock_guard<std::mutex> g(Value->Mutex);
-    Value->Calls.clear();
-    Value->Results.clear();
+    forgetCalls();
     Value->Once.clear();
     Value->Impl = nullptr;
   }
@@ -225,14 +225,13 @@ protected:
   /// @brief Forgets the calls and the results.
   void clear() {
     std::lock_guard<std::mutex> g(Value->Mutex);
-    Value->Calls.clear();
-    Value->Results.clear();
+    forgetCalls();
   }
 
   /// @brief Records a call.
   /// @param captured Its arguments.
-  /// @return Its index, and what to run for it (a once entry, or the
-  ///         implementation; null when none).
+  /// @return Its number, for resultOf(), and what to run for it (a once entry,
+  ///         or the implementation; null when none).
   std::pair<std::size_t, std::shared_ptr<ImplType>>
   begin(const ArgsTuple &captured) {
     std::lock_guard<std::mutex> g(Value->Mutex);
@@ -247,15 +246,24 @@ protected:
     } else {
       impl = Value->Impl;
     }
-    return {Value->Calls.size() - 1, std::move(impl)};
+    return {Value->Cleared + Value->Calls.size() - 1, std::move(impl)};
+  }
+
+  /// The result of a call, or null when the mock was cleared since: by its own
+  /// implementation, or by another thread. The caller holds the mutex.
+  /// @param call The call, from begin().
+  /// @return Its result.
+  Result *resultOf(std::size_t call) {
+    return call < Value->Cleared ? nullptr
+                                 : &Value->Results[call - Value->Cleared];
   }
 
   /// @brief Marks a call as finished by an exception.
-  /// @param index The call, from begin().
-  void threw(std::size_t index) {
+  /// @param call The call, from begin().
+  void threw(std::size_t call) {
     std::lock_guard<std::mutex> g(Value->Mutex);
-    if (index < Value->Results.size())
-      Value->Results[index].Pending = false;
+    if (Result *result = resultOf(call))
+      result->Pending = false;
   }
 
   /// @brief Fails the test: a call of a strict mock with nothing configured.
@@ -266,6 +274,14 @@ protected:
   }
 
   std::shared_ptr<State> Value; ///< Shared by every copy.
+
+private:
+  // The caller holds the mutex.
+  void forgetCalls() {
+    Value->Cleared += Value->Calls.size();
+    Value->Calls.clear();
+    Value->Results.clear();
+  }
 };
 
 } // namespace detail
@@ -392,35 +408,36 @@ public:
    */
   R operator()(Args... args) {
     ArgsTuple captured(std::forward<Args>(args)...);
-    auto [index, impl] = this->begin(captured);
+    auto [call, impl] = this->begin(captured);
     if (!impl) {
       if (this->isStrict())
         this->unexpected(captured);
       if constexpr (std::is_default_constructible_v<R>) {
-        return finish(index, R{});
+        return finish(call, R{});
       } else {
-        this->threw(index);
+        this->threw(call);
         throw std::runtime_error(
             "MockFn: no return configured for non-default-constructible R");
       }
     }
     try {
-      return finish(index, std::apply(*impl, std::move(captured)));
+      return finish(call, std::apply(*impl, std::move(captured)));
     } catch (...) {
-      this->threw(index);
+      this->threw(call);
       throw;
     }
   }
 
 private:
-  R finish(std::size_t index, R value) {
+  R finish(std::size_t call, R value) {
     std::lock_guard<std::mutex> g(this->Value->Mutex);
-    auto &result = this->Value->Results[index];
-    result.Pending = false;
-    result.Returned = true;
-    if constexpr (!std::is_same_v<typename Core::Result::Stored,
-                                  std::monostate>)
-      result.Value = value;
+    if (auto *result = this->resultOf(call)) {
+      result->Pending = false;
+      result->Returned = true;
+      if constexpr (!std::is_same_v<typename Core::Result::Stored,
+                                    std::monostate>)
+        result->Value = value;
+    }
     return value;
   }
 };
@@ -510,7 +527,7 @@ public:
   /// @param args The arguments, recorded by value.
   void operator()(Args... args) {
     ArgsTuple captured(std::forward<Args>(args)...);
-    auto [index, impl] = this->begin(captured);
+    auto [call, impl] = this->begin(captured);
     if (!impl) {
       if (this->isStrict())
         this->unexpected(captured);
@@ -518,13 +535,15 @@ public:
       try {
         std::apply(*impl, std::move(captured));
       } catch (...) {
-        this->threw(index);
+        this->threw(call);
         throw;
       }
     }
     std::lock_guard<std::mutex> g(this->Value->Mutex);
-    this->Value->Results[index].Pending = false;
-    this->Value->Results[index].Returned = true;
+    if (auto *result = this->resultOf(call)) {
+      result->Pending = false;
+      result->Returned = true;
+    }
   }
 };
 
