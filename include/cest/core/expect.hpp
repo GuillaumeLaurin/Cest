@@ -20,6 +20,7 @@
 #include "cest/utils/source_location.hpp"
 
 #include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -161,8 +162,33 @@ template <typename T>
 concept CString = std::is_same_v<std::decay_t<T>, const char *> ||
                   std::is_same_v<std::decay_t<T>, char *>;
 
+/// `a < b`. Integers are compared by value, whatever their signedness.
+/// @param a A number.
+/// @param b Another number.
+/// @return Whether a is less than b.
+template <typename A, typename B> bool valueLess(const A &a, const B &b) {
+  // The unary + promotes bool and the character types, which std::cmp_less
+  // rejects.
+  if constexpr (std::integral<A> && std::integral<B>) {
+    return std::cmp_less(+a, +b);
+  } else
+    return a < b;
+}
+
+/// `a <= b`, like valueLess(). Not `!(b < a)`: that is true for NaN.
+/// @param a A number.
+/// @param b Another number.
+/// @return Whether a is less than or equal to b.
+template <typename A, typename B> bool valueLessEqual(const A &a, const B &b) {
+  if constexpr (std::integral<A> && std::integral<B>) {
+    return std::cmp_less_equal(+a, +b);
+  } else
+    return a <= b;
+}
+
 /// `a == b`, except for two C strings, which are compared by content (two
-/// null pointers are equal, a null pointer equals no string).
+/// null pointers are equal, a null pointer equals no string), and two
+/// integers, compared by value whatever their signedness.
 /// @param a The received value.
 /// @param b The expected value.
 /// @return Whether they are equal.
@@ -173,9 +199,10 @@ template <typename A, typename B> bool valueEquals(const A &a, const B &b) {
     if (nullA || nullB)
       return nullA && nullB;
     return std::strcmp(a, b) == 0;
-  } else {
+  } else if constexpr (std::integral<A> && std::integral<B>) {
+    return std::cmp_equal(+a, +b);
+  } else
     return a == b;
-  }
 }
 
 } // namespace detail
@@ -476,7 +503,7 @@ public:
   /// @brief Passes when the value is greater than `expected`.
   /// @param expected The number to compare with.
   void toBeGreaterThan(const Expected &expected) const {
-    bool r = (this->Value > expected);
+    bool r = detail::valueLess(expected, this->Value);
     if (r == this->Negated)
       this->fail("toBeGreaterThan", detail::toStringSafe(expected));
   }
@@ -488,7 +515,7 @@ public:
   /// @brief Passes when the value is greater than or equal to `expected`.
   /// @param expected The number to compare with.
   void toBeGreaterThanOrEqual(const Expected &expected) const {
-    bool r = (this->Value >= expected);
+    bool r = detail::valueLessEqual(expected, this->Value);
     if (r == this->Negated)
       this->fail("toBeGreaterThanOrEqual", detail::toStringSafe(expected));
   }
@@ -500,7 +527,7 @@ public:
   /// @brief Passes when the value is less than `expected`.
   /// @param expected The number to compare with.
   void toBeLessThan(const Expected &expected) const {
-    bool r = (this->Value < expected);
+    bool r = detail::valueLess(this->Value, expected);
     if (r == this->Negated)
       this->fail("toBeLessThan", detail::toStringSafe(expected));
   }
@@ -512,7 +539,7 @@ public:
   /// @brief Passes when the value is less than or equal to `expected`.
   /// @param expected The number to compare with.
   void toBeLessThanOrEqual(const Expected &expected) const {
-    bool r = (this->Value <= expected);
+    bool r = detail::valueLessEqual(this->Value, expected);
     if (r == this->Negated)
       this->fail("toBeLessThanOrEqual", detail::toStringSafe(expected));
   }

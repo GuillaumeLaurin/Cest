@@ -67,6 +67,42 @@ TEST_SUITE("expect: toBe / toEqual") {
   });
 }
 
+TEST_SUITE("expect: signed and unsigned integers") {
+  cest::it("are equal when their values are", []() {
+    const std::vector<int> three{1, 2, 3};
+    cest::expect(three.size()).toBe(3);
+    cest::expect(-1).Not().toBe(4294967295U);
+    cest::expect(4294967295U).Not().toEqual(-1);
+    cest::expect(std::size_t(-1)).Not().toBe(-1);
+    EXPECT_THROWS(cest::expect(-1).toBe(4294967295U));
+  });
+  cest::it("are ordered by value", []() {
+    cest::expect(-1).toBeLessThan(1U);
+    cest::expect(-1).toBeLessThanOrEqual(1U);
+    cest::expect(1U).toBeGreaterThan(-1);
+    cest::expect(1U).toBeGreaterThanOrEqual(-1);
+    cest::expect(2U).toBeLessThanOrEqual(2);
+    cest::expect(1U).Not().toBeLessThan(-1);
+    cest::expect(1U).Not().toBeLessThan(1);
+  });
+  cest::it("are found by value in a container", []() {
+    const std::vector<int> values{-1, 2};
+    cest::expect(values).toContain(2U);
+    cest::expect(values).Not().toContain(4294967295U);
+    cest::expect(values).Not().toContainEqual(4294967295U);
+  });
+  cest::it("keep comparing with bool and characters", []() {
+    cest::expect(true).toBe(1U);
+    cest::expect('a').toBe(97U);
+    cest::expect(u8'a').toBe(97);
+  });
+  cest::it("leave NaN out of every order", []() {
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    cest::expect(nan).Not().toBeGreaterThanOrEqual(1);
+    cest::expect(nan).Not().toBeLessThanOrEqual(1);
+  });
+}
+
 TEST_SUITE("expect: toStrictEqual") {
   cest::describe("scalaires — même type", []() {
     cest::it("passes for identical ints",
