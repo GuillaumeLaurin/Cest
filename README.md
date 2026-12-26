@@ -1591,7 +1591,8 @@ steps:
 
 A segmentation fault or an `abort()` used to end the run with no summary and no test name. Cest now catches them:
 - on Linux and macOS, `SIGSEGV`, `SIGABRT`, `SIGFPE`, `SIGILL` and `SIGBUS`, on an alternate stack so a stack overflow is caught too;
-- on Windows, unhandled structured exceptions and `abort()`.
+- on Windows, unhandled structured exceptions and `abort()`;
+- on every platform, `std::exit` (and `std::quick_exit`, except on macOS) called by a test or a hook.
 
 When a crash happens, Cest:
 
@@ -1825,7 +1826,7 @@ Every test then runs in its own process, so a test must not depend on another on
 | `1` | At least one test failed. This includes a `beforeEach` / `afterEach` that threw, because it fails the test it belongs to. |
 | `2` | The command line is invalid, **or** `--filter` / `--exact` matched no test (also with `--list-tests`). Tell them apart with the message on standard error / the `Filtered:` line. An empty shard is not an error: it exits with `0`. |
 | `3` | A `beforeAll` / `afterAll` threw and no test failed. |
-| `4` | A test or hook crashed (segmentation fault, `abort()`, unhandled Windows exception), or a test timed out, without `--isolate`. See "Crashes and `--isolate`" and "Timeouts". |
+| `4` | A test or hook crashed (segmentation fault, `abort()`, unhandled Windows exception) or called `std::exit`, or a test timed out, without `--isolate`. See "Crashes and `--isolate`" and "Timeouts". |
 
 If a test failed *and* a hook threw, the code is `1`. A throwing hook does not abort the run: the remaining tests still execute and the error is reported next to them.
 

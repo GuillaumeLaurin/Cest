@@ -13,6 +13,9 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   were silently ignored, so a run may now report failures it was hiding.
 - An `it.only` directly inside a `describe.only` no longer runs the other
   tests beside it.
+- A test or hook that calls `std::exit` or `std::quick_exit` no longer ends
+  the run with its own exit code, which could be 0. It is reported like a
+  crash, and the run exits with 4.
 
 ## [1.1.0] - 2026-12-23
 
