@@ -162,6 +162,12 @@ template <typename T>
 concept CString = std::is_same_v<std::decay_t<T>, const char *> ||
                   std::is_same_v<std::decay_t<T>, char *>;
 
+/// std::unordered_set, std::unordered_map and the like: two equal ones may
+/// iterate in different orders.
+template <typename T>
+concept UnorderedContainer =
+    is_container_v<T> && requires { typename T::hasher; };
+
 /// `a < b`. Integers are compared by value, whatever their signedness.
 /// @param a A number.
 /// @param b Another number.
@@ -892,7 +898,9 @@ private:
 
   template <typename T, typename U>
   inline bool deepEqual(const T &a, const U &b) const {
-    if constexpr (is_container_v<T> && is_container_v<U>) {
+    if constexpr (detail::UnorderedContainer<T> && std::is_same_v<T, U>) {
+      return a == b;
+    } else if constexpr (is_container_v<T> && is_container_v<U>) {
       if (a.size() != b.size())
         return false;
       auto itA = a.begin();
@@ -921,11 +929,51 @@ private:
       }
       return detail::stringDiff(std::string(std::string_view(this->Value)),
                                 std::string(std::string_view(expected)));
+    } else if constexpr (detail::UnorderedContainer<A> &&
+                         std::is_same_v<A, E>) {
+      return unorderedDiff(expected);
     } else if constexpr (is_container_v<A> && is_container_v<E>) {
       return containerDiff(expected);
     } else {
       return std::string();
     }
+  }
+
+  /// containerDiff() for an unordered container, where an index means nothing:
+  /// names an element that only one side has, or a key with two values.
+  template <typename Expected>
+  std::string unorderedDiff(const Expected &expected) const {
+    constexpr bool keyed = requires { typename Expected::mapped_type; };
+    const auto keyOf = [](const auto &item) -> const auto & {
+      if constexpr (keyed)
+        return item.first;
+      else
+        return item;
+    };
+    const auto print = [](const auto &item) {
+      return detail::truncateValue(detail::toStringSafe(item), 200);
+    };
+
+    for (const auto &item : expected) {
+      const auto &key = keyOf(item);
+      const auto found = this->Value.find(key);
+      if (found == this->Value.end())
+        return "missing element: " + print(item);
+      if constexpr (keyed) {
+        if (this->Value.count(key) == 1 && expected.count(key) == 1 &&
+            !(*found == item))
+          return "mismatch at key " + print(key) + ": got " + print(*found) +
+                 ", expected " + print(item);
+      }
+    }
+    for (const auto &item : this->Value)
+      if (expected.find(keyOf(item)) == expected.end())
+        return "unexpected element: " + print(item);
+
+    if (this->Value.size() != expected.size())
+      return "size mismatch: got " + std::to_string(this->Value.size()) +
+             ", expected " + std::to_string(expected.size());
+    return std::string();
   }
 
   template <typename Expected>

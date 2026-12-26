@@ -26,6 +26,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - `it`, `describe`, the hooks, `setTags` and `setTimeout` fail the test or
   hook that calls them while the tests run. They were ignored, and a
   `describe` there could crash the run.
+- `toStrictEqual` and `toContainEqual` compare unordered containers in any
+  order. Two equal `std::unordered_set` could be reported as different. When
+  two unordered containers differ, the message names the missing or unexpected
+  element, or the key, instead of an index.
 
 ## [1.1.0] - 2026-12-23
 

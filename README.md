@@ -502,6 +502,9 @@ expect("the quick brown fox jumps over the lazy dog").toBe("the quick brown fox 
 - **Vectors, maps and other containers** name the first mismatching position
   (`first mismatch at index 1, key "b": got {"b": 2}, expected {"b": 3}`) or the size
   difference.
+- **Unordered containers** name an element that only one side has
+  (`missing element: 4`, `unexpected element: 4`), or the key whose value
+  differs.
 - **Huge values** are cut after about 500 characters with a `… (N more)` marker
   (bytes for strings, elements for containers).
 
