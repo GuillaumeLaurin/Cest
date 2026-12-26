@@ -2,6 +2,7 @@
 // not reach: negations, null C strings, control characters, empty values.
 #include "cest/core.hpp"
 
+#include <chrono>
 #include <cmath>
 #include <csignal>
 #include <cstdint>
@@ -320,6 +321,59 @@ TEST_SUITE("edge cases") {
               }),
               "resolved to 8"))
           .toBe(true);
+    });
+  });
+}
+
+TEST_SUITE("registration while the tests run") {
+  static const auto messageOf = [](const cest::Void &function) -> std::string {
+    try {
+      function();
+    } catch (const std::logic_error &e) {
+      return e.what();
+    }
+    return "nothing was thrown";
+  };
+
+  cest::describe("inside a test", []() {
+    cest::it("is refused with the name of the test", []() {
+      cest::expect(messageOf([]() { cest::it("lost", []() {}); }))
+          .toBe("cest: it() was called inside the test \"inside a test.is "
+                "refused with the name of the test\"; call it in a describe or "
+                "a TEST_SUITE");
+    });
+
+    cest::it("is refused for every function that registers", []() {
+      const auto refuses = [](const std::string &name,
+                              const cest::Void &function) {
+        cest::expect(messageOf(function))
+            .toStartWith("cest: " + name + " was called inside the test");
+      };
+      refuses("it()", []() { cest::it.skip("lost", []() {}); });
+      refuses("it()", []() { cest::it.only("lost", []() {}); });
+      refuses("it()", []() { cest::it.todo("lost"); });
+      refuses("it()", []() { cest::it.each<int>({1})("lost", [](int) {}); });
+      refuses("describe()", []() { cest::describe("lost", []() {}); });
+      refuses("describe()", []() { cest::describe.only("lost", []() {}); });
+      refuses("beforeAll()", []() { cest::beforeAll([]() {}); });
+      refuses("afterAll()", []() { cest::afterAll([]() {}); });
+      refuses("beforeEach()", []() { cest::beforeEach([]() {}); });
+      refuses("afterEach()", []() { cest::afterEach([]() {}); });
+      refuses("setTags()", []() { cest::setTags({"lost"}); });
+      refuses("setTimeout()",
+              []() { cest::setTimeout(std::chrono::milliseconds(1)); });
+    });
+  });
+
+  cest::describe("inside a hook", []() {
+    static std::string message;
+    cest::beforeAll([]() {
+      message = messageOf([]() { cest::describe("lost", []() {}); });
+    });
+    cest::it("is refused with the name of the hook", []() {
+      cest::expect(message).toBe("cest: describe() was called inside the "
+                                 "beforeAll hook; call it in a describe or a "
+                                 "TEST_SUITE");
     });
   });
 }

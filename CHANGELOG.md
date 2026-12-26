@@ -23,6 +23,9 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   `-Wsign-compare` warning: `expect(-1).toBeLessThan(1u)` passes. A test that
   relied on the conversion now fails: compare `find()` with
   `std::string::npos`, not `-1`.
+- `it`, `describe`, the hooks, `setTags` and `setTimeout` fail the test or
+  hook that calls them while the tests run. They were ignored, and a
+  `describe` there could crash the run.
 
 ## [1.1.0] - 2026-12-23
 

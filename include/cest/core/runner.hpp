@@ -56,6 +56,7 @@
 #include <optional>
 #include <regex>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <utility>
@@ -91,6 +92,7 @@ public:
   /// @brief Opens a describe block: what follows is registered in it.
   /// @param name The block's name.
   void beginDescribe(const std::string &name) {
+    requireRegistration("describe()");
     utils::Suite s;
     s.Name = name;
     s.Skipped = currentSuite().Skipped;
@@ -176,6 +178,7 @@ public:
   /// @param name The test's name.
   /// @param function Its body.
   void addTest(const std::string &name, Void function) {
+    requireRegistration("it()");
     warnIfDuplicateTest(name);
     bool isSkipped = currentSuite().Skipped;
     currentSuite().Tests.push_back({name, function, isSkipped});
@@ -185,6 +188,7 @@ public:
   /// @param name The test's name.
   /// @param function Its body, not run.
   void skipTest(const std::string &name, Void function) {
+    requireRegistration("it()");
     warnIfDuplicateTest(name);
     currentSuite().Tests.push_back({name, function, true});
   }
@@ -193,6 +197,7 @@ public:
   /// @param name The test's name.
   /// @param function Its body.
   void focusTest(const std::string &name, Void function) {
+    requireRegistration("it()");
     warnIfDuplicateTest(name);
     bool isSkipped = currentSuite().Skipped;
     currentSuite().Tests.push_back({name, function, isSkipped, true});
@@ -211,24 +216,28 @@ public:
   /// @brief Registers a beforeAll hook in the open describe block.
   /// @param function The hook.
   void addBeforeAll(Void function) {
+    requireRegistration("beforeAll()");
     currentSuite().BeforeAll.push_back(function);
   }
 
   /// @brief Registers a afterAll hook in the open describe block.
   /// @param function The hook.
   void addAfterAll(Void function) {
+    requireRegistration("afterAll()");
     currentSuite().AfterAll.push_back(function);
   }
 
   /// @brief Registers a beforeEach hook in the open describe block.
   /// @param function The hook.
   void addBeforeEach(Void function) {
+    requireRegistration("beforeEach()");
     currentSuite().BeforeEach.push_back(function);
   }
 
   /// @brief Registers a afterEach hook in the open describe block.
   /// @param function The hook.
   void addAfterEach(Void function) {
+    requireRegistration("afterEach()");
     currentSuite().AfterEach.push_back(function);
   }
 
@@ -581,6 +590,7 @@ public:
   /// @brief cest::setTags: tags of the describe being registered.
   /// @param tags Added to its own.
   void addSuiteTags(const std::vector<std::string> &tags) {
+    requireRegistration("setTags()");
     auto &own = currentSuite().Tags;
     own.insert(own.end(), tags.begin(), tags.end());
   }
@@ -607,6 +617,7 @@ public:
   /// registered.
   /// @param timeout The timeout; 0 = none.
   void setSuiteTimeout(std::chrono::milliseconds timeout) {
+    requireRegistration("setTimeout()");
     currentSuite().Timeout = timeout;
   }
 
@@ -890,6 +901,7 @@ public:
     }
 
     PreviousFailures = previousFailures;
+    Running = true;
     Parallel = Jobs > 1 && !IsolatedChild;
     if ((Isolate || Parallel) && Executable.empty())
       Executable = utils::currentExecutable();
@@ -922,6 +934,8 @@ public:
       Isolate = savedIsolate;
     }
     const bool globalTeardownOk = runGlobalTeardown();
+    Running = false;
+
     if (bailed())
       std::cerr << "cest: stopped after " << Failed
                 << " failed test(s) (--bail)\n";
@@ -1048,6 +1062,9 @@ private:
   long long DeathChild = 0;   ///< --cest-death-child=<n>, 0 = no.
   long long DeathCounter = 0; ///< Death expectations of the running test.
 
+  /// The tests are running: nothing can be registered (requireRegistration).
+  bool Running = false;
+
   // What is running, for the crash report.
   const utils::TestCase *CurrentTest = nullptr;
   std::string CurrentTestPath;
@@ -1088,6 +1105,20 @@ private:
   }
 
   utils::Suite &currentSuite() { return Stack.empty() ? Root : Stack.back(); }
+
+  /// Throws when the tests are running. What a test or a hook registers would
+  /// never run, and would change the lists of suites being iterated.
+  void requireRegistration(const std::string &function) const {
+    if (!Running)
+      return;
+    std::string where = "while the tests are running";
+    if (CurrentTest != nullptr)
+      where = "inside the test \"" + CurrentTestPath + "\"";
+    else if (!CurrentHook.empty())
+      where = "inside the " + CurrentHook + " hook";
+    throw std::logic_error("cest: " + function + " was called " + where +
+                           "; call it in a describe or a TEST_SUITE");
+  }
 
   /// Two tests with one name in one describe share a path: --filter,
   /// --exact and the failure cache cannot tell them apart. Both still run;
