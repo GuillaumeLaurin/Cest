@@ -114,6 +114,10 @@ function(cest_add_exit_code_test name fixture expected regex)
                    -P ${CMAKE_CURRENT_SOURCE_DIR}/CheckExitCode.cmake)
 endfunction()
 
+# An ignored test cannot fail, so check how many tests focus mode ran.
+cest_add_exit_code_test(cest_focus_count cest_focus_tests 0
+                        "Tests: +10 passed, 10 total")
+
 function(cest_add_cli_test name expected regex)
   cest_add_exit_code_test(cli_${name} cest_runner_cli_fixture
                           ${expected} "${regex}" ${ARGN})
