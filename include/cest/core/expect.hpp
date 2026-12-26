@@ -398,7 +398,7 @@ public:
   /**
    * @brief Passes when the value equals `expected` with ==. Floating-point
    * values are compared by value, but NaN is NaN and 0.0 is not -0.0;
-   * Cstrings by content.
+   * C strings by content.
    * @param expected The expected value.
    */
   template <typename Expected> void toBe(const Expected &expected) const {
