@@ -1354,6 +1354,7 @@ With it, `VTableGuard` puts in the table a member function that calls `fakeFetch
 - **Other methods:**
   - `restore()` undoes the change early;
   - guards are move-only;
+  - several guards can change the same method, and be destroyed in any order: the most recent one left is active;
   - `const` methods take a `const Class *` replacement.
 - **The slot** of `&Class::method` is found automatically on the Itanium ABI (GCC and Clang on Linux and macOS, and MinGW). With the MSVC ABI (MSVC, clang-cl, Clang targeting `*-windows-msvc`), a pointer to a virtual method is a thunk that holds no index. Pass the slot yourself with `forInstanceSlot(instance, slot, replacement)` / `forClassSlot(...)`:
   - count the virtual functions in declaration order, from 0, including those inherited from bases;

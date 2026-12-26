@@ -51,10 +51,13 @@
  *   pointer and the offset-to-top.
  */
 
+#include "cest/mocks/patch_list.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
@@ -298,10 +301,100 @@ template <auto Replacement> void *thunkEntry() {
 template <auto Replacement>
 using ThunkInstance = typename MemberThunk<Replacement>::Instance;
 
+/// An object's own copy of its virtual table, shared by the forInstance guards
+/// of that object. The object gets its table back when the last one is gone.
+class InstanceTable : public std::enable_shared_from_this<InstanceTable> {
+public:
+  /// @brief The copy `object` uses, installed in it when it has none.
+  /// @param object The object, or its polymorphic base.
+  /// @return The copy.
+  static std::shared_ptr<InstanceTable> of(void *object) {
+    const std::lock_guard<std::mutex> lock(mutex());
+    if (InstanceTable *existing = find(object))
+      return existing->shared_from_this();
+    return std::shared_ptr<InstanceTable>(new InstanceTable(object));
+  }
+
+  /// @brief The table of `object`'s class, even when it uses a copy.
+  /// @param object The object, or its polymorphic base.
+  /// @return The table's first virtual function.
+  static void **classTable(const void *object) {
+    const std::lock_guard<std::mutex> lock(mutex());
+    const InstanceTable *existing = find(object);
+    return existing != nullptr ? existing->Original : vptrOf(object);
+  }
+
+  InstanceTable(const InstanceTable &) = delete;
+  InstanceTable &operator=(const InstanceTable &) = delete;
+
+  /// @brief Gives the object its table back.
+  ~InstanceTable() {
+    const std::lock_guard<std::mutex> lock(mutex());
+    InstanceTable **link = &First;
+    while (*link != this)
+      link = &(*link)->Next;
+    *link = Next;
+    // Leave a vptr alone that something else changed since.
+    if (vptrOf(Object) == functions())
+      std::memcpy(Object, &Original, sizeof(Original));
+  }
+
+  /// @brief An entry of the copy.
+  /// @param slot The index of the virtual function.
+  /// @return The entry.
+  /// @throws std::out_of_range Past the end of what was copied.
+  void **entry(std::size_t slot) const {
+    if (slot >= Entries)
+      throw std::out_of_range("cest::VTableGuard: slot out of range");
+    return functions() + slot;
+  }
+
+private:
+  explicit InstanceTable(void *object)
+      : Object(object), Original(vptrOf(object)),
+        Entries(readableEntries(Original - VTablePrefix) - VTablePrefix),
+        Copy(std::make_unique<void *[]>(VTablePrefix + Entries)), Next(First) {
+    copyEntries(Copy.get(), Original - VTablePrefix, VTablePrefix + Entries);
+    void **installed = functions();
+    std::memcpy(Object, &installed, sizeof(installed));
+    First = this;
+  }
+
+  static void **vptrOf(const void *object) {
+    void **table = nullptr;
+    std::memcpy(&table, object, sizeof(table));
+    return table;
+  }
+
+  // The copy in use in `object`, if any.
+  static InstanceTable *find(const void *object) {
+    for (InstanceTable *table = First; table != nullptr; table = table->Next)
+      if (table->Object == object && vptrOf(object) == table->functions())
+        return table;
+    return nullptr;
+  }
+
+  static std::mutex &mutex() {
+    static std::mutex instance;
+    return instance;
+  }
+
+  void **functions() const { return Copy.get() + VTablePrefix; }
+
+  static inline InstanceTable *First = nullptr;
+
+  void *Object;
+  void **Original;
+  std::size_t Entries;
+  std::unique_ptr<void *[]> Copy;
+  InstanceTable *Next;
+};
+
 } // namespace detail
 
-/// @brief Restores what it replaced when destroyed. Move-only. See the file
-/// comment and the README section "Tier B2: VTableGuard".
+/// @brief Restores what it replaced when destroyed. Move-only. The guards of
+/// one method can be destroyed in any order: the most recent one left is
+/// active. See the file comment and the README section "Tier B2: VTableGuard".
 class VTableGuard {
 public:
   /**
@@ -511,20 +604,16 @@ public:
 
   /// @brief Moves the change into this guard.
   /// @param other The guard to take it from.
-  VTableGuard(VTableGuard &&other) noexcept { *this = std::move(other); }
+  VTableGuard(VTableGuard &&other) noexcept = default;
 
-  /// @brief Restores this guard's change, then takes over `other`'s.
+  /// @brief Removes this guard's change, then takes over `other`'s.
   /// @param other The guard to take it from.
   /// @return This guard.
   VTableGuard &operator=(VTableGuard &&other) noexcept {
     if (this != &other) {
       restore();
-      Copy = std::move(other.Copy);
-      Object = std::exchange(other.Object, nullptr);
-      Original = std::exchange(other.Original, nullptr);
-      Installed = std::exchange(other.Installed, nullptr);
-      Slot = std::exchange(other.Slot, nullptr);
-      SavedEntry = std::exchange(other.SavedEntry, nullptr);
+      Change = std::move(other.Change);
+      Table = std::move(other.Table);
     }
     return *this;
   }
@@ -537,24 +626,15 @@ public:
 
   /// @brief Puts back what was replaced now, instead of at destruction.
   void restore() noexcept {
-    if (Object != nullptr) {
-      void **current = nullptr;
-      std::memcpy(&current, Object, sizeof(current));
-      // Leave a vptr alone that something else changed since.
-      if (current == Installed)
-        std::memcpy(Object, &Original, sizeof(Original));
-      Object = nullptr;
-    }
-    if (Slot != nullptr) {
-      void **entry = Slot;
-      void *saved = SavedEntry;
+    if (Change) {
+      auto **entry = static_cast<void **>(Change->Target);
       try {
-        detail::withWritableTable(entry, [&] { *entry = saved; });
+        Changes::remove(std::move(Change),
+                        [&](void *saved) { write(entry, saved); });
       } catch (...) {
       }
-      Slot = nullptr;
     }
-    Copy.reset();
+    Table.reset();
   }
 
 private:
@@ -567,26 +647,9 @@ private:
     static_assert(std::is_polymorphic_v<std::remove_cv_t<Class>>,
                   "VTableGuard needs a class with virtual methods");
     VTableGuard guard;
-    void *object = const_cast<std::remove_cv_t<Class> *>(instance);
-    void **original = nullptr;
-    std::memcpy(&original, object, sizeof(original));
-
-    const std::size_t entries =
-        detail::readableEntries(original - detail::VTablePrefix) -
-        detail::VTablePrefix;
-    if (slot >= entries)
-      throw std::out_of_range("cest::VTableGuard: slot out of range");
-
-    guard.Copy = std::make_unique<void *[]>(detail::VTablePrefix + entries);
-    detail::copyEntries(guard.Copy.get(), original - detail::VTablePrefix,
-                        detail::VTablePrefix + entries);
-    void **copied = guard.Copy.get() + detail::VTablePrefix;
-    copied[slot] = entry;
-
-    std::memcpy(object, &copied, sizeof(copied));
-    guard.Object = object;
-    guard.Original = original;
-    guard.Installed = copied;
+    guard.Table = detail::InstanceTable::of(
+        const_cast<std::remove_cv_t<Class> *>(instance));
+    guard.install(guard.Table->entry(slot), entry);
     return guard;
   }
 
@@ -597,13 +660,7 @@ private:
     static_assert(std::is_polymorphic_v<std::remove_cv_t<Class>>,
                   "VTableGuard needs a class with virtual methods");
     VTableGuard guard;
-    const void *object = anyInstance;
-    void **table = nullptr;
-    std::memcpy(&table, object, sizeof(table));
-    void **slotEntry = table + slot;
-    guard.Slot = slotEntry;
-    guard.SavedEntry = *slotEntry;
-    detail::withWritableTable(slotEntry, [&] { *slotEntry = entry; });
+    guard.install(detail::InstanceTable::classTable(anyInstance) + slot, entry);
     return guard;
   }
 
@@ -619,14 +676,25 @@ private:
 #endif
   }
 
-  // forInstance: the instance, its table, and the copy installed in it.
-  std::unique_ptr<void *[]> Copy;
-  void *Object = nullptr;
-  void **Original = nullptr;
-  void **Installed = nullptr;
-  // forClass: the entry replaced and its previous value.
-  void **Slot = nullptr;
-  void *SavedEntry = nullptr;
+  using Changes = detail::PatchList<void *>;
+
+  // Puts `replacement` in a table entry, and remembers what was there.
+  void install(void **entry, void *replacement) {
+    void *saved = *entry;
+    write(entry, replacement);
+    Change = Changes::add(entry, saved);
+  }
+
+  // An instance's copy is ordinary memory; the class's table is read-only.
+  void write(void **entry, void *value) const {
+    if (Table)
+      *entry = value;
+    else
+      detail::withWritableTable(entry, [&] { *entry = value; });
+  }
+
+  std::unique_ptr<Changes::Patch> Change;
+  std::shared_ptr<detail::InstanceTable> Table; ///< forInstance only.
 };
 
 } // namespace cest

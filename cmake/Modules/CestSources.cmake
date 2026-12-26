@@ -78,6 +78,7 @@ function(cest_sources_mock out_headers)
     cest/mocks/spy.hpp
     cest/mocks/hot_patch.hpp
     cest/mocks/hot_patch_method.hpp
+    cest/mocks/patch_list.hpp
     cest/mocks/vtable_guard.hpp
     mocks.hpp
   )

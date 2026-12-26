@@ -30,6 +30,9 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   order. Two equal `std::unordered_set` could be reported as different. When
   two unordered containers differ, the message names the missing or unexpected
   element, or the key, instead of an index.
+- The guards of `hotpatch`, `hotpatchMethod` and `VTableGuard` can be
+  reassigned, and destroyed in any order. The function could stay patched for
+  good, or the object could keep a pointer to a freed table.
 
 ## [1.1.0] - 2026-12-23
 
