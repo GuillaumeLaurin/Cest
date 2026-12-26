@@ -397,15 +397,15 @@ public:
 
   /**
    * @brief Passes when the value equals `expected` with ==. Floating-point
-   * values are compared bit for bit, so NaN is NaN and 0.0 is not -0.0; C
-   * strings by content.
+   * values are compared by value, but NaN is NaN and 0.0 is not -0.0;
+   * C strings by content.
    * @param expected The expected value.
    */
   template <typename Expected> void toBe(const Expected &expected) const {
     bool eq;
     if constexpr (std::is_floating_point_v<Actual> &&
                   std::is_floating_point_v<Expected>) {
-      eq = (std::memcmp(&this->Value, &expected, sizeof(Actual)) == 0);
+      eq = detail::sameFloat(this->Value, expected);
     } else {
       eq = detail::valueEquals(this->Value, expected);
     }
@@ -413,13 +413,14 @@ public:
       this->fail("toBe", detail::toStringSafe(expected), diffFor(expected));
   }
 
-  /// @brief Same as toBe(): equality with ==, floats bit for bit.
+  /// @brief Same as toBe(): equality with ==, but NaN is NaN and 0.0 is not
+  /// -0.0.
   /// @param expected The expected value.
   template <typename Expected> void toEqual(const Expected &expected) const {
     bool eq;
     if constexpr (std::is_floating_point_v<Actual> &&
                   std::is_floating_point_v<Expected>) {
-      eq = (std::memcmp(&this->Value, &expected, sizeof(Actual)) == 0);
+      eq = detail::sameFloat(this->Value, expected);
     } else {
       eq = detail::valueEquals(this->Value, expected);
     }

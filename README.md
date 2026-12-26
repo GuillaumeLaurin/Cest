@@ -215,7 +215,7 @@ the same translation unit.
 
 ### Equality
 
-`toBe(expected)` — passes if `value == expected` (using `operator==`). Two C strings (`char *` / `const char *`, string literals included) are compared by content, not by address: `expect(s.c_str()).toBe("abc")` passes when `s` holds `"abc"`. A null pointer equals only another null pointer, and prints as `nullptr`. The same applies to `toEqual`, `toStrictEqual` (a string literal and a `const char *` count as the same type) and `toContain`.
+`toBe(expected)` — passes if `value == expected` (using `operator==`). Two C strings (`char *` / `const char *`, string literals included) are compared by content, not by address: `expect(s.c_str()).toBe("abc")` passes when `s` holds `"abc"`. A null pointer equals only another null pointer, and prints as `nullptr`. The same applies to `toEqual`, `toStrictEqual` (a string literal and a `const char *` count as the same type) and `toContain`. Two floating-point values are compared in their common type: `expect(0.5f).toBe(0.5)` passes, `NaN` equals `NaN`, and `0.0` does not equal `-0.0`.
 
 `expect(value)` does not copy an lvalue: it refers to it for the duration of the `expect(...).matcher(...)` expression, so move-only types (`std::unique_ptr`) and large containers can be checked directly. A temporary (`expect(f())`) is kept alive by the expectation. If you store the expectation (`auto e = expect(x);`), `x` must outlive it.
 

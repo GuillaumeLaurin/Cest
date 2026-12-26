@@ -16,6 +16,9 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - A test or hook that calls `std::exit` or `std::quick_exit` no longer ends
   the run with its own exit code, which could be 0. It is reported like a
   crash, and the run exits with 4.
+- `toBe` and `toEqual` compare floating-point values of different types, and
+  `long double`, correctly. Equal values could be reported as different, and
+  the comparison could read out of bounds.
 
 ## [1.1.0] - 2026-12-23
 
