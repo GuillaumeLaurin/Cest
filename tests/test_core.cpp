@@ -2,6 +2,8 @@
 
 #include <array>
 #include <cfloat>
+#include <cstring>
+#include <limits>
 #include <map>
 #include <memory>
 #include <set>
@@ -29,6 +31,39 @@ TEST_SUITE("expect: toBe / toEqual") {
              []() { cest::expect(100).toEqual(100); });
     cest::it("fails for different integers",
              []() { EXPECT_THROWS(cest::expect(1).toEqual(2)); });
+  });
+
+  cest::describe("floating-point values", []() {
+    cest::it("compares different types by value", []() {
+      cest::expect(0.5f).toBe(0.5);
+      cest::expect(0.5).toEqual(0.5f);
+      cest::expect(0.5).toBe(0.5L);
+      cest::expect(0.1f).Not().toBe(0.1);
+      EXPECT_THROWS(cest::expect(0.5f).toBe(0.25));
+    });
+    cest::it("ignores the padding of long double", []() {
+      long double a, b;
+      std::memset(&a, 0x00, sizeof(a));
+      std::memset(&b, 0xff, sizeof(b));
+      volatile long double value = 0.1L;
+      a = value;
+      b = value;
+      cest::expect(a).toBe(b);
+      cest::expect(a).toEqual(b);
+    });
+    cest::it("takes NaN as equal to NaN only", []() {
+      const double nan = std::numeric_limits<double>::quiet_NaN();
+      cest::expect(nan).toBe(nan);
+      cest::expect(nan).toBe(-nan);
+      cest::expect(nan).toEqual(std::numeric_limits<float>::quiet_NaN());
+      cest::expect(nan).Not().toBe(1.0);
+      cest::expect(1.0).Not().toBe(nan);
+    });
+    cest::it("tells 0.0 from -0.0", []() {
+      cest::expect(0.0).Not().toBe(-0.0);
+      cest::expect(0.0).Not().toEqual(-0.0f);
+      cest::expect(-0.0f).toBe(-0.0);
+    });
   });
 }
 

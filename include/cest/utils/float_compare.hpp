@@ -107,6 +107,21 @@ template <typename T> std::uint64_t ulpsBetweenPositive(T a, T b) {
   return saturatingAdd(total, steps(high.Bottom, b, high.Spacing));
 }
 
+/// @brief The equality of toBe() and toEqual(): NaN is NaN, and 0.0 is not
+/// -0.0. Values of different types are compared in their common type.
+/// @param a A value.
+/// @param b Another value.
+/// @return Whether they are the same.
+template <typename A, typename B> bool sameFloat(A a, B b) {
+  using T = std::common_type_t<A, B>;
+  const T x = static_cast<T>(a);
+  const T y = static_cast<T>(b);
+  if (std::isnan(x) || std::isnan(y)) {
+    return std::isnan(x) && std::isnan(y);
+  }
+  return sameValue(x, y) && std::signbit(x) == std::signbit(y);
+}
+
 /**
  * @brief The number of representable values between `a` and `b`.
  * @param a A value.
