@@ -189,6 +189,55 @@ TEST_SUITE("MockFn: returns") {
     });
   });
 
+  cest::describe("a mock cleared during a call", []() {
+    cest::it("forgets the call that cleared it", []() {
+      cest::MockFn<void()> log;
+      log.mockImplementation([&log]() { log.mockClear(); });
+      log();
+      cest::expect(log).Not().toHaveBeenCalled();
+      cest::expect(log.results()).toBeEmpty();
+    });
+
+    cest::it("still returns the value of that call", []() {
+      cest::MockFn<int()> fn;
+      fn.mockImplementation([&fn]() {
+        fn.mockReset();
+        return 7;
+      });
+      cest::expect(fn()).toBe(7);
+      cest::expect(fn.results()).toBeEmpty();
+      cest::expect(fn()).toBe(0);
+    });
+
+    cest::it("keeps the result of the calls made since", []() {
+      cest::MockFn<int(int)> fn;
+      fn.mockImplementation([&fn](int x) {
+        if (x == 1) {
+          fn.mockClear();
+          fn(2);
+        }
+        return x * 10;
+      });
+      cest::expect(fn(1)).toBe(10);
+      cest::expect(fn).toHaveBeenCalledTimes(1);
+      cest::expect(fn).toHaveReturnedWith(20);
+      cest::expect(fn).Not().toHaveReturnedWith(10);
+    });
+
+    cest::it("keeps them when the call that cleared it throws", []() {
+      cest::MockFn<void(int)> fn;
+      fn.mockImplementation([&fn](int x) {
+        if (x == 1) {
+          fn.mockClear();
+          fn(2);
+          throw std::runtime_error("boom");
+        }
+      });
+      cest::expect(cest::Void([&fn]() { fn(1); })).toThrow();
+      cest::expect(fn).toHaveReturnedTimes(1);
+    });
+  });
+
   cest::describe("return matchers", []() {
     cest::it("toHaveReturned", []() {
       cest::MockFn<int()> fn;
