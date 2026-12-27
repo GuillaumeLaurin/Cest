@@ -38,6 +38,9 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - A mock can be cleared or reset during one of its calls, by its own
   implementation or by another thread. The result of that call was written out
   of bounds; it is now dropped.
+- `MockFn` and `spy` pass the arguments of the caller to the implementation,
+  not copies of them. A derived object passed as a `const Base &` was sliced,
+  and a mock with a non-const reference parameter did not compile.
 
 ## [1.1.0] - 2026-12-23
 

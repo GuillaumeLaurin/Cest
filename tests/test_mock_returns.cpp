@@ -1,11 +1,13 @@
-// MockFn: once implementations, throwing, recorded results, the return
-// matchers and strict mocks.
+// MockFn: once implementations, throwing, the arguments given to the
+// implementation, recorded results, the return matchers and strict mocks.
 #include <cest.hpp>
 #include <mocks.hpp>
 
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <tuple>
+#include <utility>
 
 namespace {
 
@@ -17,6 +19,25 @@ std::string failureOf(const cest::Void &check) {
   }
   return "<no failure>";
 }
+
+struct Shape {
+  Shape() = default;
+  Shape(const Shape &) = default;
+  virtual ~Shape() = default;
+  virtual int sides() const { return 0; }
+};
+
+struct Square : Shape {
+  int sides() const override { return 4; }
+};
+
+// Counts the copies made of the original.
+struct Counted {
+  Counted() = default;
+  Counted(const Counted &other) : Copies(other.Copies + 1) {}
+  Counted(Counted &&other) noexcept : Copies(other.Copies) {}
+  int Copies = 0;
+};
 
 } // namespace
 
@@ -161,6 +182,81 @@ TEST_SUITE("MockFn: returns") {
       cest::expect(cest::Void([&] { fn(); })).toThrowMessage("a");
       cest::expect(cest::Void([&] { fn(); })).toThrowMessage("b");
       cest::expect(fn).Not().toHaveReturned();
+    });
+  });
+
+  cest::describe("arguments of the implementation", []() {
+    cest::it("keep the type of a derived object", []() {
+      cest::MockFn<int(const Shape &)> fn;
+      fn.mockImplementation([](const Shape &s) { return s.sides(); });
+      cest::expect(fn(Square{})).toBe(4);
+      fn.mockImplementationOnce([](const Shape &s) { return -s.sides(); });
+      cest::expect(fn(Square{})).toBe(-4);
+    });
+
+    cest::it("keep it on a void mock", []() {
+      cest::MockFn<void(const Shape &)> fn;
+      int sides = 0;
+      fn.mockImplementation([&sides](const Shape &s) { sides = s.sides(); });
+      fn(Square{});
+      cest::expect(sides).toBe(4);
+    });
+
+    cest::it("can be changed through a reference", []() {
+      cest::MockFn<void(int &)> fn;
+      int value = 1;
+      fn(value); // Nothing is configured: the value is only recorded.
+      cest::expect(value).toBe(1);
+      fn.mockImplementation([](int &n) { n += 10; });
+      fn(value);
+      cest::expect(value).toBe(11);
+      fn(value);
+      cest::expect(value).toBe(21);
+      // The recorded values are those of the calls, not the changed ones.
+      cest::expect(fn).toHaveBeenLastCalledWith(11);
+      cest::expect(fn).Not().toHaveBeenCalledWith(21);
+    });
+
+    cest::it("can be returned by reference", []() {
+      cest::MockFn<int &(int &)> fn;
+      fn.mockImplementation([](int &n) -> int & { return n; });
+      int value = 1;
+      cest::expect(&fn(value) == &value).toBe(true);
+    });
+
+    cest::it("can be moved from, and stay recorded", []() {
+      cest::MockFn<std::size_t(std::string &&)> fn;
+      std::string taken;
+      fn.mockImplementation([&taken](std::string &&s) {
+        taken = std::move(s);
+        return taken.size();
+      });
+      cest::expect(fn(std::string("abc"))).toBe(std::size_t(3));
+      cest::expect(taken).toBe(std::string("abc"));
+      cest::expect(fn).toHaveBeenCalledWith("abc");
+    });
+
+    cest::it("are copied once, for the record", []() {
+      cest::MockFn<int(const Counted &)> fn;
+      fn.mockImplementation([](const Counted &c) { return c.Copies; });
+      cest::expect(fn(Counted{})).toBe(0);
+      // One copy for the record, one by calls().
+      cest::expect(std::get<0>(fn.calls().front()).Copies).toBe(2);
+    });
+
+    cest::it("are those of the caller in a spy", []() {
+      auto fn = cest::spy([](const Shape &s, int &n) { n = s.sides(); });
+      int sides = 0;
+      fn(Square{}, sides);
+      cest::expect(sides).toBe(4);
+    });
+
+    cest::it("are printed by a strict mock that takes a reference", []() {
+      auto fn = cest::MockFn<void(int &)>::strict("inc");
+      int value = 7;
+      cest::expect(failureOf([&] {
+        fn(value);
+      })).toMatch("unexpected call (7) of strict mock inc");
     });
   });
 

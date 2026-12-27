@@ -77,8 +77,8 @@ struct callable_signature<R (C::*)(Args...) const noexcept> {
  * expect(spied).toHaveBeenCalledWith(1, 2);
  * @endcode
  *
- * Parameters are recorded by value, so the callable's parameters should be
- * taken by value or by const reference.
+ * The callable receives the arguments of the caller, so it can change one it
+ * takes by reference. The recorded calls are copies, made before it runs.
  *
  * @param callable The callable to spy on.
  * @return A MockFn with the callable's signature that forwards to it.

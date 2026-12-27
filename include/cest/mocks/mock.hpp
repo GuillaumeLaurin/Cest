@@ -229,13 +229,12 @@ protected:
   }
 
   /// @brief Records a call.
-  /// @param captured Its arguments.
+  /// @param captured A copy of its arguments.
   /// @return Its number, for resultOf(), and what to run for it (a once entry,
   ///         or the implementation; null when none).
-  std::pair<std::size_t, std::shared_ptr<ImplType>>
-  begin(const ArgsTuple &captured) {
+  std::pair<std::size_t, std::shared_ptr<ImplType>> begin(ArgsTuple captured) {
     std::lock_guard<std::mutex> g(Value->Mutex);
-    Value->Calls.push_back(captured);
+    Value->Calls.push_back(std::move(captured));
     Value->Results.emplace_back();
     if (Value->Order)
       Value->Order->record(identity());
@@ -401,17 +400,18 @@ public:
 
   /**
    * @brief Records the call and runs what is configured for it.
-   * @param args The arguments, recorded by value.
+   * @param args The arguments: copied for the record, then forwarded to the
+   *        implementation.
    * @return What the once entry or the implementation returned, or `R{}`.
    * @throws std::runtime_error When nothing is configured and `R` has no
    *         default constructor.
    */
   R operator()(Args... args) {
-    ArgsTuple captured(std::forward<Args>(args)...);
-    auto [call, impl] = this->begin(captured);
+    // The copy is only for the record: the implementation gets `args`.
+    auto [call, impl] = this->begin(ArgsTuple(args...));
     if (!impl) {
       if (this->isStrict())
-        this->unexpected(captured);
+        this->unexpected(ArgsTuple(args...));
       if constexpr (std::is_default_constructible_v<R>) {
         return finish(call, R{});
       } else {
@@ -421,7 +421,7 @@ public:
       }
     }
     try {
-      return finish(call, std::apply(*impl, std::move(captured)));
+      return finish(call, (*impl)(std::forward<Args>(args)...));
     } catch (...) {
       this->threw(call);
       throw;
@@ -524,16 +524,17 @@ public:
   }
 
   /// @brief Records the call and runs what is configured for it.
-  /// @param args The arguments, recorded by value.
+  /// @param args The arguments: copied for the record, then forwarded to the
+  /// implementation.
   void operator()(Args... args) {
-    ArgsTuple captured(std::forward<Args>(args)...);
-    auto [call, impl] = this->begin(captured);
+    // The copy is only for the record: the implementation gets `args`.
+    auto [call, impl] = this->begin(ArgsTuple(args...));
     if (!impl) {
       if (this->isStrict())
-        this->unexpected(captured);
+        this->unexpected(ArgsTuple(args...));
     } else {
       try {
-        std::apply(*impl, std::move(captured));
+        (*impl)(std::forward<Args>(args)...);
       } catch (...) {
         this->threw(call);
         throw;
