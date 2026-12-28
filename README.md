@@ -385,6 +385,8 @@ the matcher are ignored entirely.
 
 Use `PartialType<T>::field(ptr, value)` to declare each constraint. The first
 argument is a member pointer (`&T::field`), the second is the expected value.
+The value must have the type of the field: for a `std::string` field, write
+`std::string("alice")`, not `"alice"`, which does not compile.
 
 ```cpp
 struct User {
@@ -397,16 +399,16 @@ User user{"alice", 30, "alice@example.com"};
 
 // Only name and age are checked — email is ignored
 cest::expect(user).toMatchObject(
-    cest::PartialType{}
+    cest::PartialType<User>{}
         .field(&User::name, std::string("alice"))
         .field(&User::age, 30));
 
 // Single field
 cest::expect(user).toMatchObject(
-    cest::PartialType{}.field(&User::age, 30));
+    cest::PartialType<User>{}.field(&User::age, 30));
 
 // Empty matcher — vacuously passes for any object
-cest::expect(user).toMatchObject(cest::PartialType{});
+cest::expect(user).toMatchObject(cest::PartialType<User>{});
 ```
 
 `.Not()` inverts the match — passes if **any** declared field fails to match:
@@ -414,12 +416,12 @@ cest::expect(user).toMatchObject(cest::PartialType{});
 ```cpp
 // Passes — age is 30, not 99
 cest::expect(user).Not().toMatchObject(
-    cest::PartialType{}.field(&User::age, 99));
+    cest::PartialType<User>{}.field(&User::age, 99));
 
 // Fails — all fields match, so .Not() throws
 cest::expect(cest::Void([&] {
     cest::expect(user).Not().toMatchObject(
-        cest::PartialType{}.field(&User::age, 30));
+        cest::PartialType<User>{}.field(&User::age, 30));
 })).toThrow();
 ```
 
@@ -427,7 +429,7 @@ On failure, the error message includes the matcher name, the expected value,
 and the actual value of the mismatching field:
 
 ```
-expect(<User>).toMatchObject( expected: 99
+expect(<non-printable>).toMatchObject( expected: 99
  received: 30)
 ```
 
