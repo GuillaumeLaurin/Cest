@@ -1156,6 +1156,22 @@ charge(20);                    // fails: unexpected call (20) of strict mock cha
 
 The call is still recorded. Inside `cest::soft` or with soft expectations, the failure is soft and the mock returns `R{}`.
 
+#### Recorded arguments
+
+The implementation receives the arguments of the caller, as the real function would. The recorded calls are copies, made before it runs:
+
+```cpp
+MockFn<void(int&)> increment;
+increment.mockImplementation([](int& n) { ++n; });
+
+int count = 1;
+increment(count);                            // count is now 2
+expect(increment).toHaveBeenCalledWith(1);   // the value when it was called
+```
+
+- **A derived object passed as a `const Base&` is recorded as a `Base`:** only the copy is sliced, the implementation sees the whole object. To check a derived member, do it in the implementation.
+- **Every argument type must be copyable.** Calling a mock that takes a `std::unique_ptr` or a reference to an abstract class does not compile.
+
 #### Argument matchers
 
 When only some arguments matter, or only a property of one, use an argument matcher in that position of `toHaveBeenCalledWith`. The other arguments are still compared with `==`.
@@ -1200,8 +1216,9 @@ expect(spied.callCount()).toBe(std::size_t(1));
 ```
 
 `mockClear()` forgets the calls but keeps forwarding; `mockImplementation(...)`
-replaces the original; `mockReset()` removes it. Take parameters by value or by
-const reference (calls are recorded by value).
+replaces the original; `mockReset()` removes it. The original receives the
+arguments of the caller, so a parameter it takes by reference can be changed (see
+[Recorded arguments](#recorded-arguments)).
 
 #### Asserting call order across mocks
 
