@@ -1,6 +1,6 @@
 function(feature_option name description default)
 
-  string(CONCAT desc "${decription} (default: ${default})")
+  string(CONCAT desc "${description} (default: ${default})")
 
   option(${name} "${desc}" "${default}")
 
