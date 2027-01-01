@@ -7,6 +7,16 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [1.1.1] - 2027-01-01
+
+Bug fixes in the runner, the matchers and the mocks.
+
+### Changed
+
+- `cest/core.hpp` is split into focused headers under `cest/core/` and
+  `cest/macros/`. Including `cest/core.hpp` (or `cest.hpp`) still brings
+  everything; the headers under `cest/core/` are internal.
+
 ### Fixed
 
 - `describe.only` now runs the tests of its nested `describe` blocks. They
@@ -41,6 +51,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - `MockFn` and `spy` pass the arguments of the caller to the implementation,
   not copies of them. A derived object passed as a `const Base &` was sliced,
   and a mock with a non-const reference parameter did not compile.
+- The CMake options (`BUILD_TESTS`, `STRICT_MODE`, ...) show their
+  description in `cmake-gui`, `ccmake` and the feature summary, instead of
+  only their default value.
+- The `PartialType` examples of the README compile.
 
 ## [1.1.0] - 2026-12-23
 
@@ -247,7 +261,8 @@ First preview.
 - Jest-style console output.
 - A modular CMake build.
 
-[Unreleased]: https://github.com/GuillaumeLaurin/Cest/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/GuillaumeLaurin/Cest/compare/v1.1.1...HEAD
+[1.1.1]: https://github.com/GuillaumeLaurin/Cest/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/GuillaumeLaurin/Cest/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/GuillaumeLaurin/Cest/compare/v0.1.0...v1.0.0
 [0.1.0]: https://github.com/GuillaumeLaurin/Cest/releases/tag/v0.1.0
